@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { MAP_H, MAP_W, TILE } from "../config";
-import { BLUEPRINTS, type Building, type BuildingType, buildingTexture, floorCost, remaining } from "../game/buildings";
+import { BLUEPRINTS, type Building, type BuildingType, buildingTexture, floorCost, type FurnitureId, remaining } from "../game/buildings";
 import { CLASSES, type ClassId } from "../game/classes";
 import { Colony, type ColonySave, type NewGameOptions } from "../game/colony";
 import { type Den, HAMLET_TIERS } from "../game/evolution";
@@ -652,6 +652,14 @@ export class GameScene extends Phaser.Scene {
       ["select:all", () => this.selectAll()],
       ["npc:do", (id: number, what: "chat" | "gift" | "recruit") => this.sel.enqueue({ kind: "talk", npc: id, what })],
       ["npc:fight", (id: number) => this.selection.forEach((v) => v.interrupt({ kind: "fight", target: id }))],
+      ["furn:place", (id: number, slot: number, f: FurnitureId) => {
+        const b = this.colony.building(id);
+        if (b) this.game.events.emit("toast", this.colony.placeFurniture(b, slot, f));
+      }],
+      ["furn:remove", (id: number, slot: number) => {
+        const b = this.colony.building(id);
+        if (b) this.game.events.emit("toast", this.colony.removeFurniture(b, slot));
+      }],
       ["bld:repair", (id: number) => this.selection.forEach((v) => v.enqueue({ kind: "repair", site: id }))],
       ["hero:occupation", (occ: Occupation) => {
         this.sel.occupation = occ;

@@ -1,7 +1,7 @@
 import { type Bag, ITEM_LIST } from "./items";
 import type { TechId } from "./tech";
 
-export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine" | "stonewall" | "gate";
+export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine" | "stonewall" | "gate" | "longhouse" | "manor";
 
 export interface Blueprint {
   name: string;
@@ -29,6 +29,8 @@ export interface Blueprint {
   hp?: number;
   /** Porte : tes villageois passent, les ennemis non. */
   gate?: boolean;
+  /** Rang du village requis (1 Village, 2 Bourg). */
+  tier?: number;
 }
 
 export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
@@ -38,6 +40,8 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
   hall: { name: "Hôtel de ville", desc: "Fait du camp un village : technologies, équipe plus grande", w: 3, h: 2, cost: { wood: 40, stone: 20 }, workMs: 15000, texture: "b-hall", storage: 50 , maxFloors: 2 },
   field: { name: "Champ", desc: "Produit 1 nourriture par heure (sauf en hiver)", w: 1, h: 1, cost: { wood: 8 }, workMs: 3000, texture: "b-field", tech: "agriculture", movable: true },
   palisade: { name: "Palissade", desc: "Mur de bois (60 PV) : bloque loups et pillards", w: 1, h: 1, cost: { wood: 3 }, workMs: 1200, texture: "b-palisade", tech: "palisade", movable: true, hp: 60 },
+  longhouse: { name: "Grande maison", desc: "Maison 3×2 : 2 maisons, 6 meubles par étage", w: 3, h: 2, cost: { wood: 40, stone: 16 }, workMs: 14000, texture: "b-longhouse", houses: 2, maxFloors: 2, tier: 1 },
+  manor: { name: "Manoir", desc: "Maison 3×3 : 3 maisons, 9 meubles par étage", w: 3, h: 3, cost: { wood: 60, stone: 50, iron: 5 }, workMs: 20000, texture: "b-manor", houses: 3, maxFloors: 2, tier: 2 },
   stonewall: { name: "Mur de pierre", desc: "Rempart solide (160 PV)", w: 1, h: 1, cost: { stone: 6 }, workMs: 2500, texture: "b-stonewall", tech: "masonry", hp: 160 },
   gate: { name: "Porte", desc: "Tes villageois passent, les ennemis non (100 PV)", w: 1, h: 1, cost: { wood: 8, stone: 2 }, workMs: 2500, texture: "b-gate", tech: "palisade", walkable: true, gate: true, hp: 100 },
   bigstock: { name: "Grand entrepôt", desc: "+400 places de stockage", w: 1, h: 1, cost: { wood: 30, stone: 10 }, workMs: 8000, texture: "b-bigstock", storage: 400, tech: "granary", movable: true , maxFloors: 2 },
@@ -47,7 +51,7 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
   stonehouse: { name: "Maison en pierre", desc: "Compte pour 2 maisons, avec un lit", w: 2, h: 2, cost: { wood: 20, stone: 30 }, workMs: 12000, texture: "b-stonehouse", houses: 2, tech: "masonry" , maxFloors: 3 },
 };
 
-export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "stairs", "mine", "field", "palisade", "bigstock", "tower", "stonehouse", "stonewall", "gate"];
+export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "stairs", "mine", "field", "palisade", "bigstock", "tower", "stonehouse", "longhouse", "manor", "stonewall", "gate"];
 
 export interface Building {
   id: number;
@@ -70,6 +74,8 @@ export interface Building {
   upgrading?: boolean;
   /** Durabilité actuelle (remparts). */
   hp?: number;
+  /** Meubles (maisons) : un emplacement par case et par étage. */
+  furniture?: (FurnitureId | null)[];
   /** La caisse de départ. */
   starter?: boolean;
   /** Bâtiment d'un hameau indépendant (id du hameau) ; absent = au joueur. */
@@ -89,6 +95,34 @@ export function floorCost(b: Building): Bag {
 }
 
 export const floorsOf = (b: Building) => b.floors ?? 1;
+
+// ---------- Intérieurs : meubles ----------
+
+export type FurnitureId = "bed" | "chest" | "table" | "chair" | "fireplace";
+export const FURNITURE: Record<FurnitureId, { name: string; desc: string; cost: Bag; texture: string; comfort?: number }> = {
+  bed: { name: "Lit", desc: "Un dormeur de plus", cost: { wood: 8 }, texture: "f-bed" },
+  chest: { name: "Coffre", desc: "+40 places de stockage", cost: { wood: 6 }, texture: "f-chest" },
+  table: { name: "Table", desc: "Confort +10 %", cost: { wood: 6 }, texture: "f-table", comfort: 0.1 },
+  chair: { name: "Chaise", desc: "Confort +5 %", cost: { wood: 3 }, texture: "f-chair", comfort: 0.05 },
+  fireplace: { name: "Cheminée", desc: "Confort +15 %", cost: { stone: 10 }, texture: "f-fireplace", comfort: 0.15 },
+};
+export const FURNITURE_LIST = Object.keys(FURNITURE) as FurnitureId[];
+
+export const isHouse = (b: Building) => (BLUEPRINTS[b.type].houses ?? 0) > 0;
+/** Emplacements de meubles par étage : une case au sol = un emplacement. */
+export const slotsPerFloor = (b: Building) => b.w * b.h;
+export function furnitureOf(b: Building) {
+  const n = slotsPerFloor(b) * (b.floors ?? 1);
+  const f = b.furniture ?? [];
+  while (f.length < n) f.push(null);
+  b.furniture = f;
+  return f;
+}
+export const countFurniture = (b: Building, id: FurnitureId) => (b.furniture ?? []).filter((x) => x === id).length;
+/** Lits : un par étage, plus les lits posés. */
+export const bedsOf = (b: Building) => (b.floors ?? 1) + countFurniture(b, "bed");
+/** Confort (sommeil plus réparateur), plafonné à +50 %. */
+export const comfortOf = (b: Building) => Math.min(0.5, (b.furniture ?? []).reduce((n, x) => n + (x ? FURNITURE[x].comfort ?? 0 : 0), 0));
 export const maxHp = (b: Building) => BLUEPRINTS[b.type].hp ?? 0;
 /** Coût d'une réparation : un quart du coût (au moins 1). */
 export function repairCost(b: Building): Bag {

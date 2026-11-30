@@ -325,6 +325,51 @@ export class BootScene extends Phaser.Scene {
       ctx.fillRect(47 * k, 79 * k, 2 * k, 7 * k);
     });
     this.fromSheet("b-stock-f2", "dungeon", [[89], [89]]);
+    // Grande maison 3×2 et manoir 3×3 (+ version à 2 étages)
+    this.fromSheet("b-longhouse", "town", [[52, 53, 54], [64, 65, 66], [73, 86, 73]]);
+    this.fromSheet("b-longhouse-f2", "town", [[52, 53, 54], [64, 65, 66], [84, 84, 84], [73, 86, 73]]);
+    this.fromSheet("b-manor", "town", [[48, 49, 50], [60, 61, 62], [88, 77, 88], [77, 90, 77]]);
+    this.fromSheet("b-manor-f2", "town", [[48, 49, 50], [60, 61, 62], [88, 88, 88], [88, 77, 88], [77, 90, 77]]);
+    // Meubles (intérieurs)
+    this.fromSheet("f-chest", "dungeon", [[89]]);
+    this.fromSheet("f-table", "dungeon", [[72]]);
+    this.fromSheet("f-chair", "dungeon", [[73]]);
+    this.pixelArt("f-bed", [
+      "................",
+      "..oooooooooooo..",
+      "..oWWWWWWWWWWo..",
+      "..oWWWWWWWWWWo..",
+      "..oooooooooooo..",
+      "..oRRRRRRRRRRo..",
+      "..oRRRRRRRRRRo..",
+      "..oRrRRRRRRrRo..",
+      "..oRRRRRRRRRRo..",
+      "..oRRRRrRRRRRo..",
+      "..oRRRRRRRRRRo..",
+      "..oRRRRRRRRRRo..",
+      "..oBBBBBBBBBBo..",
+      "..oo........oo..",
+      "................",
+      "................",
+    ], { o: "#3e2d3c", W: "#f1ede2", R: "#c0392b", r: "#e8735f", B: "#8b5a2b" });
+    this.pixelArt("f-fireplace", [
+      "................",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".ohhhhhhhhhhhho.",
+      ".ohhoooooooohho.",
+      ".ohhoDDDDDDohho.",
+      ".ohhoDDyyDDohho.",
+      ".ohhoDyYYyDohho.",
+      ".ohhoDyYYyDohho.",
+      ".ohhoyYYYYyohho.",
+      ".ohhoBBBBBBohho.",
+      ".ohhoooooooohho.",
+      ".ossssssssssssso",
+      ".oooooooooooooo.",
+      "................",
+      "................",
+    ], { o: "#3e2d3c", H: "#c3cbd4", h: "#939daa", s: "#6c7582", D: "#1c1418", y: "#e8662c", Y: "#f6b33c", B: "#6b4423" });
     this.fromSheet("b-bigstock-f2", "dungeon", [[90], [90]]);
     this.pixelArt("b-stairs", [
       "................",

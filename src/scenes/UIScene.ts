@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { TILE } from "../config";
-import { BLUEPRINTS, BUILD_ORDER, type BuildingType, buildingName, canAddFloor, floorCost, floorsOf, maxHp, remaining, repairCost } from "../game/buildings";
+import { BLUEPRINTS, bedsOf, BUILD_ORDER, type BuildingType, buildingName, canAddFloor, comfortOf, floorCost, floorsOf, FURNITURE, FURNITURE_LIST, furnitureOf, isHouse, maxHp, remaining, repairCost, slotsPerFloor } from "../game/buildings";
 import { relationColor, relationLabel } from "../game/factions";
 import { CLASSES, evolutionName } from "../game/classes";
 import { classBranches, classTree } from "../game/classtree";
@@ -524,6 +524,81 @@ export class UIScene extends Phaser.Scene {
     }
   }
 
+  // ---------- Intérieur d'une maison : meubles ----------
+
+  private interior: Box | null = null;
+  private interiorFloor = 0;
+
+  /** Plan de l'étage : une case par emplacement ; toucher une case vide pour meubler, un meuble pour le retirer. */
+  openInterior(id: number, floor = this.interiorFloor) {
+    const b = this.colony.building(id);
+    if (!b) return;
+    this.interior?.destroy();
+    const floors = floorsOf(b);
+    this.interiorFloor = Math.min(floor, floors - 1);
+    const cell = 58;
+    const gw = b.w * cell;
+    const gh = b.h * cell;
+    const w = Math.max(360, gw + 230);
+    const h = Math.max(250, gh + 110);
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98)];
+    items.push(this.text(14, 12, `${buildingName(b)} — intérieur`, 16).setFontStyle("bold"));
+    const f = furnitureOf(b);
+    for (let i = 0; i < floors; i++) {
+      const t = this.button(`Étage ${i + 1}`, () => this.openInterior(id, i), 11, 14 + i * 74, 40);
+      if (i === this.interiorFloor) t.setBackgroundColor(COL.btnOn);
+      items.push(t);
+    }
+    const gx = 14;
+    const gy = 76;
+    // Plancher
+    items.push(this.add.rectangle(gx - 4, gy - 4, gw + 8, gh + 8, 0x3e2d3c).setOrigin(0));
+    const start = this.interiorFloor * slotsPerFloor(b);
+    let chooser: Phaser.GameObjects.Container | null = null;
+    for (let k = 0; k < slotsPerFloor(b); k++) {
+      const slot = start + k;
+      const x = gx + (k % b.w) * cell;
+      const y = gy + Math.floor(k / b.w) * cell;
+      const tile = this.add.rectangle(x, y, cell - 2, cell - 2, (k + Math.floor(k / b.w)) % 2 ? 0xa87645 : 0x9b6b3d).setOrigin(0).setInteractive({ useHandCursor: true });
+      items.push(tile);
+      const fid = f[slot];
+      if (fid) items.push(this.add.image(x + cell / 2 - 1, y + cell / 2 - 1, FURNITURE[fid].texture).setScale(1.5));
+      else items.push(this.text(x + cell / 2 - 1, y + cell / 2 - 1, "+", 18, "#e8d9bf").setOrigin(0.5));
+      tile.on("pointerdown", () => {
+        if (fid) {
+          this.game.events.emit("furn:remove", b.id, slot);
+          this.time.delayedCall(30, () => this.openInterior(id, this.interiorFloor));
+          return;
+        }
+        // Choisir un meuble
+        chooser?.destroy();
+        const cw = 200;
+        const rows = FURNITURE_LIST.map((fi, r) => {
+          const fd = FURNITURE[fi];
+          const ok = this.colony.stock.has(fd.cost);
+          const btn = this.button(`${fd.name} · ${bagToString(fd.cost)}`, () => {
+            this.game.events.emit("furn:place", b.id, slot, fi);
+            this.time.delayedCall(30, () => this.openInterior(id, this.interiorFloor));
+          }, 11, 0, r * 30);
+          btn.setAlpha(ok ? 1 : 0.45);
+          return btn;
+        });
+        chooser = this.add.container(gw + 34, 76, [this.add.rectangle(-6, -6, cw, FURNITURE_LIST.length * 30 + 8, COL.panel, 1).setOrigin(0).setStrokeStyle(1, COL.edge), ...rows]);
+        this.interior?.add(chooser);
+      });
+    }
+    const info = `Lits ${b.sleepers?.length ?? 0}/${bedsOf(b)} · confort +${Math.round(comfortOf(b) * 100)} %`;
+    items.push(this.text(gw + 34, 44, info, 12, COL.muted));
+    items.push(this.text(14, h - 24, FURNITURE_LIST.map((fi) => `${FURNITURE[fi].name} : ${FURNITURE[fi].desc}`).join(" · "), 10, COL.muted).setWordWrapWidth(w - 28));
+    items.push(this.button("✕", () => {
+      this.interior?.destroy();
+      this.interior = null;
+    }, 13, w - 36, 8));
+    const box = this.add.container(0, 0, items).setDepth(66).setSize(w, h);
+    this.interior = box;
+    this.fit(box);
+  }
+
   // ---------- Relations avec les factions ----------
 
   private createFactions() {
@@ -662,7 +737,13 @@ export class UIScene extends Phaser.Scene {
         if (b.hp < maxHp(b)) btns.push(act(`Réparer (${bagToString(repairCost(b))})`, "bld:repair"));
       }
       if (b.storage > 0) info = `${bp.desc} · ${b.storage} places · stock : ${this.colony.stock.total()}/${this.colony.stock.cap()}`;
-      if (b.type === "hut" || b.type === "stonehouse") info = `${bp.desc} · lits occupés : ${b.sleepers?.length ?? 0}/${floors}`;
+      if (isHouse(b)) {
+        info = `${bp.desc} · lits ${b.sleepers?.length ?? 0}/${bedsOf(b)} · confort +${Math.round(comfortOf(b) * 100)} %`;
+        btns.push(this.button("Intérieur", () => {
+          close();
+          this.openInterior(b.id);
+        }, 12));
+      }
       if (b.type === "hall") info = `${bp.desc} · +${(floors - 1) * 2} places d'équipe grâce aux étages`;
       info += floorInfo;
     }
@@ -1025,7 +1106,7 @@ export class UIScene extends Phaser.Scene {
       }
     }
     // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre
-    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible;
+    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior;
     this.toastText.setY(modalOpen ? this.scale.height - 30 : this.placeBar.visible ? 92 : 44);
 
     this.drawNight();

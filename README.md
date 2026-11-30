@@ -35,9 +35,12 @@ Au lancement : **choisis la classe de ton héros** (Guerrier, Rôdeur, Mage, Dru
 - **Toucher une entrée de grotte ou de mine** : voir le sous-sol (et la sortie pour remonter). Les personnages y descendent seuls quand on leur donne un ordre en bas
 - **Toucher une maison, un entrepôt, l'hôtel de ville** : + Étage
 - **Toucher un inconnu** (nom en jaune) : discuter, offrir un cadeau, recruter
-- **Toucher un membre du village** ou son onglet : le sélectionner (c'est lui qui reçoit les ordres)
+- **Toucher un portrait** : sélectionner ce personnage · **appui long** sur un portrait (ou sur un personnage de la carte) : l'ajouter au groupe · **Tous** : toute l'équipe. Les ordres partent à tout le groupe
+- **Toucher un PNJ** : discuter, offrir, recruter… ou l'attaquer · un PNJ hostile (nom en rouge) : l'attaquer directement
+- **Village → Relations** : relation et souvenirs de chaque faction
 - **Fiche du personnage** : métier (ce qu'il fait sans ordre), talents, compétences, inventaire
-- **Construire** : choisir un plan, le **glisser** à l'endroit voulu, valider
+- **Construire** : choisir un plan, le **glisser** à l'endroit voulu, valider (**+ Encore** pour en poser plusieurs, **↶** pour retirer le dernier)
+- **Toucher une maison → Intérieur** : poser des meubles (lit, coffre, table, chaise, cheminée)
 - **Toucher un de tes bâtiments** : construire, déplacer, annuler un chantier, déposer, dormir, ouvrir le village
 - **Village** : rang du village, taille de l'équipe, conditions, technologies (hôtel de ville requis)
 - **Toucher la carte en bas à gauche** (ou ton personnage) : sa fiche complète · **👁** : masquer l'interface
@@ -60,6 +63,8 @@ src/
     Villager.ts        personnage : ordres, besoins, combat
     Wolf.ts            loup : chasse nocturne
     traits.ts          personnalités des PNJ, confiance
+    factions.ts        relations avec les factions
+    classtree.ts       arbres de talents par classe
     skills.ts          compétences, arbre de talents, métiers
     classes.ts         classes fantastiques, vitesses d'évolution du monde
     evolution.ts       monde vivant : hameaux, tanières, repousse des forêts

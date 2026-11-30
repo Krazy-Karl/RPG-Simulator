@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { TILE } from "../config";
-import { BLUEPRINTS, buildingName, maxHp, remaining, repairCost } from "./buildings";
+import { BLUEPRINTS, buildingName, comfortOf, maxHp, remaining, repairCost } from "./buildings";
 import { FACTION_EVENTS } from "./factions";
 import { GAME_MIN_PER_REAL_SEC } from "./clock";
 import type { Colony } from "./colony";
@@ -782,7 +782,9 @@ export class Villager {
     const sleepFactor = this.sleeping ? 0.5 : 1;
     this.hunger = clamp(this.hunger - dt * HUNGER_PER_MS * sleepFactor * this.mul("hunger") * (this.has("stomach") ? 0.8 : 1));
     if (this.sleeping) {
-      this.energy = clamp(this.energy + dt * (this.bed !== null ? SLEEP_BED_PER_MS : SLEEP_GROUND_PER_MS) * (this.has("sleeper") ? 1.3 : 1));
+      const bedB = this.bed !== null ? this.colony.building(this.bed) : undefined;
+      const comfort = bedB ? 1 + comfortOf(bedB) : 1;
+      this.energy = clamp(this.energy + dt * (this.bed !== null ? SLEEP_BED_PER_MS : SLEEP_GROUND_PER_MS) * (this.has("sleeper") ? 1.3 : 1) * comfort);
     } else {
       this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy") * (this.has("tireless") ? 0.75 : 1));
     }

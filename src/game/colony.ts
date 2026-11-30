@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { BLUEPRINTS, type Building, type BuildingType, canAddFloor, floorCost, floorsOf, remaining } from "./buildings";
+import { BLUEPRINTS, bedsOf, type Building, type BuildingType, canAddFloor, countFurniture, floorCost, floorsOf, FURNITURE, type FurnitureId, furnitureOf, isHouse, remaining } from "./buildings";
 import { GameClock } from "./clock";
 import { type Bag, bagIsEmpty, bagToString, ITEM_LIST, Stock } from "./items";
 import type { Point } from "./pathfinding";
@@ -87,7 +87,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.world = new World(seed);
     this.under = new World(seed + 31, "under");
     for (const cv of this.world.caves) this.under.carve(cv, 2);
-    this.stock = new Stock(() => this.buildings.reduce((s, b) => s + (b.built && b.owner === undefined ? b.storage : 0), 0));
+    this.stock = new Stock(() => this.buildings.reduce((s, b) => s + (b.built && b.owner === undefined ? b.storage + countFurniture(b, "chest") * 40 : 0), 0));
 
     if (save) {
       this.clock.minutes = save.minutes;
@@ -713,6 +713,34 @@ export class Colony extends Phaser.Events.EventEmitter {
     return TIERS[this.tier].cap + (hall?.built ? (floorsOf(hall) - 1) * 2 : 0);
   }
 
+  /** Poser un meuble dans une maison (payé sur le stock). */
+  placeFurniture(b: Building, slot: number, id: FurnitureId): string {
+    const f = furnitureOf(b);
+    if (f[slot]) return "Emplacement déjà occupé";
+    const cost = FURNITURE[id].cost;
+    if (!this.stock.has(cost)) return `Il manque ${bagToString(this.stock.missing(cost))}`;
+    this.stock.take(cost);
+    f[slot] = id;
+    this.emit("building:changed", b);
+    return `Meuble installé : ${FURNITURE[id].name}`;
+  }
+
+  /** Retirer un meuble (matériaux rendus). */
+  removeFurniture(b: Building, slot: number): string {
+    const f = furnitureOf(b);
+    const id = f[slot];
+    if (!id) return "";
+    const cost = FURNITURE[id].cost;
+    const total = Object.values(cost).reduce((n, x) => n + (x ?? 0), 0);
+    if (total > this.stock.free() && id !== "chest") return "Entrepôts pleins : impossible de reprendre le meuble";
+    if (id === "chest" && this.stock.total() > this.stock.cap() - 40) return "Vide d'abord un peu le stock : ce coffre est plein";
+    f[slot] = null;
+    this.stock.add(cost);
+    if (id === "bed") b.sleepers = (b.sleepers ?? []).slice(0, bedsOf(b));
+    this.emit("building:changed", b);
+    return `Meuble retiré : ${FURNITURE[id].name}`;
+  }
+
   /** Lancer la construction d'un étage (les villageois apporteront les matériaux). */
   startFloor(b: Building): string {
     if (!canAddFloor(b)) return `${BLUEPRINTS[b.type].name} : pas d'étage possible`;
@@ -782,6 +810,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   canBuild(type: BuildingType): { ok: boolean; reason?: string } {
     const bp = BLUEPRINTS[type];
     if (bp.tech && !this.has(bp.tech)) return { ok: false, reason: `Technologie : ${TECHS[bp.tech].name}` };
+    if (bp.tier && this.tier < bp.tier) return { ok: false, reason: `Rang ${TIERS[bp.tier].name} requis` };
     if (type === "hall") {
       if (this.hall()) return { ok: false, reason: "Déjà construit" };
       const st = this.tierStatus(1);
@@ -964,7 +993,7 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   freeBed(from: Point) {
     return this.nearest(
-      this.buildings.filter((b) => b.built && (b.type === "hut" || b.type === "stonehouse") && (b.sleepers?.length ?? 0) < floorsOf(b) && b.owner === undefined),
+      this.buildings.filter((b) => b.built && isHouse(b) && (b.sleepers?.length ?? 0) < bedsOf(b) && b.owner === undefined),
       from,
     );
   }
