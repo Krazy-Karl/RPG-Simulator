@@ -21,7 +21,7 @@ Ouvre l'adresse affichée (sur téléphone : même Wi-Fi, utilise l'adresse « N
 
 ## Comment jouer
 
-Au lancement : **choisis la classe de ton héros** (Guerrier, Rôdeur, Mage, Druide, Clerc, Artisan nain) et **la vitesse d'évolution du monde** (Figé, Lent, Normal, Rapide). Le monde vit ensuite sans toi : des hameaux se fondent et grandissent, des tanières de loups apparaissent, les forêts repoussent.
+Au lancement : **choisis la spécialité principale de ton héros** — une classe (Guerrier, Rôdeur, Mage, Clerc) ou un métier (Bûcheron, Mineur, Cueilleur, Bâtisseur, Fermier, Chasseur, Cuisinier, Forgeron, Érudit, Druide) — et, si tu veux, une secondaire de l'autre type (★ = affinité) et **la vitesse d'évolution du monde** (Figé, Lent, Normal, Rapide). Le monde vit ensuite sans toi : des hameaux se fondent et grandissent, des tanières de loups apparaissent, les forêts repoussent.
 
 - **Toucher un arbre, un rocher ou un buisson** : il est ajouté à la file d'ordres
 - **Appui long + glisser** : tout ce qui est récoltable dans la zone
@@ -38,7 +38,9 @@ Au lancement : **choisis la classe de ton héros** (Guerrier, Rôdeur, Mage, Dru
 - **Toucher un portrait** : sélectionner ce personnage · **appui long** sur un portrait (ou sur un personnage de la carte) : l'ajouter au groupe · **Tous** : toute l'équipe. Les ordres partent à tout le groupe
 - **Toucher un PNJ** : discuter, offrir, recruter… ou l'attaquer · un PNJ hostile (nom en rouge) : l'attaquer directement
 - **Village → Relations** : relation et souvenirs de chaque faction
-- **Fiche du personnage** : métier (ce qu'il fait sans ordre), talents, compétences, inventaire
+- **Fiche du personnage** : spécialités (principale, secondaire, affinité), occupation (ce qu'il fait sans ordre), talents, compétences, inventaire
+- **Talents** : arbre général, arbre de la spécialité principale et de la secondaire (rangs 1-2) — rang 2 : atelier, rangs 3-4 : outil
+- **Construire → Ateliers** : un atelier par spécialité · **Village → Outils & forge** : commander des outils (un Forgeron les fabrique)
 - **Construire** : choisir un plan, le **glisser** à l'endroit voulu, valider (**+ Encore** pour en poser plusieurs, **↶** pour retirer le dernier)
 - **Toucher une maison → Intérieur** : poser des meubles (lit, coffre, table, chaise, cheminée)
 - **Toucher un de tes bâtiments** : construire, déplacer, annuler un chantier, déposer, dormir, ouvrir le village
@@ -66,7 +68,8 @@ src/
     factions.ts        relations avec les factions
     classtree.ts       arbres de talents par classe
     skills.ts          compétences, arbre de talents, métiers
-    classes.ts         classes fantastiques, vitesses d'évolution du monde
+    classes.ts         classes de combat, vitesses d'évolution du monde
+    jobs.ts            métiers, arbres des métiers, outils, affinités, vitesses de progression
     evolution.ts       monde vivant : hameaux, tanières, repousse des forêts
     tech.ts            technologies et rangs du village
     appearance.ts      apparences des personnages

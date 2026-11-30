@@ -1,19 +1,19 @@
 import Phaser from "phaser";
 import { CLASS_LIST, CLASSES, type ClassId, EVOLUTIONS } from "../game/classes";
+import { hasAffinity, JOB_LIST, type JobId, JOBS } from "../game/jobs";
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const COL = { bg: 0x142017, card: 0x1c2a21, on: 0x2f5d2c, edge: 0x34463a, gold: 0xe9c46a, text: "#f1ede2", muted: "#aab5a6" };
 
-/** Écran de création : classe du héros, vitesse d'évolution du monde, numéro de monde. */
+type Spec = { kind: "class"; id: ClassId } | { kind: "job"; id: JobId };
+
+/** Écran de création : spécialité principale (classe OU métier), secondaire facultative, évolution du monde. */
 export class NewGameScene extends Phaser.Scene {
-  private heroClass: ClassId = "warrior";
+  private main: Spec = { kind: "class", id: "warrior" };
+  private sub: Spec | null = null;
   private evolution = 1;
   private seed = Math.floor(Math.random() * 1e9);
-  private root!: Phaser.GameObjects.Container;
-  private classCards: { id: ClassId; bg: Phaser.GameObjects.Rectangle }[] = [];
-  private evoRows: { value: number; bg: Phaser.GameObjects.Rectangle }[] = [];
-  private abilityText!: Phaser.GameObjects.Text;
-  private seedText!: Phaser.GameObjects.Text;
+  private root?: Phaser.GameObjects.Container;
 
   constructor() {
     super("newgame");
@@ -23,97 +23,102 @@ export class NewGameScene extends Phaser.Scene {
     return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color });
   }
 
-  private button(x: number, y: number, label: string, onTap: () => void, size = 14, bg = "#243329") {
-    const t = this.add
-      .text(x, y, label, { fontFamily: FONT, fontSize: `${size}px`, color: COL.text, backgroundColor: bg, padding: { x: 12, y: 7 } })
-      .setInteractive({ useHandCursor: true });
-    t.on("pointerdown", onTap);
-    return t;
+  private chip(x: number, y: number, w: number, h: number, title: string, sub: string, on: boolean, star: boolean, onTap: () => void) {
+    const bg = this.add.rectangle(x, y, w, h, on ? COL.on : COL.card).setOrigin(0).setStrokeStyle(on ? 2 : 1, on ? COL.gold : COL.edge).setInteractive({ useHandCursor: true });
+    bg.on("pointerdown", onTap);
+    const items: Phaser.GameObjects.GameObject[] = [bg, this.text(x + 6, y + 4, `${title}${star ? " ★" : ""}`, 12).setFontStyle("bold")];
+    if (sub) items.push(this.text(x + 6, y + 22, sub, 9, COL.muted).setWordWrapWidth(w - 10));
+    return items;
   }
 
   create() {
-    this.classCards = [];
-    this.evoRows = [];
     this.cameras.main.setBackgroundColor(COL.bg);
-    const W = 820;
-    const items: Phaser.GameObjects.GameObject[] = [];
-
-    items.push(this.add.image(30, 34, "villager").setScale(1.2));
-    items.push(this.text(56, 18, "Nouvelle partie", 22).setFontStyle("bold"));
-    items.push(this.text(58, 46, "Un monde neuf, généré pour toi", 12, COL.muted));
-
-    // Classe du héros : grille 2 × 3
-    items.push(this.text(16, 78, "Classe du héros", 14, COL.muted));
-    CLASS_LIST.forEach((id, i) => {
-      const k = CLASSES[id];
-      const x = 16 + (i % 2) * 222;
-      const y = 100 + Math.floor(i / 2) * 64;
-      const bg = this.add.rectangle(x, y, 214, 56, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
-      bg.on("pointerdown", () => {
-        this.heroClass = id;
-        this.refresh();
-      });
-      this.classCards.push({ id, bg });
-      items.push(bg, this.text(x + 10, y + 7, `${k.symbol}  ${k.name}`, 14).setFontStyle("bold"), this.text(x + 10, y + 29, k.desc, 11, COL.muted).setWordWrapWidth(196));
-    });
-    this.abilityText = this.text(16, 296, "", 12).setWordWrapWidth(436);
-    items.push(this.abilityText);
-
-    // Évolution du monde
-    const ex = 476;
-    items.push(this.text(ex, 78, "Évolution du monde sans toi", 14, COL.muted));
-    EVOLUTIONS.forEach((e, i) => {
-      const y = 100 + i * 46;
-      const bg = this.add.rectangle(ex, y, 328, 40, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
-      bg.on("pointerdown", () => {
-        this.evolution = e.value;
-        this.refresh();
-      });
-      this.evoRows.push({ value: e.value, bg });
-      items.push(bg, this.text(ex + 10, y + 11, e.name, 14).setFontStyle("bold"), this.text(ex + 86, y + 13, e.desc, 11, COL.muted));
-    });
-    items.push(this.text(ex, 290, "Hameaux indépendants, tanières de loups et forêts\névoluent à ce rythme. Toi seul peux détruire une tanière.", 11, COL.muted).setLineSpacing(3));
-
-    this.seedText = this.text(16, 334, "", 12, COL.muted);
-    items.push(this.seedText);
-    items.push(
-      this.button(170, 326, "Autre monde", () => {
-        this.seed = Math.floor(Math.random() * 1e9);
-        this.refresh();
-      }, 12),
-    );
-    const start = this.button(W - 16, 326, "Commencer ▶", () => this.start(), 16, "#3f7f3a").setOrigin(1, 0);
-    items.push(start);
-
-    this.root = this.add.container(0, 0, items);
-    this.refresh();
-    this.layout();
+    this.draw();
     this.scale.on("resize", this.layout, this);
     this.events.once("shutdown", () => this.scale.off("resize", this.layout, this));
   }
 
-  private layout() {
+  private specName(s: Spec) {
+    return s.kind === "class" ? `${CLASSES[s.id].symbol} ${CLASSES[s.id].name}` : `${JOBS[s.id].symbol} ${JOBS[s.id].name}`;
+  }
+
+  private affine(a: Spec, b: Spec) {
+    if (a.kind === b.kind) return false;
+    const job = a.kind === "job" ? a.id : (b.id as JobId);
+    const cls = a.kind === "class" ? a.id : (b.id as ClassId);
+    return hasAffinity(job, cls);
+  }
+
+  private draw() {
+    this.root?.destroy();
     const W = 820;
-    const H = 380;
+    const items: Phaser.GameObjects.GameObject[] = [];
+    items.push(this.add.image(26, 26, "villager").setScale(1.1));
+    items.push(this.text(50, 12, "Nouvelle partie", 20).setFontStyle("bold"));
+    items.push(this.text(52, 38, "Une spécialité principale (classe ou métier), et si tu veux une secondaire de l'autre type", 11, COL.muted));
+
+    // Spécialité principale : 4 classes + 10 métiers
+    items.push(this.text(10, 60, "Spécialité principale", 13, COL.muted));
+    const mains: Spec[] = [...CLASS_LIST.map((id) => ({ kind: "class" as const, id })), ...JOB_LIST.map((id) => ({ kind: "job" as const, id }))];
+    mains.forEach((sp, i) => {
+      const x = 10 + (i % 7) * 115;
+      const y = 80 + Math.floor(i / 7) * 52;
+      const on = sp.kind === this.main.kind && sp.id === this.main.id;
+      const desc = sp.kind === "class" ? CLASSES[sp.id].desc : JOBS[sp.id].desc;
+      items.push(...this.chip(x, y, 110, 46, this.specName(sp), desc, on, false, () => {
+        this.main = sp;
+        if (this.sub && this.sub.kind === sp.kind) this.sub = null;
+        this.draw();
+      }));
+    });
+
+    // Secondaire : l'autre type
+    items.push(this.text(10, 190, "Spécialité secondaire (facultative, progresse moins vite ; ★ = affinité)", 13, COL.muted));
+    const subs: (Spec | null)[] = [null, ...(this.main.kind === "class" ? JOB_LIST.map((id) => ({ kind: "job" as const, id })) : CLASS_LIST.map((id) => ({ kind: "class" as const, id })))];
+    subs.forEach((sp, i) => {
+      const x = 10 + (i % 6) * 134;
+      const y = 210 + Math.floor(i / 6) * 32;
+      const on = sp === null ? this.sub === null : !!this.sub && this.sub.id === sp.id;
+      items.push(...this.chip(x, y, 128, 28, sp ? this.specName(sp) : "Aucune", "", on, !!sp && this.affine(this.main, sp), () => {
+        this.sub = sp;
+        this.draw();
+      }));
+    });
+
+    // Évolution du monde
+    const ey = 282;
+    items.push(this.text(10, ey, "Évolution du monde sans toi", 13, COL.muted));
+    EVOLUTIONS.forEach((e, i) => {
+      items.push(...this.chip(10 + i * 112, ey + 20, 106, 28, e.name, "", e.value === this.evolution, false, () => {
+        this.evolution = e.value;
+        this.draw();
+      }));
+    });
+    items.push(this.text(10, ey + 56, EVOLUTIONS.find((e) => e.value === this.evolution)!.desc, 11, COL.muted));
+    items.push(this.text(470, ey + 26, `Monde n° ${this.seed}`, 12, COL.muted));
+    const other = this.text(470, ey + 50, "Autre monde", 12).setBackgroundColor("#243329").setPadding(10, 6, 10, 6).setInteractive({ useHandCursor: true });
+    other.on("pointerdown", () => {
+      this.seed = Math.floor(Math.random() * 1e9);
+      this.draw();
+    });
+    const start = this.text(W - 10, ey + 44, "Commencer ▶", 16).setOrigin(1, 0).setBackgroundColor("#3f7f3a").setPadding(12, 8, 12, 8).setInteractive({ useHandCursor: true });
+    start.on("pointerdown", () => this.start());
+    items.push(other, start);
+    this.root = this.add.container(0, 0, items);
+    this.layout();
+  }
+
+  private layout() {
+    if (!this.root) return;
+    const W = 820;
+    const H = 360;
     const sc = Math.min(1.4, (this.scale.width - 16) / W, (this.scale.height - 16) / H);
     this.root.setScale(sc).setPosition((this.scale.width - W * sc) / 2, (this.scale.height - H * sc) / 2);
   }
 
-  private refresh() {
-    for (const c of this.classCards) {
-      const on = c.id === this.heroClass;
-      c.bg.setFillStyle(on ? COL.on : COL.card).setStrokeStyle(on ? 2 : 1, on ? COL.gold : COL.edge);
-    }
-    for (const r of this.evoRows) {
-      const on = r.value === this.evolution;
-      r.bg.setFillStyle(on ? COL.on : COL.card).setStrokeStyle(on ? 2 : 1, on ? COL.gold : COL.edge);
-    }
-    const k = CLASSES[this.heroClass];
-    this.abilityText.setText(`${k.ability} : ${k.abilityDesc}`);
-    this.seedText.setText(`Monde n° ${this.seed}`);
-  }
-
   private start() {
-    this.scene.start("game", { fresh: true, seed: this.seed, opts: { evolution: this.evolution, heroClass: this.heroClass } });
+    const cls: ClassId = this.main.kind === "class" ? this.main.id : this.sub?.kind === "class" ? this.sub.id : "commoner";
+    const job: JobId | null = this.main.kind === "job" ? this.main.id : this.sub?.kind === "job" ? this.sub.id : null;
+    this.scene.start("game", { fresh: true, seed: this.seed, opts: { evolution: this.evolution, heroClass: cls, heroJob: job, heroMain: this.main.kind } });
   }
 }

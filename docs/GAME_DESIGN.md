@@ -70,7 +70,7 @@ Décisions :
 - **Monde généré** à chaque partie : lacs, forêts, relief, ressources et points d'intérêt placés par graine.
 - Pistes pour plus tard : factions et réputation, PNJ qui voyagent, caravanes, raids nocturnes, stockage par catégorie.
 
-## Spécialisations : métier ou classe (en cours)
+## Spécialisations : métier ou classe
 
 - Chaque personnage a **une spécialité principale** : soit une **classe** (combat : Guerrier, Rôdeur, Mage, Clerc), soit un **métier** (Bûcheron, Mineur, Cueilleur, Bâtisseur, Fermier, Chasseur, Cuisinier, Forgeron, Érudit, Druide).
 - Il peut avoir **une spécialité secondaire de l'autre type** (ex. métier Bûcheron + sous-classe Guerrier, ou classe Mage + sous-métier Druide).
@@ -82,6 +82,10 @@ Décisions :
 - **Ateliers et outils** : rang 1 libre ; **rang 2 : l'atelier de la spécialité** (constructible dès qu'un personnage atteint le niveau 2) ; **rangs 3-4 : l'outil** de la spécialité, fabriqué à la Forge par un Forgeron (fer, bois).
 - Nouveaux métiers : Fermier (entretient les champs), Chasseur (gibier : viande, peaux), Cuisinier (repas plus nourrissants à la cuisine), Forgeron (outils à la forge), Érudit (accélère la recherche), Druide (fait pousser la nature).
 - Migration : Druide (classe) → métier Druide ; Artisan nain → métier Bâtisseur.
+- Ateliers (14) : Scierie, Taillerie, Herboristerie, Charpenterie, Grange, Pavillon de chasse, Cuisine, Forge, Bibliothèque, Cercle druidique (métiers) ; Caserne, Archerie, Tour arcanique, Chapelle (classes). Un seul de chaque.
+- Outils (14) : Hache, Pioche, Faucille, Marteau, Houe, Arc de chasse, Ustensiles, Pince de forge, Grimoire, Serpe d'or (métiers) ; Épée, Arc long, Bâton runique, Relique (classes). Commandés dans Village → Outils & forge, fabriqués par un personnage au métier/occupation Forgeron. Un outil au village : rangs 3-4 + 10 % dans l'activité du métier.
+- Activités : Fermier (entretient un champ : +2 nourriture, 1 fois/heure/champ), Chasseur (cerfs : 3 viande + 1 peau), Cuisinier (2 nourriture → 1 repas = +45 de satiété, mangé en priorité), Forgeron (outils), Érudit (recherche ×1,5 pendant qu'il étudie), Druide (plante des arbres près du camp, croissance périodique).
+- Gibier : jusqu'à 5 cerfs, le jour comme la nuit ; ils fuient à 4 cases.
 
 ## Feuille de route
 

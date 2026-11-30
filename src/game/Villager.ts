@@ -8,6 +8,7 @@ import { bagIsEmpty, bagToString, Inventory, ITEM_LIST, type Slot } from "./item
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import { type ClassId, CLASSES } from "./classes";
 import { type Mods, nodeById } from "./classtree";
+import { CLASS_GEAR, hasAffinity, JOB_SKILL, jobNode, type JobId, JOBS, PROGRESSION, SYNERGY, TOOLS as TOOLS_DATA } from "./jobs";
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS } from "./skills";
 import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
 import { HARVEST, isHarvestable, key, type ObjType, skillOfItem } from "./world";
@@ -29,7 +30,9 @@ export type Order =
   /** Attaquer un PNJ (le joueur le déclare ennemi). */
   | { kind: "fight"; target: number }
   /** Réparer un rempart abîmé. */
-  | { kind: "repair"; site: number; auto?: boolean };
+  | { kind: "repair"; site: number; auto?: boolean }
+  /** Travail d'atelier : entretenir un champ, cuisiner, forger, étudier, planter. */
+  | { kind: "work"; what: "tend" | "cook" | "smith" | "study" | "plant"; site: number; at?: Point; auto?: boolean };
 
 export interface VillagerSave {
   name: string;
@@ -57,6 +60,10 @@ export interface VillagerSave {
   xp?: Partial<Record<SkillId, number>>;
   perks?: PerkId[];
   classPerks?: string[];
+  jobPerks?: string[];
+  job?: JobId | null;
+  mainKind?: "class" | "job";
+  jobXp?: number;
   occupation?: Occupation;
   arrivedDay?: number;
 }
@@ -80,6 +87,7 @@ const SLEEP_GROUND_PER_MS = 100 / (12 * H);
 const HEALTH_DRAIN_PER_MS = 100 / (12 * H); // affamé : mort en 12 h
 const HEALTH_REGEN_PER_MS = 100 / (24 * H);
 const FOOD_VALUE = 20; // une baie = +20 de satiété
+const MEAL_VALUE = 45; // un repas cuisiné = +45
 const RESPAWN_MS = 2 * H;
 
 const PUNCH = 10;
@@ -89,6 +97,7 @@ export const HUNGRY = 35;
 export const TIRED = 25;
 
 const px = (t: number) => t * TILE + TILE / 2;
+const TOOL_NAME = (t: string) => TOOLS_DATA[t as keyof typeof TOOLS_DATA]?.name ?? t;
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 
 /**
@@ -142,6 +151,12 @@ export class Villager {
   perks: PerkId[] = [];
   /** Talents de l'arbre de classe (ex. « warrior:0:1 »). */
   classPerks: string[] = [];
+  /** Métier (spécialité non combattante) et ses talents. */
+  job: JobId | null = null;
+  jobPerks: string[] = [];
+  jobXp = 0;
+  /** Spécialité principale : la classe ou le métier (l'autre, s'il existe, est secondaire). */
+  mainKind: "class" | "job" = "class";
   occupation: Occupation = "free";
   /** Jour d'arrivée (inconnus : ils repartent s'ils sont ignorés). */
   arrivedDay = 0;
@@ -180,40 +195,132 @@ export class Villager {
   }
 
   get skillPoints() {
-    const earned = 1 + Math.floor((SKILL_LIST.reduce((n, s) => n + this.level(s), 0) * 2) / 3);
-    const spent = this.perks.reduce((n, p) => n + PERKS[p].cost, 0) + this.classPerks.reduce((n, id) => n + (nodeById(id)?.cost ?? 0), 0);
+    const earned = 1 + Math.floor(SKILL_LIST.reduce((n, s) => n + this.level(s), 0) / 3);
+    return earned - this.perks.reduce((n, p) => n + PERKS[p].cost, 0);
+  }
+
+  // ---------- Spécialités : classe et métier ----------
+
+  get hasClass() {
+    return this.cls !== "commoner";
+  }
+
+  /** La classe est-elle la spécialité secondaire ? */
+  isSub(kind: "class" | "job") {
+    return this.mainKind !== kind;
+  }
+
+  /** Vitesse de progression d'une spécialité (principale, secondaire, avec affinité). */
+  rate(kind: "class" | "job") {
+    if (!this.isSub(kind)) return PROGRESSION.main;
+    return this.affinity ? PROGRESSION.subAffinity : PROGRESSION.sub;
+  }
+
+  /** Classe et métier liés : progression secondaire plus rapide et synergie. */
+  get affinity() {
+    return this.hasClass && hasAffinity(this.job, this.cls);
+  }
+
+  classLevel() {
+    return levelOf(this.xp.combat);
+  }
+
+  jobLevel() {
+    return levelOf(this.jobXp);
+  }
+
+  gainJobXp(n: number) {
+    if (!this.job || !this.recruited) return;
+    const before = this.jobLevel();
+    this.jobXp += n * this.rate("job");
+    if (this.jobLevel() > before) this.colony.toast(`${this.name} : ${JOBS[this.job].name} niveau ${this.jobLevel()}`);
+  }
+
+  /** Points de l'arbre d'une spécialité : principale 1 par niveau (+1 au départ), secondaire 1 tous les 2 niveaux. */
+  specPoints(kind: "class" | "job") {
+    const lvl = kind === "class" ? this.classLevel() : this.jobLevel();
+    const earned = this.isSub(kind) ? Math.floor(lvl / 2) : lvl + 1;
+    const spent = (kind === "class" ? this.classPerks : this.jobPerks).reduce((n, id) => n + (this.specNode(id)?.cost ?? 0), 0);
     return earned - spent;
   }
 
-  /** Effets cumulés des talents de classe. */
+  specNode(id: string) {
+    return id.startsWith("job:") ? jobNode(id) : nodeById(id);
+  }
+
+  /** Atelier et outil requis pour une spécialité. */
+  gear(kind: "class" | "job") {
+    if (kind === "job") return this.job ? { workshop: JOBS[this.job].workshop, tool: JOBS[this.job].tool } : null;
+    return this.hasClass ? CLASS_GEAR[this.cls as Exclude<ClassId, "commoner">] : null;
+  }
+
+  /** Pourquoi un talent est verrouillé (null s'il est accessible). */
+  lockReason(id: string): string | null {
+    const kind = id.startsWith("job:") ? "job" : "class";
+    const n = this.specNode(id);
+    if (!n) return "Talent inconnu";
+    const own = kind === "job" ? !!this.job && id.startsWith(`job:${this.job}:`) : id.startsWith(`${this.cls}:`);
+    if (!own) return "Autre spécialité";
+    const parts = id.split(":");
+    const t = Number(parts[parts.length - 1]);
+    if (t > 0 && !(kind === "job" ? this.jobPerks : this.classPerks).includes([...parts.slice(0, -1), t - 1].join(":"))) return "Il faut le talent précédent de la branche";
+    if (this.isSub(kind) && n.tier > PROGRESSION.subMaxTier) return `Spécialité secondaire : rangs 1-${PROGRESSION.subMaxTier} seulement`;
+    const g = this.gear(kind);
+    const c = this.colony;
+    if (g && n.tier >= 2 && !c.buildings.some((b) => b.type === g.workshop && b.built && b.owner === undefined)) return `Atelier requis : ${BLUEPRINTS[g.workshop].name}`;
+    if (g && n.tier >= 3 && !(c.tools[g.tool] > 0)) return `Outil requis : ${TOOL_NAME(g.tool)}`;
+    if (this.specPoints(kind) < n.cost) return `Pas assez de points (${n.cost} requis)`;
+    return null;
+  }
+
+  /** Effets cumulés des talents de classe et de métier (et de la synergie). */
   get cm(): Mods {
     const out: Mods = {};
+    const add = (m: Mods, f = 1) => {
+      for (const [k, v] of Object.entries(m)) out[k as keyof Mods] = (out[k as keyof Mods] ?? 0) + (v as number) * f;
+    };
     for (const id of this.classPerks) {
       const n = nodeById(id);
-      if (!n) continue;
-      for (const [k, v] of Object.entries(n.mods)) out[k as keyof Mods] = (out[k as keyof Mods] ?? 0) + (v as number);
+      if (n) add(n.mods);
     }
+    for (const id of this.jobPerks) {
+      const n = jobNode(id);
+      if (n) add(n.mods);
+    }
+    if (this.affinity) add(SYNERGY);
+    // Outil de son métier au village : +20 % dans son activité
+    if (this.job && this.colony.tools[JOBS[this.job].tool] > 0) add({ wood: 0.2, stone: 0.2, food: 0.2, build: 0.2, farm: 0.2, hunt: 0.2, cook: 0.2, smith: 0.2, research: 0.2, grow: 0.2 }, 0.5);
     return out;
   }
 
   classNodeState(id: string): "owned" | "available" | "locked" {
-    if (this.classPerks.includes(id)) return "owned";
-    const n = nodeById(id);
-    if (!n || !id.startsWith(`${this.cls}:`)) return "locked";
-    const [c, b, t] = id.split(":");
-    if (Number(t) > 0 && !this.classPerks.includes(`${c}:${b}:${Number(t) - 1}`)) return "locked";
-    return this.skillPoints >= n.cost ? "available" : "locked";
+    if (this.classPerks.includes(id) || this.jobPerks.includes(id)) return "owned";
+    return this.lockReason(id) ? "locked" : "available";
   }
 
   buyClassPerk(id: string): string {
-    const n = nodeById(id);
+    const n = this.specNode(id);
     if (!n) return "Talent inconnu";
-    const st = this.classNodeState(id);
-    if (st === "owned") return `${this.name} a déjà ${n.name}`;
-    if (st === "locked") return this.skillPoints < n.cost ? `Pas assez de points (${n.cost} requis)` : "Il faut d'abord le talent précédent de la branche";
-    this.classPerks.push(id);
+    if (this.classPerks.includes(id) || this.jobPerks.includes(id)) return `${this.name} a déjà ${n.name}`;
+    const why = this.lockReason(id);
+    if (why) return why;
+    (id.startsWith("job:") ? this.jobPerks : this.classPerks).push(id);
     return `${this.name} apprend ${n.name} !`;
   }
+
+  /** Nom et niveau des spécialités, pour l'affichage. */
+  specLabel(kind: "class" | "job") {
+    if (kind === "class") return this.hasClass ? `${this.klass.symbol} ${this.klass.name} niv. ${this.classLevel()}` : "";
+    return this.job ? `${JOBS[this.job].symbol} ${JOBS[this.job].name} niv. ${this.jobLevel()}` : "";
+  }
+
+  get mainSymbol() {
+    return this.mainKind === "job" && this.job ? JOBS[this.job].symbol : this.klass.symbol;
+  }
+
+
+
+
 
   perkState(p: PerkId): "owned" | "available" | "locked" {
     if (this.has(p)) return "owned";
@@ -241,6 +348,8 @@ export class Villager {
 
   gainXp(s: SkillId, n: number) {
     if (!this.recruited) return;
+    if (this.job && JOB_SKILL[this.job] === s) this.gainJobXp(n);
+    if (s === "combat" && this.hasClass) n *= this.rate("class");
     const before = this.level(s);
     const ptsBefore = this.skillPoints;
     this.xp[s] += n;
@@ -276,6 +385,18 @@ export class Villager {
     Object.assign(v.xp, s.xp ?? {});
     v.perks = s.perks ?? [];
     v.classPerks = s.classPerks ?? [];
+    v.jobPerks = s.jobPerks ?? [];
+    v.job = s.job ?? null;
+    v.jobXp = s.jobXp ?? 0;
+    v.mainKind = s.mainKind ?? "class";
+    // Anciennes classes devenues métiers
+    const old = s.cls as string | undefined;
+    if (old === "druid" || old === "artisan") {
+      v.job = old === "druid" ? "druid" : "builder";
+      v.mainKind = "job";
+      v.cls = "commoner";
+      v.classPerks = [];
+    }
     v.occupation = s.occupation ?? "free";
     v.arrivedDay = s.arrivedDay ?? 0;
     v.applyPerks();
@@ -309,6 +430,10 @@ export class Villager {
       xp: { ...this.xp },
       perks: [...this.perks],
       classPerks: [...this.classPerks],
+      jobPerks: [...this.jobPerks],
+      job: this.job,
+      jobXp: this.jobXp,
+      mainKind: this.mainKind,
       occupation: this.occupation,
       arrivedDay: this.arrivedDay,
     };
@@ -355,7 +480,7 @@ export class Villager {
 
   get status() {
     if (!this.recruited) return "Inconnu";
-    if (this.fighting) return "Se bat contre un loup !";
+    if (this.fighting) return "Se bat !";
     if (this.dead) {
       const h = Math.ceil(this.respawnLeft / H);
       return `Mort · revient au camp dans ${h} h`;
@@ -398,6 +523,8 @@ export class Villager {
         return "Attaque";
       case "repair":
         return "Répare un rempart";
+      case "work":
+        return { tend: "Entretient un champ", cook: "Cuisine", smith: "Forge un outil", study: "Étudie", plant: "Plante un arbre" }[o.what];
       case "talk":
         return o.what === "gift" ? "Va offrir un cadeau" : o.what === "recruit" ? "Va proposer de rejoindre le village" : "Va discuter";
     }
@@ -541,7 +668,18 @@ export class Villager {
   }
 
   /** Capacités de classe (automatiques). */
+  private growCd = 20000;
+
   private useAbility(dt: number) {
+    // Métier Druide : fait pousser la nature autour de lui
+    if (this.job === "druid") {
+      this.growCd -= dt;
+      if (this.growCd <= 0) {
+        this.growCd = 30000 * (1 - Math.min(0.6, this.cm.grow ?? 0)) / (this.isSub("job") ? PROGRESSION.subAbility : 1);
+        if (this.colony.druidGrowth(this.tile)) this.colony.emit("fx", { kind: "grow", to: this.tile, z: this.z });
+        this.gainJobXp(15);
+      }
+    }
     this.abilityCd -= dt;
     if (this.abilityCd > 0) return;
     const c = this.colony;
@@ -551,7 +689,7 @@ export class Villager {
         if (!wolf) return void (this.abilityCd = 500);
         this.abilityCd = 5000 * (1 - Math.min(0.6, this.cm.abilityCd ?? 0));
         c.emit("fx", { kind: "fireball", from: this.tile, to: wolf.tile, z: this.z });
-        wolf.hurt(Math.round(22 * this.skillMul("combat") * (1 + (this.cm.abilityPower ?? 0))), this);
+        wolf.hurt(Math.round(22 * this.skillMul("combat") * (1 + (this.cm.abilityPower ?? 0)) * (this.isSub("class") ? PROGRESSION.subAbility : 1)), this);
         this.gainXp("combat", 4);
         return;
       }
@@ -559,16 +697,12 @@ export class Villager {
         this.abilityCd = 4000 * (1 - Math.min(0.6, this.cm.abilityCd ?? 0));
         const hurt = c.villagers.filter((v) => v.recruited && !v.dead && v.z === this.z && v.health < v.maxHealth && Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) <= 4);
         for (const v of hurt) {
-          v.heal(6 * (1 + (this.cm.abilityPower ?? 0)));
+          v.heal(6 * (1 + (this.cm.abilityPower ?? 0)) * (this.isSub("class") ? PROGRESSION.subAbility : 1));
           c.emit("fx", { kind: "heal", to: v.tile, z: v.z });
         }
         return;
       }
-      case "druid": {
-        this.abilityCd = 30000 * (1 - Math.min(0.6, this.cm.abilityCd ?? 0));
-        if (c.druidGrowth(this.tile)) c.emit("fx", { kind: "grow", to: this.tile });
-        return;
-      }
+
       default:
         this.abilityCd = 5000; // capacités passives : rien à déclencher
     }
@@ -618,6 +752,42 @@ export class Villager {
     if (occ === "guard") {
       const foe = c.hostileNear(camp, 12, 0);
       if (foe) return { kind: "fight", target: foe.id };
+    }
+    const mine = (t: string) => c.buildings.find((b) => b.type === t && b.built && b.owner === undefined);
+    if (occ === "farm") {
+      const fields = c.buildings.filter((b) => b.type === "field" && b.built && b.owner === undefined && c.clock.minutes - (b.tendedAt ?? -1e9) > 60);
+      const f = fields.sort((a, b) => Math.abs(a.x - this.tile.x) + Math.abs(a.y - this.tile.y) - (Math.abs(b.x - this.tile.x) + Math.abs(b.y - this.tile.y)))[0];
+      return f && c.season() !== 3 ? { kind: "work", what: "tend", site: f.id, auto: true } : null;
+    }
+    if (occ === "cook") {
+      const k = mine("kitchen");
+      return k && c.stock.items.food >= 2 && c.stock.items.meal < 30 ? { kind: "work", what: "cook", site: k.id, auto: true } : null;
+    }
+    if (occ === "smith") {
+      const f = mine("forge");
+      const t = c.craftQueue[0];
+      return f && t && c.stock.has(TOOLS_DATA[t].cost) ? { kind: "work", what: "smith", site: f.id, auto: true } : null;
+    }
+    if (occ === "research") {
+      const place = mine("library") ?? mine("hall");
+      return place && c.research ? { kind: "work", what: "study", site: place.id, auto: true } : null;
+    }
+    if (occ === "grow") {
+      const trees = [...c.world.objects.values()].filter((o) => o.type === "tree" && Math.abs(o.x - camp.x) + Math.abs(o.y - camp.y) <= 14).length;
+      if (night || trees >= 30) return null;
+      for (let i = 0; i < 20; i++) {
+        const p = { x: camp.x + Math.round((Math.random() - 0.5) * 24), y: camp.y + Math.round((Math.random() - 0.5) * 24) };
+        if (!c.world.isWalkable(p) || c.world.terrain[p.y]?.[p.x] !== "grass" || c.occupied(p)) continue;
+        if (c.buildings.some((b) => Math.abs(b.x - p.x) + Math.abs(b.y - p.y) < 5)) continue;
+        return { kind: "work", what: "plant", site: -1, at: p, auto: true };
+      }
+      return null;
+    }
+    if (occ === "hunt") {
+      if (night) return null;
+      const deer = c.wolves.filter((w) => w.kind === "deer" && !w.dead && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 30);
+      const d = deer.sort((a, b) => Math.abs(a.tile.x - this.tile.x) + Math.abs(a.tile.y - this.tile.y) - (Math.abs(b.tile.x - this.tile.x) + Math.abs(b.tile.y - this.tile.y)))[0];
+      return d ? { kind: "attack", wolf: d.id, auto: true } : null;
     }
     if (c.stock.free() <= 0 && !night) return null; // entrepôts pleins : rien à récolter
 
@@ -786,7 +956,7 @@ export class Villager {
       const comfort = bedB ? 1 + comfortOf(bedB) : 1;
       this.energy = clamp(this.energy + dt * (this.bed !== null ? SLEEP_BED_PER_MS : SLEEP_GROUND_PER_MS) * (this.has("sleeper") ? 1.3 : 1) * comfort);
     } else {
-      this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy") * (this.has("tireless") ? 0.75 : 1));
+      this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy") * (this.has("tireless") ? 0.75 : 1) * (1 - Math.min(0.5, this.cm.energy ?? 0)));
     }
     if (this.hunger <= 0) this.health = Math.max(0, this.health - dt * HEALTH_DRAIN_PER_MS);
     else if (this.hunger > 50) this.heal(dt * HEALTH_REGEN_PER_MS * (this.has("tireless") ? 2 : 1) * (this.colony.has("medicine") ? 1.5 : 1));
@@ -885,8 +1055,9 @@ export class Villager {
         if (!isHarvestable(obj)) return fail();
         const base = HARVEST[obj!.type];
         const skill = skillOfItem(base.item) as SkillId;
-        const classBonus = (this.cls === "druid" && skill === "food") || (this.cls === "artisan" && skill === "stone") ? 1 : 0;
-        const classSpeed = this.cls === "artisan" && skill === "stone" ? 1.3 : 1;
+        const m = this.cm;
+        const classBonus = Math.random() < (m.yield ?? 0) ? 1 : 0; // chance de +1 (talents de métier)
+        const classSpeed = 1 + ((m[skill as "wood" | "stone" | "food"] ?? 0) as number);
         const techSpeed = c.has("iron_tools") ? 1.2 : 1;
         const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0) + classBonus, ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1) * classSpeed * techSpeed * (1 + (this.cm.harvest ?? 0))) };
         if (!this.inv.canAdd(h.item, h.n)) {
@@ -1010,12 +1181,12 @@ export class Villager {
       }
 
       case "eat": {
-        if (this.inv.count("food") > 0) {
+        if (this.inv.count("food") + this.inv.count("meal") > 0) {
           this.action = { ms: 1200, left: 1200, run: () => this.eat("inv") };
           return true;
         }
         const s = c.nearestStorage(this.tile);
-        if (c.stock.items.food > 0 && s) {
+        if (c.stock.items.food + c.stock.items.meal > 0 && s) {
           if (!go(adjacentTo(s.x, s.y, s.w, s.h))) return fail();
           this.action = { ms: 1200, left: 1200, run: () => this.eat("stock") };
           return true;
@@ -1048,7 +1219,7 @@ export class Villager {
           return this.begin({ kind: "deposit" });
         }
         if (!go(adjacentTo(o.at.x, o.at.y))) return fail();
-        const ms = 3200 / (this.skillMul("stone") * (this.cls === "artisan" ? 1.3 : 1) * (c.has("iron_tools") ? 1.2 : 1));
+        const ms = 3200 / (this.skillMul("stone") * (1 + (this.cm.stone ?? 0)) * (c.has("iron_tools") ? 1.2 : 1));
         this.action = {
           ms,
           left: ms,
@@ -1075,6 +1246,68 @@ export class Villager {
         if (!go(adjacentTo(npc.tile.x, npc.tile.y))) return fail();
         this.path = this.path.slice(0, 3);
         this.action = { ms: 100, left: 100, run: () => void (c.villagerById(o.target) && this.queue.unshift(o)) };
+        return true;
+      }
+
+      case "work": {
+        const xpJob = (job: JobId, n: number) => (this.job === job ? this.gainJobXp(n) : this.gainXp("build", Math.round(n / 3)));
+        const bonus = () => (Math.random() < (this.cm.yield ?? 0) ? 1 : 0);
+        if (o.what === "plant") {
+          const at = o.at!;
+          if (!w.isWalkable(at)) return fail();
+          if (!go(adjacentTo(at.x, at.y))) return fail();
+          const ms = 4000 / (1 + (this.cm.grow ?? 0));
+          this.action = { ms, left: ms, wobble: true, run: () => {
+            if (!w.isWalkable(at) || c.occupied(at)) return;
+            c.plantTree(at);
+            xpJob("druid", 10);
+          } };
+          return true;
+        }
+        const b = c.building(o.site);
+        if (!b || !b.built) return fail();
+        if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return fail();
+        let ms = 3000;
+        let run: () => void = () => {};
+        if (o.what === "tend") {
+          ms = 2500 / (1 + (this.cm.farm ?? 0));
+          run = () => {
+            c.stock.add({ food: Math.round(2 * (1 + (this.cm.farm ?? 0))) + bonus() });
+            b.tendedAt = c.clock.minutes;
+            xpJob("farmer", 12);
+          };
+        } else if (o.what === "cook") {
+          ms = 3000 / (1 + (this.cm.cook ?? 0));
+          run = () => {
+            if (c.stock.items.food < 2) return;
+            c.stock.take({ food: 2 });
+            c.stock.add({ meal: 1 + bonus() });
+            xpJob("cook", 8);
+          };
+        } else if (o.what === "smith") {
+          const t = c.craftQueue[0];
+          if (!t) return fail();
+          ms = TOOLS_DATA[t].workMs / (1 + (this.cm.smith ?? 0));
+          run = () => {
+            const cost = TOOLS_DATA[t].cost;
+            if (c.craftQueue[0] !== t || !c.stock.has(cost)) return;
+            c.stock.take(cost);
+            if (cost.iron && bonus()) c.stock.add({ iron: 1 }); // talent : économise du fer
+            c.tools[t]++;
+            c.craftQueue.shift();
+            c.toast(`Outil fabriqué : ${TOOLS_DATA[t].name}`);
+            xpJob("smith", 20);
+          };
+        } else if (o.what === "study") {
+          if (!c.research) return fail();
+          ms = 3000;
+          run = () => {
+            if (c.research) c.research.left -= 3000 * 1.5 * (1 + (this.cm.research ?? 0));
+            xpJob("scholar", 6);
+          };
+        }
+        this.phase = "work";
+        this.action = { ms, left: ms, wobble: true, run };
         return true;
       }
 
@@ -1156,10 +1389,17 @@ export class Villager {
     }
   }
 
+  /** Mange : les repas d'abord (plus nourrissants), puis la nourriture brute. */
   private eat(from: "inv" | "stock") {
-    const want = Math.max(1, Math.ceil((95 - this.hunger) / FOOD_VALUE));
-    const n = from === "inv" ? this.inv.remove("food", want) : this.colony.stock.take({ food: want }).food ?? 0;
-    this.hunger = clamp(this.hunger + n * FOOD_VALUE);
+    let need = 95 - this.hunger;
+    const meals = from === "inv" ? this.inv.remove("meal", Math.max(1, Math.ceil(need / MEAL_VALUE))) : this.colony.stock.take({ meal: Math.max(1, Math.ceil(need / MEAL_VALUE)) }).meal ?? 0;
+    this.hunger = clamp(this.hunger + meals * MEAL_VALUE);
+    need = 95 - this.hunger;
+    if (need > 5) {
+      const want = Math.max(1, Math.ceil(need / FOOD_VALUE));
+      const n = from === "inv" ? this.inv.remove("food", want) : this.colony.stock.take({ food: want }).food ?? 0;
+      this.hunger = clamp(this.hunger + n * FOOD_VALUE);
+    }
   }
 
   private startSleep() {

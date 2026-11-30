@@ -1,7 +1,12 @@
 import { type Bag, ITEM_LIST } from "./items";
 import type { TechId } from "./tech";
 
-export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine" | "stonewall" | "gate" | "longhouse" | "manor";
+export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine" | "stonewall" | "gate" | "longhouse" | "manor" | WorkshopType;
+
+/** Ateliers : un par spécialité (métier ou classe), ils débloquent le rang 2 de son arbre. */
+export type WorkshopType =
+  | "sawmill" | "quarry" | "herbalist" | "carpentry" | "barn" | "lodge" | "kitchen" | "forge" | "library" | "grove"
+  | "barracks" | "archery" | "arcane" | "chapel";
 
 export interface Blueprint {
   name: string;
@@ -31,6 +36,8 @@ export interface Blueprint {
   gate?: boolean;
   /** Rang du village requis (1 Village, 2 Bourg). */
   tier?: number;
+  /** Atelier d'une spécialité : il faut un personnage de niveau 2 dans celle-ci pour le bâtir. */
+  workshopOf?: string;
 }
 
 export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
@@ -42,6 +49,20 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
   palisade: { name: "Palissade", desc: "Mur de bois (60 PV) : bloque loups et pillards", w: 1, h: 1, cost: { wood: 3 }, workMs: 1200, texture: "b-palisade", tech: "palisade", movable: true, hp: 60 },
   longhouse: { name: "Grande maison", desc: "Maison 3×2 : 2 maisons, 6 meubles par étage", w: 3, h: 2, cost: { wood: 40, stone: 16 }, workMs: 14000, texture: "b-longhouse", houses: 2, maxFloors: 2, tier: 1 },
   manor: { name: "Manoir", desc: "Maison 3×3 : 3 maisons, 9 meubles par étage", w: 3, h: 3, cost: { wood: 60, stone: 50, iron: 5 }, workMs: 20000, texture: "b-manor", houses: 3, maxFloors: 2, tier: 2 },
+  sawmill: { name: "Scierie", desc: "Atelier du Bûcheron", w: 2, h: 2, cost: { wood: 20, stone: 6 }, workMs: 9000, texture: "b-ws-sawmill", workshopOf: "job:lumberjack" },
+  quarry: { name: "Taillerie", desc: "Atelier du Mineur", w: 2, h: 2, cost: { wood: 12, stone: 16 }, workMs: 9000, texture: "b-ws-quarry", workshopOf: "job:miner" },
+  herbalist: { name: "Herboristerie", desc: "Atelier du Cueilleur", w: 2, h: 2, cost: { wood: 18, stone: 4 }, workMs: 9000, texture: "b-ws-herbalist", workshopOf: "job:gatherer" },
+  carpentry: { name: "Charpenterie", desc: "Atelier du Bâtisseur", w: 2, h: 2, cost: { wood: 24, stone: 8 }, workMs: 9000, texture: "b-ws-carpentry", workshopOf: "job:builder" },
+  barn: { name: "Grange", desc: "Atelier du Fermier", w: 2, h: 2, cost: { wood: 24, stone: 4 }, workMs: 9000, texture: "b-ws-barn", workshopOf: "job:farmer" },
+  lodge: { name: "Pavillon de chasse", desc: "Atelier du Chasseur", w: 2, h: 2, cost: { wood: 20, stone: 4 }, workMs: 9000, texture: "b-ws-lodge", workshopOf: "job:hunter" },
+  kitchen: { name: "Cuisine", desc: "Atelier du Cuisinier : repas", w: 2, h: 2, cost: { wood: 14, stone: 14 }, workMs: 9000, texture: "b-ws-kitchen", workshopOf: "job:cook" },
+  forge: { name: "Forge", desc: "Atelier du Forgeron : outils", w: 2, h: 2, cost: { wood: 12, stone: 20 }, workMs: 9000, texture: "b-ws-forge", workshopOf: "job:smith" },
+  library: { name: "Bibliothèque", desc: "Atelier de l'Érudit", w: 2, h: 2, cost: { wood: 24, stone: 12 }, workMs: 9000, texture: "b-ws-library", workshopOf: "job:scholar" },
+  grove: { name: "Cercle druidique", desc: "Atelier du Druide", w: 2, h: 2, cost: { wood: 10, stone: 14 }, workMs: 9000, texture: "b-ws-grove", workshopOf: "job:druid" },
+  barracks: { name: "Caserne", desc: "Atelier du Guerrier", w: 2, h: 2, cost: { wood: 20, stone: 16 }, workMs: 9000, texture: "b-ws-barracks", workshopOf: "class:warrior" },
+  archery: { name: "Archerie", desc: "Atelier du Rôdeur", w: 2, h: 2, cost: { wood: 24, stone: 6 }, workMs: 9000, texture: "b-ws-archery", workshopOf: "class:ranger" },
+  arcane: { name: "Tour arcanique", desc: "Atelier du Mage", w: 2, h: 2, cost: { wood: 12, stone: 24 }, workMs: 9000, texture: "b-ws-arcane", workshopOf: "class:mage" },
+  chapel: { name: "Chapelle", desc: "Atelier du Clerc", w: 2, h: 2, cost: { wood: 16, stone: 20 }, workMs: 9000, texture: "b-ws-chapel", workshopOf: "class:cleric" },
   stonewall: { name: "Mur de pierre", desc: "Rempart solide (160 PV)", w: 1, h: 1, cost: { stone: 6 }, workMs: 2500, texture: "b-stonewall", tech: "masonry", hp: 160 },
   gate: { name: "Porte", desc: "Tes villageois passent, les ennemis non (100 PV)", w: 1, h: 1, cost: { wood: 8, stone: 2 }, workMs: 2500, texture: "b-gate", tech: "palisade", walkable: true, gate: true, hp: 100 },
   bigstock: { name: "Grand entrepôt", desc: "+400 places de stockage", w: 1, h: 1, cost: { wood: 30, stone: 10 }, workMs: 8000, texture: "b-bigstock", storage: 400, tech: "granary", movable: true , maxFloors: 2 },
@@ -52,6 +73,8 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
 };
 
 export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "stairs", "mine", "field", "palisade", "bigstock", "tower", "stonehouse", "longhouse", "manor", "stonewall", "gate"];
+export const WORKSHOPS: WorkshopType[] = ["sawmill", "quarry", "herbalist", "carpentry", "barn", "lodge", "kitchen", "forge", "library", "grove", "barracks", "archery", "arcane", "chapel"];
+export const WORKSHOP_COLORS: Record<WorkshopType, string> = {sawmill: "#9b6b3d", quarry: "#7f858b", herbalist: "#5aa05a", carpentry: "#c9a77c", barn: "#c0392b", lodge: "#6b4423", kitchen: "#e8662c", forge: "#3e2d3c", library: "#3b5f9a", grove: "#2d6a2f", barracks: "#8e2a20", archery: "#3c8a3f", arcane: "#7b4fb3", chapel: "#e9c46a"};
 
 export interface Building {
   id: number;
@@ -74,6 +97,8 @@ export interface Building {
   upgrading?: boolean;
   /** Durabilité actuelle (remparts). */
   hp?: number;
+  /** Champ : dernière minute de jeu où un fermier l'a entretenu. */
+  tendedAt?: number;
   /** Meubles (maisons) : un emplacement par case et par étage. */
   furniture?: (FurnitureId | null)[];
   /** La caisse de départ. */

@@ -58,14 +58,20 @@ export const PERKS: Record<PerkId, Perk> = {
 export const PERK_LIST = Object.keys(PERKS) as PerkId[];
 
 /** Ce que fait un villageois quand il n'a pas d'ordre. */
-export type Occupation = "wait" | "free" | "wood" | "stone" | "food" | "build" | "guard";
+export type Occupation = "wait" | "free" | "wood" | "stone" | "food" | "build" | "guard" | "farm" | "hunt" | "cook" | "smith" | "research" | "grow";
 export const OCCUPATIONS: { id: Occupation; name: string; desc: string }[] = [
   { id: "free", name: "Libre", desc: "Fait ce dont le village a le plus besoin" },
   { id: "wood", name: "Bûcheron", desc: "Coupe des arbres près du camp" },
   { id: "stone", name: "Mineur", desc: "Extrait de la pierre près du camp" },
   { id: "food", name: "Cueilleur", desc: "Cueille des baies près du camp" },
   { id: "build", name: "Bâtisseur", desc: "Termine les chantiers en attente" },
-  { id: "guard", name: "Garde", desc: "Chasse les loups qui approchent du camp" },
+  { id: "guard", name: "Garde", desc: "Chasse les loups et ennemis près du camp" },
+  { id: "farm", name: "Fermier", desc: "Entretient les champs" },
+  { id: "hunt", name: "Chasseur", desc: "Chasse le gibier (viande, peaux)" },
+  { id: "cook", name: "Cuisinier", desc: "Prépare des repas à la cuisine" },
+  { id: "smith", name: "Forgeron", desc: "Fabrique les outils commandés à la forge" },
+  { id: "research", name: "Érudit", desc: "Accélère la recherche en cours" },
+  { id: "grow", name: "Druide", desc: "Fait pousser arbres et baies près du camp" },
   { id: "wait", name: "Attente", desc: "Ne fait rien sans ordre" },
 ];
 export const occupationName = (o: Occupation) => OCCUPATIONS.find((x) => x.id === o)!.name;

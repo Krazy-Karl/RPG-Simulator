@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { MAP_H, MAP_W, TILE } from "../config";
 import { BLUEPRINTS, type Building, type BuildingType, buildingTexture, floorCost, type FurnitureId, remaining } from "../game/buildings";
 import { CLASSES, type ClassId } from "../game/classes";
+import { type JobId, JOBS } from "../game/jobs";
 import { Colony, type ColonySave, type NewGameOptions } from "../game/colony";
 import { type Den, HAMLET_TIERS } from "../game/evolution";
 import { bagToString } from "../game/items";
@@ -265,7 +266,13 @@ export class GameScene extends Phaser.Scene {
     }
     const seed = urlSeed || Math.floor(Math.random() * 1e9);
     const cls = (params.get("class") as ClassId) || "warrior";
-    return new Colony(seed, undefined, { evolution: Number(params.get("evo") ?? 1), heroClass: CLASSES[cls] ? cls : "warrior" });
+    const job = (params.get("job") as JobId) || null;
+    return new Colony(seed, undefined, {
+      evolution: Number(params.get("evo") ?? 1),
+      heroClass: CLASSES[cls] ? cls : "warrior",
+      heroJob: job && JOBS[job] ? job : null,
+      heroMain: params.get("main") === "job" ? "job" : "class",
+    });
   }
 
   save() {
@@ -1014,7 +1021,7 @@ export class GameScene extends Phaser.Scene {
       sp.setDepth(sp.y / TILE + 0.5);
       const label = this.labels.get(v.id);
       const zoom = this.cameras.main.zoom;
-      label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(`${v.klass.symbol} ${v.name}`);
+      label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(`${v.mainSymbol} ${v.name}`);
       label?.setColor(v.recruited ? "#ffffff" : this.colony.isHostile(v) ? "#ff6b5a" : "#ffe08a");
       // Les noms gardent la même taille à l'écran, quel que soit le zoom
       label?.setScale(1 / zoom).setY(sp.y - 15 - 2 / zoom);

@@ -1,6 +1,7 @@
 /** Classes fantastiques : chaque personnage en a une, avec une capacité propre. */
-export type ClassId = "warrior" | "ranger" | "mage" | "druid" | "cleric" | "artisan";
-export const CLASS_LIST: ClassId[] = ["warrior", "ranger", "mage", "druid", "cleric", "artisan"];
+export type ClassId = "commoner" | "warrior" | "ranger" | "mage" | "cleric";
+/** Classes de combat (au choix) ; « commoner » = sans classe. */
+export const CLASS_LIST: ClassId[] = ["warrior", "ranger", "mage", "cleric"];
 
 export interface GameClass {
   name: string;
@@ -34,18 +35,13 @@ export const CLASSES: Record<ClassId, GameClass> = {
     ability: "Boule de feu", abilityDesc: "22 dégâts à 4 cases toutes les 5 s ; sa lueur repousse les loups",
     damage: 0.6,
   },
-  druid: {
-    name: "Druide", symbol: "❦", desc: "Fait repousser la nature autour de lui",
-    ability: "Croissance", abilityDesc: "Fait mûrir les baies et plante des arbres près de lui ; +1 nourriture",
-  },
   cleric: {
     name: "Clerc", symbol: "✚", desc: "Soigne ses compagnons",
     ability: "Prière de soin", abilityDesc: "Soigne les alliés à 4 cases ; les morts reviennent 2× plus vite",
   },
-  artisan: {
-    name: "Artisan nain", symbol: "⚒", desc: "Bâtisseur et mineur hors pair",
-    ability: "Maître d'œuvre", abilityDesc: "Construit 50 % plus vite ; mine plus vite, +1 pierre",
-    build: 1.5,
+  commoner: {
+    name: "Sans classe", symbol: "", desc: "Aucune formation au combat",
+    ability: "—", abilityDesc: "Aucune capacité de combat",
   },
 };
 

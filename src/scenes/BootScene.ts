@@ -3,6 +3,7 @@ import dungeonUrl from "../assets/kenney/tiny-dungeon.png";
 import townUrl from "../assets/kenney/tiny-town.png";
 import { TILE } from "../config";
 import { HERO_SKIN, SKINS } from "../game/appearance";
+import { WORKSHOP_COLORS, WORKSHOPS } from "../game/buildings";
 
 
 /**
@@ -212,6 +213,24 @@ export class BootScene extends Phaser.Scene {
       "................",
     ], { o: "#3e2d3c", G: "#7d828c", L: "#b9bdc4", R: "#e84a3c", W: "#e8e4dc" });
     this.fromSheet("spider", "dungeon", [[122]]);
+    this.pixelArt("deer", [
+      "................",
+      "...........o.o..",
+      "..........oBoBo.",
+      "...........oBo..",
+      "..........oBBBo.",
+      "..........oBBkBo",
+      ".oo.......oBBBBo",
+      "oBBoooooooBBBoo.",
+      ".oBBBBBBBBBBBo..",
+      "..oBBWWWWWWBBo..",
+      "..oBBBBBBBBBo...",
+      "..oBo.oBo.oBo...",
+      "..oBo.oBo.oBo...",
+      "..oo..oo..oo....",
+      "................",
+      "................",
+    ], { o: "#3e2d3c", B: "#a0663a", W: "#e8d2b0", k: "#1c1418" });
     const cave = { o: "#3e2d3c", R: "#6f7784", r: "#535a66", D: "#120d11", d: "#2a2028" };
     this.pixelArt("cave", [
       "................",
@@ -325,6 +344,20 @@ export class BootScene extends Phaser.Scene {
       ctx.fillRect(47 * k, 79 * k, 2 * k, 7 * k);
     });
     this.fromSheet("b-stock-f2", "dungeon", [[89], [89]]);
+    // Ateliers : maison de bois à toit rouge, bannière à la couleur de la spécialité et son initiale
+    for (const ws of WORKSHOPS) {
+      const initial = { sawmill: "B", quarry: "M", herbalist: "C", carpentry: "B", barn: "F", lodge: "C", kitchen: "C", forge: "F", library: "É", grove: "D", barracks: "G", archery: "R", arcane: "M", chapel: "C" }[ws];
+      this.fromSheet(`b-ws-${ws}`, "town", [[52, 54], [64, 66], [73, 86]], TILE, (ctx, k) => {
+        ctx.fillStyle = "#3e2d3c";
+        ctx.fillRect(6 * k, 33 * k, 12 * k, 14 * k);
+        ctx.fillStyle = WORKSHOP_COLORS[ws];
+        ctx.fillRect(7 * k, 34 * k, 10 * k, 12 * k);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `bold ${9 * k}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillText(initial, 12 * k, 43 * k);
+      });
+    }
     // Grande maison 3×2 et manoir 3×3 (+ version à 2 étages)
     this.fromSheet("b-longhouse", "town", [[52, 53, 54], [64, 65, 66], [73, 86, 73]]);
     this.fromSheet("b-longhouse-f2", "town", [[52, 53, 54], [64, 65, 66], [84, 84, 84], [73, 86, 73]]);
@@ -452,6 +485,16 @@ export class BootScene extends Phaser.Scene {
   private makeIcons() {
     this.fromSheet("icon-wood", "town", [[106]], 16);
     this.pixelRock("icon-stone", 16);
+    this.pixelArt("icon-meal", [
+      "................", "................", "......o.o.......", ".......o.o......", "................",
+      "..oooooooooooo..", "..oYYYyYYYYyYo..", ".ooooooooooooooo", ".oBBBBBBBBBBBBo.", "..oBBBBBBBBBBo..",
+      "...oBBBBBBBBo...", "....oooooooo....", "................", "................", "................", "................",
+    ], { o: "#3e2d3c", Y: "#f2c84b", y: "#c0392b", B: "#8b5a2b" }, 1, 16);
+    this.pixelArt("icon-hide", [
+      "................", "................", "...oo......oo...", "..oHHoooooooHHo.", "..oHHHHHHHHHHHo.",
+      "...oHHhHHHhHHo..", "...oHHHHHHHHHo..", "...oHhHHHHHhHo..", "...oHHHHHHHHHo..", "..oHHHHHHHHHHHo.",
+      "..oHHo.....oHHo.", "...oo.......oo..", "................", "................", "................", "................",
+    ], { o: "#3e2d3c", H: "#c9955c", h: "#a0663a" }, 1, 16);
     this.pixelArt("icon-iron", [
       "................", "................", "................", "................", "................",
       "....oooooooo....", "...oHHHHHHHHo...", "..oHhhhhhhhhho..", "..ohhhhhhhhhso..", "..osssssssssso..",

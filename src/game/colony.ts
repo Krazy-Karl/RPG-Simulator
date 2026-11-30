@@ -6,10 +6,13 @@ import type { Point } from "./pathfinding";
 import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
 import { Wolf } from "./Wolf";
 import { SKINS } from "./appearance";
-import { type ClassId, randomClass } from "./classes";
+import type { ClassId } from "./classes";
 import { type Den, Evolution, type Hamlet } from "./evolution";
 import { type TechId, TECHS, TIERS } from "./tech";
 import { BANDITS, FACTION_EVENTS, RELATION, relationLabel } from "./factions";
+import { JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST, TOOLS } from "./jobs";
+import { CLASS_LIST, CLASSES } from "./classes";
+const CLASSES_NAME: Record<string, string> = Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, v.name]));
 import { NAMES, rollTraits, TRAITS, TRUST_TO_RECRUIT } from "./traits";
 import { key, World, type WorldObject } from "./world";
 
@@ -35,11 +38,18 @@ export interface ColonySave {
   dug?: { x: number; y: number; h: number; z?: number }[];
   underObjects?: WorldObject[];
   nextRaidDay?: number;
+  tools?: Partial<Record<ToolId, number>>;
+  craftQueue?: ToolId[];
 }
 
 export interface NewGameOptions {
   evolution: number;
+  /** Classe du héros (« commoner » = aucune). */
   heroClass: ClassId;
+  /** Métier du héros (ou aucun). */
+  heroJob?: JobId | null;
+  /** Spécialité principale du héros. */
+  heroMain?: "class" | "job";
 }
 
 /**
@@ -73,6 +83,9 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Cases de montagne creusées (le terrain est régénéré depuis la graine au chargement). */
   dug: { x: number; y: number; h: number; z?: number }[] = [];
   private spiderTimer = 0;
+  /** Outils fabriqués (au village) et commandes en attente à la forge. */
+  tools: Record<ToolId, number> = Object.fromEntries(TOOL_LIST.map((t) => [t, 0])) as Record<ToolId, number>;
+  craftQueue: ToolId[] = [];
   /** Jour du prochain raid de pillards. */
   nextRaidDay = 5;
   private raidHour = 14;
@@ -115,6 +128,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.research = save.research ?? null;
       this.tier = save.tier ?? 0;
       this.nextRaidDay = save.nextRaidDay ?? this.clock.day + 3;
+      Object.assign(this.tools, save.tools ?? {});
+      this.craftQueue = save.craftQueue ?? [];
       this.lastDay = this.clock.day; // pas de « jour qui passe » au chargement
       this.dug = save.dug ?? [];
       for (const b of this.buildings) if (b.type === "mine" && b.built) this.under.carve(b);
@@ -137,6 +152,8 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.treeCap = Math.round(this.countTrees() * 1.15);
     const hero = new Villager(this, this.nextId++, s, "Kael");
     hero.cls = opts.heroClass;
+    hero.job = opts.heroJob ?? null;
+    hero.mainKind = opts.heroMain ?? (hero.cls === "commoner" && hero.job ? "job" : "class");
     hero.health = hero.maxHealth;
     hero.occupation = "wait"; // le héros attend tes ordres ; les recrues travaillent seules
     this.villagers.push(hero);
@@ -196,7 +213,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       if (!this.world.isWalkable(p)) continue;
       const v = new Villager(this, this.nextId++, p, free[Math.floor(Math.random() * free.length)]);
       v.recruited = false;
-      v.cls = randomClass();
+      this.rollSpec(v);
       v.arrivedDay = this.clock.day;
       v.traits = rollTraits();
       v.trust = 10 + Math.floor(Math.random() * 15);
@@ -214,6 +231,41 @@ export class Colony extends Phaser.Events.EventEmitter {
     return this.nextId++;
   }
 
+  /** Spécialité d'un PNJ : une classe ou un métier en principal, parfois l'autre en secondaire (souvent lié). */
+  rollSpec(v: Villager) {
+    const pickClass = () => CLASS_LIST[Math.floor(Math.random() * CLASS_LIST.length)];
+    const pickJob = () => JOB_LIST[Math.floor(Math.random() * JOB_LIST.length)];
+    if (Math.random() < 0.5) {
+      v.mainKind = "class";
+      v.cls = pickClass();
+      v.job = null;
+      if (Math.random() < 0.5) {
+        const linked = JOB_LIST.filter((j) => JOBS[j].affinity.includes(v.cls));
+        v.job = linked.length && Math.random() < 0.6 ? linked[Math.floor(Math.random() * linked.length)] : pickJob();
+      }
+    } else {
+      v.mainKind = "job";
+      v.job = pickJob();
+      v.cls = "commoner";
+      if (Math.random() < 0.45) {
+        const aff = JOBS[v.job as JobId].affinity;
+        v.cls = Math.random() < 0.6 ? aff[Math.floor(Math.random() * aff.length)] : pickClass();
+      }
+    }
+    v.health = v.maxHealth;
+  }
+
+  season() {
+    return this.clock.season;
+  }
+
+  /** Commander un outil à la forge. */
+  orderTool(t: ToolId): string {
+    if (!this.buildings.some((b) => b.type === "forge" && b.built && b.owner === undefined)) return "Il faut une Forge (atelier du Forgeron)";
+    this.craftQueue.push(t);
+    return `Commande : ${TOOLS[t].name} (${this.craftQueue.length} en attente)`;
+  }
+
   /** Un habitant pour un hameau (on peut aussi le rencontrer et le recruter). */
   spawnResident(h: Hamlet) {
     const w = this.world;
@@ -224,7 +276,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     const v = new Villager(this, this.nextId++, p, name);
     v.recruited = false;
     v.hamletId = h.id;
-    v.cls = randomClass();
+    this.rollSpec(v);
     v.traits = rollTraits();
     v.trust = Math.floor(Math.random() * 12);
     v.arrivedDay = this.clock.day;
@@ -490,7 +542,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       return this.toast(`Équipe complète (${this.teamSize()}/${this.teamCap()}) : fais grandir le village pour accueillir ${npc.name}`);
     }
     npc.recruited = true;
-    npc.occupation = "free";
+    npc.occupation = npc.mainKind === "job" && npc.job ? JOBS[npc.job].occupation : npc.cls === "warrior" || npc.cls === "ranger" ? "guard" : "free";
     const h = this.hamlet(npc.hamletId);
     if (h) {
       h.pop = Math.max(0, h.pop - 1);
@@ -526,13 +578,14 @@ export class Colony extends Phaser.Events.EventEmitter {
     const night = this.clock.isNight();
     if (!night) {
       // Au lever du jour, les loups repartent
-      for (const w of [...this.wolves]) if (w.z === 0) this.removeWolf(w);
+      for (const w of [...this.wolves]) if (w.z === 0 && w.kind === "wolf") this.removeWolf(w);
+      this.updateDeer(dt);
       this.wolfTimer = 0;
       return;
     }
     for (const w of this.wolves) if (w.z === 0) w.update(dt);
     this.wolfTimer -= dt;
-    if (this.wolfTimer <= 0 && this.wolves.filter((w) => w.z === 0).length < this.maxWolves()) {
+    if (this.wolfTimer <= 0 && this.wolves.filter((w) => w.kind === "wolf").length < this.maxWolves()) {
       this.wolfTimer = 25000 + Math.random() * 20000;
       this.spawnWolf();
     }
@@ -553,6 +606,27 @@ export class Colony extends Phaser.Events.EventEmitter {
       const wolf = new Wolf(this, this.nextId++, p);
       this.wolves.push(wolf);
       this.emit("wolf:added", wolf);
+      return;
+    }
+  }
+
+  private deerTimer = 0;
+
+  /** Le jour, du gibier broute près des forêts. */
+  private updateDeer(dt: number) {
+    for (const w of this.wolves) if (w.kind === "deer") w.update(dt);
+    this.deerTimer -= dt;
+    if (this.deerTimer > 0 || this.wolves.filter((w) => w.kind === "deer").length >= 5) return;
+    this.deerTimer = 40000 + Math.random() * 30000;
+    const w = this.world;
+    const ours = this.villagers.filter((v) => v.recruited);
+    for (let tries = 0; tries < 60; tries++) {
+      const p = { x: Math.floor(Math.random() * w.terrain[0].length), y: Math.floor(Math.random() * w.terrain.length) };
+      if (!w.isWalkable(p) || w.terrain[p.y][p.x] !== "grass") continue;
+      if (ours.some((v) => Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) < 10)) continue;
+      const deer = new Wolf(this, this.nextId++, p, "deer");
+      this.wolves.push(deer);
+      this.emit("wolf:added", deer);
       return;
     }
   }
@@ -811,6 +885,13 @@ export class Colony extends Phaser.Events.EventEmitter {
     const bp = BLUEPRINTS[type];
     if (bp.tech && !this.has(bp.tech)) return { ok: false, reason: `Technologie : ${TECHS[bp.tech].name}` };
     if (bp.tier && this.tier < bp.tier) return { ok: false, reason: `Rang ${TIERS[bp.tier].name} requis` };
+    if (bp.workshopOf) {
+      const [kind, id] = bp.workshopOf.split(":");
+      const ok = this.villagers.some((v) => v.recruited && (kind === "job" ? v.job === id && v.jobLevel() >= 2 : v.cls === id && v.classLevel() >= 2));
+      const label = kind === "job" ? JOBS[id as JobId].name : CLASSES_NAME[id] ?? id;
+      if (!ok) return { ok: false, reason: `Il faut un ${label} niveau 2` };
+      if (this.buildings.some((b) => b.type === type && b.owner === undefined)) return { ok: false, reason: "Déjà construit" };
+    }
     if (type === "hall") {
       if (this.hall()) return { ok: false, reason: "Déjà construit" };
       const st = this.tierStatus(1);
@@ -1003,7 +1084,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   foodAvailable(v: Villager) {
-    return v.inv.count("food") > 0 || (this.stock.items.food > 0 && !!this.nearestStorage(v.tile));
+    return v.inv.count("food") + v.inv.count("meal") > 0 || (this.stock.items.food + this.stock.items.meal > 0 && !!this.nearestStorage(v.tile));
   }
 
   // ---------- Sauvegarde ----------
@@ -1029,6 +1110,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       dug: [...this.dug],
       underObjects: [...this.under.objects.values()],
       nextRaidDay: this.nextRaidDay,
+      tools: { ...this.tools },
+      craftQueue: [...this.craftQueue],
     };
   }
 }

@@ -10,6 +10,8 @@ const STATS = {
   wolf: { speed: 78, sight: 8, bite: 8, biteMs: 1200, hp: 30, meat: 2, texture: "wolf", fearsLight: true },
   // Araignée géante : sous-sol, jour et nuit, ne craint pas les torches
   spider: { speed: 70, sight: 7, bite: 6, biteMs: 1100, hp: 20, meat: 0, texture: "spider", fearsLight: false },
+  // Cerf : gibier paisible (fuit les personnages), viande et peaux pour le chasseur
+  deer: { speed: 64, sight: 4, bite: 0, biteMs: 1e9, hp: 12, meat: 3, texture: "deer", fearsLight: false },
 };
 export type Beast = keyof typeof STATS;
 export const WOLF_HP = STATS.wolf.hp;
@@ -76,8 +78,30 @@ export class Wolf {
     return best;
   }
 
+  /** Gibier : fuit si quelqu'un approche, sinon broute. */
+  private flee(dt: number) {
+    const c = this.colony;
+    const near = c.villagers.find((v) => !v.dead && v.z === this.z && Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) <= this.stats.sight);
+    if (near && this.path.length === 0) {
+      const dx = Math.sign(this.tile.x - near.tile.x) || 1;
+      const dy = Math.sign(this.tile.y - near.tile.y) || 1;
+      const goal = { x: this.tile.x + dx * 4, y: this.tile.y + dy * 4 };
+      this.path = findPath(this.tile, (p) => Math.abs(p.x - goal.x) + Math.abs(p.y - goal.y) <= 1, this.walkable, this.layer.canStep)?.slice(0, 6) ?? [];
+    } else if (!near) {
+      this.wanderCd -= dt;
+      if (this.wanderCd <= 0 && this.path.length === 0) {
+        this.wanderCd = 3000 + Math.random() * 4000;
+        const goal = { x: this.tile.x + Math.round((Math.random() - 0.5) * 6), y: this.tile.y + Math.round((Math.random() - 0.5) * 6) };
+        if (this.walkable(goal)) this.path = findPath(this.tile, (p) => p.x === goal.x && p.y === goal.y, this.walkable, this.layer.canStep)?.slice(0, 6) ?? [];
+      }
+    }
+    this.walk(dt);
+    this.drawHp();
+  }
+
   update(dt: number) {
     if (this.dead) return;
+    if (this.kind === "deer") return this.flee(dt);
     const target = this.findTarget();
     if (target && Math.abs(target.tile.x - this.tile.x) + Math.abs(target.tile.y - this.tile.y) <= 1) {
       this.path = [];
@@ -151,12 +175,20 @@ export class Wolf {
     if (this.hp <= 0) {
       this.dead = true;
       const meat = this.stats.meat ? this.stats.meat + (by?.has("hunter") ? 2 : 0) + (by?.cls === "ranger" ? 1 : 0) : 0;
-      const pocketLeft = by ? by.inv.add("food", meat) : meat;
+      const extra = by && this.kind === "deer" && Math.random() < (by.cm.yield ?? 0) ? 1 : 0;
+      const meatN = meat + extra;
+      const pocketLeft = by ? by.inv.add("food", meatN) : meatN;
       const left = this.colony.stock.add({ food: pocketLeft }).food ?? 0;
-      by?.gainXp("combat", 20);
-      if (this.z === 0) this.colony.helpNear(this.tile, FACTION_EVENTS.defend, "Tu les as défendus contre un loup");
-      const name = this.kind === "spider" ? "Araignée géante abattue" : "Loup abattu";
-      this.colony.toast(`${name}${meat && left < meat ? ` : +${meat - left} viande` : ""}`);
+      if (this.kind === "deer") {
+        const hide = by ? by.inv.add("hide", 1) : 1;
+        this.colony.stock.add({ hide });
+        if (by?.job === "hunter") by.gainJobXp(20);
+      } else {
+        by?.gainXp("combat", 20);
+      }
+      if (this.z === 0 && this.kind === "wolf") this.colony.helpNear(this.tile, FACTION_EVENTS.defend, "Tu les as défendus contre un loup");
+      const name = this.kind === "spider" ? "Araignée géante abattue" : this.kind === "deer" ? "Cerf chassé" : "Loup abattu";
+      this.colony.toast(`${name}${meatN && left < meatN ? ` : +${meatN - left} viande${this.kind === "deer" ? ", +1 peau" : ""}` : ""}`);
       this.colony.removeWolf(this);
     }
   }
