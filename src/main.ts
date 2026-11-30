@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { BootScene } from "./scenes/BootScene";
 import { GameScene } from "./scenes/GameScene";
+import { NewGameScene } from "./scenes/NewGameScene";
 import { UIScene } from "./scenes/UIScene";
 
 const game = new Phaser.Game({
@@ -14,7 +15,7 @@ const game = new Phaser.Game({
     height: window.innerHeight,
   },
   input: { activePointers: 2 },
-  scene: [BootScene, GameScene, UIScene],
+  scene: [BootScene, NewGameScene, GameScene, UIScene],
 });
 
 // Accès de debug (tests automatisés, console du navigateur)

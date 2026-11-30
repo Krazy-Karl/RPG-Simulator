@@ -79,6 +79,7 @@ Décisions :
 5. ✅ **Nuit dangereuse (première version)** : loups la nuit, combat automatique, le feu les tient à distance, la cabane protège, ils partent à l'aube
 6. ✅ **PNJ (première version)** : un inconnu au départ puis un tous les 3 jours (max 3), 2 traits chacun dont certains négatifs, confiance (discuter +8 une fois par jour, cadeau de 3 nourriture +15), recrutement à 60 %, plusieurs personnages contrôlables (onglets)
 6b. ✅ **Vie autonome et progression** : métiers (Libre, Bûcheron, Mineur, Cueilleur, Bâtisseur, Garde, Attente), compétences qui progressent en pratiquant, arbre de talents (4 branches × 3), inconnus qui dorment la nuit et repartent s'ils sont ignorés
+6c. ✅ **Monde vivant et classes** : écran de création (classe du héros, vitesse d'évolution), hameaux indépendants, tanières de loups, repousse des forêts, 6 classes fantastiques
 7. ✅ **Sauvegarde automatique** (toutes les 20 s et à la fermeture) · ✅ graphismes Kenney (Tiny Town + Tiny Dungeon, CC0), arbres d'automne · ⏳ sons
 8. Plus tard : blessures par membre, tower defense, biomes, factions, cuisine, agriculture
 
@@ -100,6 +101,12 @@ Décisions :
 | Paresseux | 35 % de chances de faire une pause de 15 s après un travail autonome |
 | Compétences | Bûcheronnage, Minage, Cueillette, Construction, Combat. +10 XP par récolte, +30 par chantier, +2 par coup, +20 par loup. 60 XP par niveau (max 10), +6 % d'efficacité par niveau |
 | Talents | 1 point au départ + 1 tous les 2 niveaux de compétence. Récolte : Gestes sûrs → Abondance → Sac à dos · Survie : Estomac solide → Bon dormeur → Increvable · Combat : Bagarreur → Peau dure → Chasseur · Construction : Habile → Porteur → Économe |
+| Évolution du monde | Choisie à la création : Figé (×0), Lent (×0,5), Normal (×1), Rapide (×2). Une étape par heure de jeu × vitesse |
+| Forêts | 2 jeunes arbres possibles par étape près des forêts (pas en hiver, pas près des bâtiments), plafond : arbres de départ +15 % |
+| Hameaux | Max 1 + 1 tous les 5 jours (4 max), à 22+ cases du camp. Coupent bois et pierre autour d'eux (jamais à moins de 14 cases du camp), construisent cabane / entrepôt / feu, gagnent des habitants (rencontrables et recrutables, ils ne repartent pas) |
+| Tanières | Max 1 + 1 tous les 4 jours (5 max), à 20+ cases du camp, niveau 1 à 3. Chaque niveau ajoute un loup possible la nuit ; 70 % des loups sortent des tanières. **Seul un ordre du joueur peut en détruire une** (6 s de travail, +40 XP de combat) |
+| Réservé au joueur | Détruire une tanière, recruter, poser un plan de construction, dépenser des talents |
+| Classes | Guerrier (150 PV, +30 % dégâts, −15 % dégâts reçus, attire les loups) · Rôdeur (attaque à 3 cases, +15 % vitesse, +1 viande) · Mage (boule de feu 22 dégâts à 4 cases toutes les 5 s, éclaire à 3 cases) · Druide (mûrit les baies et plante des arbres toutes les 30 s, +1 nourriture) · Clerc (+6 PV aux alliés à 4 cases toutes les 4 s, retour des morts 2× plus rapide) · Artisan nain (construit +50 %, mine +30 %, +1 pierre) |
 | Inconnus | Dorment la nuit à leur campement, repartent après 7 jours sans recrutement |
 | Confiance | Départ 10-25 %. Discuter +8 (1×/jour), cadeau +15 (Glouton +24), recrutement à 60 % |
 

@@ -50,7 +50,7 @@ export class Wolf {
     let bd = SIGHT + 1;
     for (const v of this.colony.villagers) {
       if (!v.recruited || v.dead || v.sheltered || this.colony.inLight(v.tile)) continue;
-      const d = Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y);
+      const d = Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) - (v.cls === "warrior" ? 3 : 0);
       if (d < bd) {
         bd = d;
         best = v;
@@ -62,7 +62,7 @@ export class Wolf {
   update(dt: number) {
     if (this.dead) return;
     const target = this.findTarget();
-    if (target && Math.abs(target.tile.x - this.tile.x) + Math.abs(target.tile.y - this.tile.y) === 1) {
+    if (target && Math.abs(target.tile.x - this.tile.x) + Math.abs(target.tile.y - this.tile.y) <= 1) {
       this.path = [];
       this.biteCd -= dt;
       if (this.biteCd <= 0) {
@@ -131,7 +131,7 @@ export class Wolf {
     this.sprite?.scene.time.delayedCall(120, () => this.sprite?.clearTint());
     if (this.hp <= 0) {
       this.dead = true;
-      const meat = MEAT + (by.has("hunter") ? 2 : 0);
+      const meat = MEAT + (by.has("hunter") ? 2 : 0) + (by.cls === "ranger" ? 1 : 0);
       const left = by.inv.add("food", meat);
       by.gainXp("combat", 20);
       this.colony.toast(`Loup abattu${left < meat ? ` : +${meat - left} viande` : ""}`);

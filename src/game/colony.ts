@@ -6,6 +6,8 @@ import type { Point } from "./pathfinding";
 import { Villager, type VillagerSave } from "./Villager";
 import { Wolf } from "./Wolf";
 import { SKINS } from "./appearance";
+import { type ClassId, randomClass } from "./classes";
+import { type Den, Evolution, type Hamlet } from "./evolution";
 import { NAMES, rollTraits, TRAITS, TRUST_TO_RECRUIT } from "./traits";
 import { key, World, type WorldObject } from "./world";
 
@@ -20,6 +22,16 @@ export interface ColonySave {
   stock: Bag;
   villagers: VillagerSave[];
   nextStrangerDay?: number;
+  evolution?: number;
+  evoTimer?: number;
+  treeCap?: number;
+  hamlets?: Hamlet[];
+  dens?: Den[];
+}
+
+export interface NewGameOptions {
+  evolution: number;
+  heroClass: ClassId;
 }
 
 /**
@@ -36,14 +48,21 @@ export class Colony extends Phaser.Events.EventEmitter {
   wolves: Wolf[] = [];
   private nextId = 1;
   private wolfTimer = 0;
+  /** Vitesse d'évolution du monde sans le joueur (0 = figé). */
+  evolution = 1;
+  evo = new Evolution(this);
+  hamlets: Hamlet[] = [];
+  dens: Den[] = [];
+  /** Nombre d'arbres maximal que la repousse naturelle peut atteindre. */
+  treeCap = 0;
   /** Jour auquel le prochain inconnu apparaîtra. */
   nextStrangerDay = 0;
   private emptyBushes = new Set<string>();
 
-  constructor(readonly seed: number, save?: ColonySave) {
+  constructor(readonly seed: number, save?: ColonySave, opts: NewGameOptions = { evolution: 1, heroClass: "warrior" }) {
     super();
     this.world = new World(seed);
-    this.stock = new Stock(() => this.buildings.reduce((s, b) => s + (b.built ? b.storage : 0), 0));
+    this.stock = new Stock(() => this.buildings.reduce((s, b) => s + (b.built && b.owner === undefined ? b.storage : 0), 0));
 
     if (save) {
       this.clock.minutes = save.minutes;
@@ -59,6 +78,16 @@ export class Colony extends Phaser.Events.EventEmitter {
       for (const vs of save.villagers) this.villagers.push(Villager.load(this, this.nextId++, vs));
       if (!save.villagers[0]?.occupation) this.villagers[0].occupation = "wait";
       this.nextStrangerDay = save.nextStrangerDay ?? this.clock.day + 1;
+      this.evolution = save.evolution ?? 1;
+      this.evo.timer = save.evoTimer ?? 0;
+      this.treeCap = save.treeCap ?? this.countTrees();
+      this.hamlets = save.hamlets ?? [];
+      this.dens = save.dens ?? [];
+      for (const d of this.dens) {
+        this.world.setBlocked(d.x, d.y, 1, 1, true);
+        this.nextId = Math.max(this.nextId, d.id + 1);
+      }
+      for (const h of this.hamlets) this.nextId = Math.max(this.nextId, h.id + 1);
       return;
     }
 
@@ -67,7 +96,11 @@ export class Colony extends Phaser.Events.EventEmitter {
     starter.storage = 100;
     starter.starter = true;
     this.stock.items.food = 6;
+    this.evolution = opts.evolution;
+    this.treeCap = Math.round(this.countTrees() * 1.15);
     const hero = new Villager(this, this.nextId++, s, "Kael");
+    hero.cls = opts.heroClass;
+    hero.health = hero.maxHealth;
     hero.occupation = "wait"; // le héros attend tes ordres ; les recrues travaillent seules
     this.villagers.push(hero);
     this.spawnStranger(); // un premier inconnu dès le début, pas trop loin
@@ -84,9 +117,10 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.regrow();
     for (const v of this.villagers) v.update(dt);
     this.updateWolves(dt);
+    this.evo.update(dt);
     // Un inconnu ignoré trop longtemps finit par repartir
     for (const v of [...this.villagers]) {
-      if (!v.recruited && this.clock.day - v.arrivedDay >= 7) {
+      if (!v.recruited && v.hamletId === null && this.clock.day - v.arrivedDay >= 7) {
         this.villagers = this.villagers.filter((x) => x !== v);
         this.emit("villager:left", v);
         this.toast(`${v.name} est reparti, faute d'avoir trouvé sa place ici`);
@@ -94,7 +128,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     }
     if (this.clock.day >= this.nextStrangerDay && this.clock.hour >= 7 && this.clock.hour < 17) {
       this.nextStrangerDay = this.clock.day + 3;
-      if (this.villagers.filter((v) => !v.recruited).length < 3 && this.spawnStranger()) {
+      if (this.villagers.filter((v) => !v.recruited && v.hamletId === null).length < 3 && this.spawnStranger()) {
         this.toast("Quelqu'un a été aperçu près du camp…");
       }
     }
@@ -123,6 +157,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       if (!this.world.isWalkable(p)) continue;
       const v = new Villager(this, this.nextId++, p, free[Math.floor(Math.random() * free.length)]);
       v.recruited = false;
+      v.cls = randomClass();
       v.arrivedDay = this.clock.day;
       v.traits = rollTraits();
       v.trust = 10 + Math.floor(Math.random() * 15);
@@ -134,6 +169,101 @@ export class Colony extends Phaser.Events.EventEmitter {
       return v;
     }
     return null;
+  }
+
+  newId() {
+    return this.nextId++;
+  }
+
+  /** Un habitant pour un hameau (on peut aussi le rencontrer et le recruter). */
+  spawnResident(h: Hamlet) {
+    const w = this.world;
+    const used = new Set(this.villagers.map((v) => v.name));
+    const free = NAMES.filter((n) => !used.has(n));
+    const name = free.length ? free[Math.floor(Math.random() * free.length)] : `Habitant de ${h.name}`;
+    const p = w.nearestWalkable({ x: h.x + 1, y: h.y + 1 });
+    const v = new Villager(this, this.nextId++, p, name);
+    v.recruited = false;
+    v.hamletId = h.id;
+    v.cls = randomClass();
+    v.traits = rollTraits();
+    v.trust = Math.floor(Math.random() * 12);
+    v.arrivedDay = this.clock.day;
+    v.home = { x: h.x, y: h.y + 2 };
+    v.skin = SKINS[1 + Math.floor(Math.random() * (SKINS.length - 1))];
+    this.villagers.push(v);
+    this.emit("villager:added", v);
+  }
+
+  hamlet(id: number | null) {
+    return this.hamlets.find((h) => h.id === id);
+  }
+
+  countTrees() {
+    let n = 0;
+    for (const o of this.world.objects.values()) if (o.type === "tree") n++;
+    return n;
+  }
+
+  plantTree(p: Point) {
+    const o = { type: "tree" as const, x: p.x, y: p.y };
+    this.world.objects.set(key(o), o);
+    this.emit("object:added", o);
+  }
+
+  /** Capacité du druide : fait mûrir des baies et planter un arbre près de lui. */
+  druidGrowth(at: Point) {
+    let did = false;
+    let ripe = 0;
+    for (const k of [...this.emptyBushes]) {
+      const o = this.world.objects.get(k);
+      if (!o || ripe >= 2 || Math.abs(o.x - at.x) + Math.abs(o.y - at.y) > 6) continue;
+      o.berries = true;
+      this.emptyBushes.delete(k);
+      this.emit("object:changed", o);
+      ripe++;
+      did = true;
+    }
+    const trees = [...this.world.objects.values()].filter((o) => o.type === "tree" && Math.abs(o.x - at.x) + Math.abs(o.y - at.y) <= 10).length;
+    if (trees < 20) {
+      for (let i = 0; i < 20; i++) {
+        const p = { x: at.x + Math.round((Math.random() - 0.5) * 12), y: at.y + Math.round((Math.random() - 0.5) * 12) };
+        if (Math.abs(p.x - at.x) + Math.abs(p.y - at.y) < 3) continue;
+        if (!this.world.isWalkable(p) || this.world.terrain[p.y][p.x] !== "grass") continue;
+        if (this.buildings.some((b) => Math.abs(b.x - p.x) + Math.abs(b.y - p.y) < 4)) continue;
+        this.plantTree(p);
+        did = true;
+        break;
+      }
+    }
+    return did;
+  }
+
+  // ---------- Tanières ----------
+
+  addDen(p: Point) {
+    const d: Den = { id: this.nextId++, x: p.x, y: p.y, level: 1 };
+    this.dens.push(d);
+    this.world.setBlocked(p.x, p.y, 1, 1, true);
+    this.emit("den:added", d);
+    return d;
+  }
+
+  den(id: number) {
+    return this.dens.find((d) => d.id === id);
+  }
+
+  denAt(p: Point) {
+    return this.dens.find((d) => d.x === p.x && d.y === p.y);
+  }
+
+  destroyDen(id: number) {
+    const d = this.den(id);
+    if (!d) return;
+    this.dens = this.dens.filter((x) => x !== d);
+    this.world.setBlocked(d.x, d.y, 1, 1, false);
+    this.emit("den:removed", d);
+    this.toast("Tanière détruite ! Les nuits seront plus calmes");
   }
 
   /** Discuter, offrir un cadeau ou proposer de rejoindre le village. */
@@ -161,6 +291,9 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (npc.trust < TRUST_TO_RECRUIT) return this.toast(`${npc.name} ne te fait pas encore assez confiance (${TRUST_TO_RECRUIT} % requis)`);
     npc.recruited = true;
     npc.occupation = "free";
+    const h = this.hamlet(npc.hamletId);
+    if (h) h.pop = Math.max(0, h.pop - 1);
+    npc.hamletId = null;
     if (npc.sprite) npc.sprite.angle = 0;
     npc.hunger = 70;
     npc.energy = 80;
@@ -173,7 +306,8 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   /** Nombre maximal de loups : augmente avec les jours, plafonné. */
   private maxWolves() {
-    return Math.min(5, 1 + Math.floor(this.clock.day / 2));
+    const dens = this.dens.reduce((n, d) => n + d.level, 0);
+    return Math.min(9, 1 + Math.floor(this.clock.day / 2) + dens);
   }
 
   private updateWolves(dt: number) {
@@ -194,11 +328,16 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   private spawnWolf() {
     const w = this.world;
+    const ours = this.villagers.filter((v) => v.recruited);
     for (let tries = 0; tries < 80; tries++) {
-      const p = { x: Math.floor(Math.random() * w.terrain[0].length), y: Math.floor(Math.random() * w.terrain.length) };
+      // Les loups sortent de préférence des tanières
+      const den = this.dens.length && Math.random() < 0.7 ? this.dens[Math.floor(Math.random() * this.dens.length)] : null;
+      const p = den
+        ? { x: den.x + Math.round((Math.random() - 0.5) * 6), y: den.y + Math.round((Math.random() - 0.5) * 6) }
+        : { x: Math.floor(Math.random() * w.terrain[0].length), y: Math.floor(Math.random() * w.terrain.length) };
       if (!w.isWalkable(p) || this.inLight(p)) continue;
-      if (this.villagers.some((v) => Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) < 14)) continue;
-      if (this.villagers.every((v) => Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) > 30)) continue;
+      if (ours.some((v) => Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) < 14)) continue;
+      if (!den && ours.every((v) => Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) > 30)) continue;
       const wolf = new Wolf(this, this.nextId++, p);
       this.wolves.push(wolf);
       this.emit("wolf:added", wolf);
@@ -222,10 +361,16 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   /** La case est-elle éclairée par un feu de camp ? Les loups n'y entrent pas. */
   inLight(p: Point) {
-    return this.lights().some((b) => {
+    const fire = this.lights().some((b) => {
       const r = (BLUEPRINTS[b.type].light ?? 0) * 0.8;
       return Math.hypot(b.x - p.x, b.y - p.y) <= r;
     });
+    return fire || this.mageLights().some((v) => Math.hypot(v.tile.x - p.x, v.tile.y - p.y) <= 3);
+  }
+
+  /** Les mages du village éclairent autour d'eux. */
+  mageLights() {
+    return this.villagers.filter((v) => v.recruited && !v.dead && v.cls === "mage" && !v.sheltered);
   }
 
   /** Les baies repoussent (sauf en hiver). */
@@ -327,11 +472,11 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   nearestStorage(from: Point) {
-    return this.nearest(this.buildings.filter((b) => b.built && b.storage > 0), from);
+    return this.nearest(this.buildings.filter((b) => b.built && b.storage > 0 && b.owner === undefined), from);
   }
 
   freeBed(from: Point) {
-    return this.nearest(this.buildings.filter((b) => b.built && b.type === "hut" && b.occupant === null), from);
+    return this.nearest(this.buildings.filter((b) => b.built && b.type === "hut" && b.occupant === null && b.owner === undefined), from);
   }
 
   lights() {
@@ -354,6 +499,11 @@ export class Colony extends Phaser.Events.EventEmitter {
       stock: { ...this.stock.items },
       villagers: this.villagers.map((v) => v.toSave()),
       nextStrangerDay: this.nextStrangerDay,
+      evolution: this.evolution,
+      evoTimer: this.evo.timer,
+      treeCap: this.treeCap,
+      hamlets: this.hamlets.map((h) => ({ ...h })),
+      dens: this.dens.map((d) => ({ ...d })),
     };
   }
 }

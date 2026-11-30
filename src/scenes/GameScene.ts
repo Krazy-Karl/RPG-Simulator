@@ -1,7 +1,9 @@
 import Phaser from "phaser";
 import { MAP_H, MAP_W, TILE } from "../config";
 import { BLUEPRINTS, type Building, type BuildingType, remaining } from "../game/buildings";
-import { Colony, type ColonySave } from "../game/colony";
+import { CLASSES, type ClassId } from "../game/classes";
+import { Colony, type ColonySave, type NewGameOptions } from "../game/colony";
+import type { Den } from "../game/evolution";
 import { bagToString } from "../game/items";
 import type { Point } from "../game/pathfinding";
 import type { Order, Villager } from "../game/Villager";
@@ -38,6 +40,9 @@ export class GameScene extends Phaser.Scene {
   private season = -1;
   private saveTimer = 0;
   private freshStart = false;
+  private newOpts: NewGameOptions | null = null;
+  private newSeed = 0;
+  private denSprites = new Map<number, Phaser.GameObjects.Image>();
 
   constructor() {
     super("game");
@@ -58,8 +63,10 @@ export class GameScene extends Phaser.Scene {
     if (v.sprite) this.cameras.main.startFollow(v.sprite, true, 0.1, 0.1);
   }
 
-  init(data: { fresh?: boolean }) {
+  init(data: { fresh?: boolean; opts?: NewGameOptions; seed?: number }) {
     this.freshStart = !!data?.fresh;
+    this.newOpts = data?.opts ?? null;
+    this.newSeed = data?.seed ?? 0;
   }
 
   create() {
@@ -68,6 +75,7 @@ export class GameScene extends Phaser.Scene {
     this.bSprites.clear();
     this.marks.clear();
     this.labels.clear();
+    this.denSprites.clear();
     this.placing = null;
     this.selectedId = this.colony.villagers[0].id;
     this.season = -1;
@@ -76,6 +84,7 @@ export class GameScene extends Phaser.Scene {
     this.buildMap();
     for (const o of this.colony.world.objects.values()) this.addObjectSprite(o);
     for (const b of this.colony.buildings) this.addBuildingSprite(b);
+    for (const d of this.colony.dens) this.addDenSprite(d);
     this.ring = this.add.ellipse(0, 0, 24, 9, 0xffe066, 0.55).setDepth(1);
     for (const v of this.colony.villagers) this.addVillager(v);
 
@@ -101,7 +110,9 @@ export class GameScene extends Phaser.Scene {
   // ---------- Partie : chargement / sauvegarde ----------
 
   private loadOrCreate(): Colony {
-    const urlSeed = Number(new URLSearchParams(location.search).get("seed"));
+    const params = new URLSearchParams(location.search);
+    const urlSeed = Number(params.get("seed"));
+    if (this.newOpts) return new Colony(this.newSeed || Math.floor(Math.random() * 1e9), undefined, this.newOpts);
     if (!this.freshStart && !urlSeed) {
       try {
         const raw = localStorage.getItem(SAVE_KEY);
@@ -114,7 +125,8 @@ export class GameScene extends Phaser.Scene {
       }
     }
     const seed = urlSeed || Math.floor(Math.random() * 1e9);
-    return new Colony(seed);
+    const cls = (params.get("class") as ClassId) || "warrior";
+    return new Colony(seed, undefined, { evolution: Number(params.get("evo") ?? 1), heroClass: CLASSES[cls] ? cls : "warrior" });
   }
 
   save() {
@@ -131,7 +143,8 @@ export class GameScene extends Phaser.Scene {
     } catch {
       /* rien */
     }
-    this.scene.restart({ fresh: true });
+    this.scene.stop("ui");
+    this.scene.start("newgame");
   }
 
   // ---------- Affichage ----------
@@ -172,6 +185,44 @@ export class GameScene extends Phaser.Scene {
     const tex = this.objTexture(o);
     const img = this.add.image(o.x * TILE, (o.y + 1) * TILE, tex).setOrigin(0, 1).setDepth(o.y + 0.9);
     this.objSprites.set(key(o), img);
+  }
+
+  private addDenSprite(d: Den) {
+    const img = this.add.image(d.x * TILE + 16, (d.y + 1) * TILE, "den").setOrigin(0.5, 1).setDepth(d.y + 0.9);
+    this.denSprites.set(d.id, img);
+    this.refreshDen(d);
+  }
+
+  private refreshDen(d: Den) {
+    this.denSprites.get(d.id)?.setScale(0.9 + d.level * 0.15);
+  }
+
+  /** Effets visuels des capacités de classe. */
+  private fx(e: { kind: "arrow" | "fireball" | "heal" | "grow"; from?: Point; to: Point }) {
+    const c = (p: Point) => ({ x: p.x * TILE + 16, y: p.y * TILE + 16 });
+    const to = c(e.to);
+    if (e.kind === "arrow" || e.kind === "fireball") {
+      const from = c(e.from!);
+      const big = e.kind === "fireball";
+      const ball = this.add.circle(from.x, from.y, big ? 6 : 2, big ? 0xff8a2a : 0xf3e3b0).setDepth(800);
+      if (big) ball.setStrokeStyle(2, 0xffe08a);
+      this.tweens.add({
+        targets: ball, x: to.x, y: to.y, duration: big ? 260 : 140,
+        onComplete: () => {
+          ball.destroy();
+          if (!big) return;
+          const boom = this.add.circle(to.x, to.y, 6, 0xffb040, 0.8).setDepth(800);
+          this.tweens.add({ targets: boom, scale: 3, alpha: 0, duration: 300, onComplete: () => boom.destroy() });
+        },
+      });
+    } else {
+      const t = this.add
+        .text(to.x, to.y - 10, e.kind === "heal" ? "+" : "❦", { fontFamily: "system-ui, sans-serif", fontSize: "14px", color: e.kind === "heal" ? "#7dff8a" : "#b6f08a", stroke: "#000", strokeThickness: 3 })
+        .setOrigin(0.5)
+        .setResolution(3)
+        .setDepth(800);
+      this.tweens.add({ targets: t, y: to.y - 30, alpha: 0, duration: 900, onComplete: () => t.destroy() });
+    }
   }
 
   private addBuildingSprite(b: Building) {
@@ -220,6 +271,14 @@ export class GameScene extends Phaser.Scene {
       this.objSprites.get(key(o))?.setTexture(this.objTexture(o));
     });
     c.on("building:added", (b: Building) => this.addBuildingSprite(b));
+    c.on("object:added", (o: WorldObject) => this.addObjectSprite(o));
+    c.on("den:added", (d: Den) => this.addDenSprite(d));
+    c.on("den:changed", (d: Den) => this.refreshDen(d));
+    c.on("den:removed", (d: Den) => {
+      this.denSprites.get(d.id)?.destroy();
+      this.denSprites.delete(d.id);
+    });
+    c.on("fx", (e: Parameters<GameScene["fx"]>[0]) => this.fx(e));
     c.on("building:changed", (b: Building) => this.refreshBuilding(b));
     c.on("order:end", (_v: Villager, o: Order) => {
       if (o.kind === "harvest") {
@@ -377,7 +436,18 @@ export class GameScene extends Phaser.Scene {
     const wolf = c.wolfNear(tile, 1);
     if (wolf) return sel.interrupt({ kind: "attack", wolf: wolf.id });
 
+    const den = c.denAt(tile);
+    if (den) {
+      sel.enqueue({ kind: "raid", den: den.id });
+      return this.game.events.emit("toast", `${sel.name} va détruire la tanière (niveau ${den.level})`);
+    }
+
     const b = c.buildingAt(tile);
+    const ham = b?.owner !== undefined ? c.hamlet(b.owner) : undefined;
+    if (ham) {
+      const people = c.villagers.filter((v) => v.hamletId === ham.id).length;
+      return this.game.events.emit("toast", `Hameau de ${ham.name} · ${ham.pop} habitants (${people} visibles)`);
+    }
     if (b) {
       if (!b.built) sel.enqueue({ kind: "build", site: b.id });
       else if (b.storage > 0) sel.enqueue({ kind: "deposit" });
@@ -462,7 +532,7 @@ export class GameScene extends Phaser.Scene {
       if (!sp) continue;
       sp.setDepth(sp.y / TILE + 0.5);
       const label = this.labels.get(v.id);
-      label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(v.recruited ? v.name : `${v.name} · ${v.trust} %`);
+      label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(`${v.klass.symbol} ${v.recruited ? v.name : `${v.name} · ${v.trust} %`}`);
       label?.setColor(v.recruited ? "#ffffff" : "#ffe08a");
     }
     const selSprite = this.sel.sprite;

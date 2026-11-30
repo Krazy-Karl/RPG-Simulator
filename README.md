@@ -21,19 +21,22 @@ Ouvre l'adresse affichée (sur téléphone : même Wi-Fi, utilise l'adresse « N
 
 ## Comment jouer
 
+Au lancement : **choisis la classe de ton héros** (Guerrier, Rôdeur, Mage, Druide, Clerc, Artisan nain) et **la vitesse d'évolution du monde** (Figé, Lent, Normal, Rapide). Le monde vit ensuite sans toi : des hameaux se fondent et grandissent, des tanières de loups apparaissent, les forêts repoussent.
+
 - **Toucher un arbre, un rocher ou un buisson** : il est ajouté à la file d'ordres
 - **Appui long + glisser** : tout ce qui est récoltable dans la zone
 - **Glisser** : déplacer la vue (◎ pour recentrer, ou toucher la carte du personnage)
 - **Toucher le sol** : aller là (annule la file)
 - **Toucher un bâtiment** : chantier → construire ; entrepôt → déposer ; cabane → dormir
 - **Toucher un loup** : l'attaquer
+- **Toucher une tanière** : la détruire (toi seul peux en donner l'ordre)
 - **Toucher un inconnu** (nom en jaune) : discuter, offrir un cadeau, recruter
 - **Toucher un membre du village** ou son onglet : le sélectionner (c'est lui qui reçoit les ordres)
 - **Métier** : ce que fait le personnage sans ordre (travail autonome)
 - **Talents** : compétences gagnées en pratiquant et arbre de talents
 - **Construire** : choisir un plan, toucher le sol, valider
 - **❚❚ ▶ ▶▶ ▶▶▶** : pause et vitesses · **⚙** : nouvelle partie
-- `?seed=1234` dans l'adresse : rejouer un monde précis
+- `?seed=1234&evo=1&class=mage` dans l'adresse : lancer directement un monde précis
 
 ## Structure
 
@@ -52,9 +55,13 @@ src/
     Wolf.ts            loup : chasse nocturne
     traits.ts          personnalités des PNJ, confiance
     skills.ts          compétences, arbre de talents, métiers
+    classes.ts         classes fantastiques, vitesses d'évolution du monde
+    evolution.ts       monde vivant : hameaux, tanières, repousse des forêts
+    appearance.ts      apparences des personnages
     pathfinding.ts     recherche de chemin
   scenes/
     BootScene.ts       graphismes : tuiles Kenney (16 px affichées en 32 px) + éléments dessinés en code
+    NewGameScene.ts    écran de création de partie
     GameScene.ts       carte, caméra, touches, placement des bâtiments
     UIScene.ts         interface : stocks, heure, personnage, menus, nuit
 src/assets/kenney/     planches de tuiles Kenney et licences

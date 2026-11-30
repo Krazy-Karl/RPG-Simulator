@@ -5,6 +5,7 @@ import { GAME_MIN_PER_REAL_SEC } from "./clock";
 import type { Colony } from "./colony";
 import { bagIsEmpty, bagToString, Inventory, ITEM_LIST, type Slot } from "./items";
 import { adjacentTo, findPath, type Point } from "./pathfinding";
+import { type ClassId, CLASSES } from "./classes";
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS } from "./skills";
 import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
 import { HARVEST, isHarvestable, key, type ObjType } from "./world";
@@ -18,7 +19,9 @@ export type Order =
   | { kind: "eat"; auto?: boolean }
   | { kind: "sleep"; auto?: boolean }
   | { kind: "attack"; wolf: number; auto?: boolean }
-  | { kind: "talk"; npc: number; what: "chat" | "gift" | "recruit" };
+  | { kind: "talk"; npc: number; what: "chat" | "gift" | "recruit" }
+  /** Détruire une tanière : réservé aux ordres du joueur. */
+  | { kind: "raid"; den: number };
 
 export interface VillagerSave {
   name: string;
@@ -37,6 +40,8 @@ export interface VillagerSave {
   lastChatDay?: number;
   tint?: number;
   skin?: number;
+  cls?: ClassId;
+  hamletId?: number;
   xp?: Partial<Record<SkillId, number>>;
   perks?: PerkId[];
   occupation?: Occupation;
@@ -106,6 +111,10 @@ export class Villager {
   tint = 0xffffff;
   /** Apparence (numéro de personnage dans Tiny Dungeon) ; 0 = héros. */
   skin = 0;
+  cls: ClassId = "warrior";
+  /** Habitant d'un hameau indépendant (null = voyageur). */
+  hamletId: number | null = null;
+  private abilityCd = 3000;
   /** Expérience par compétence. */
   xp: Record<SkillId, number> = { wood: 0, stone: 0, food: 0, build: 0, combat: 0 };
   perks: PerkId[] = [];
@@ -203,6 +212,8 @@ export class Villager {
     v.lastChatDay = s.lastChatDay ?? -1;
     v.tint = s.tint ?? 0xffffff;
     v.skin = s.skin ?? 0;
+    v.cls = s.cls ?? "warrior";
+    v.hamletId = s.hamletId ?? null;
     if (v.skin) v.tint = 0xffffff;
     Object.assign(v.xp, s.xp ?? {});
     v.perks = s.perks ?? [];
@@ -230,6 +241,8 @@ export class Villager {
       lastChatDay: this.lastChatDay,
       tint: this.tint,
       skin: this.skin,
+      cls: this.cls,
+      hamletId: this.hamletId ?? undefined,
       xp: { ...this.xp },
       perks: [...this.perks],
       occupation: this.occupation,
@@ -242,6 +255,14 @@ export class Villager {
     if (this.tint !== 0xffffff) this.sprite.setTint(this.tint);
   }
 
+  get klass() {
+    return CLASSES[this.cls];
+  }
+
+  get maxHealth() {
+    return this.klass.maxHealth ?? 100;
+  }
+
   get texture() {
     return this.skin ? `char-${this.skin}` : "villager";
   }
@@ -251,7 +272,7 @@ export class Villager {
     let e = 1;
     if (this.hunger < 25) e -= 0.3;
     if (this.energy < 20) e -= 0.3;
-    if (this.health < 30) e -= 0.2;
+    if (this.health < this.maxHealth * 0.3) e -= 0.2;
     return Math.max(0.3, e) * this.mul("work");
   }
 
@@ -259,7 +280,7 @@ export class Villager {
     const m: string[] = [];
     if (this.hunger < 25) m.push("affamé");
     if (this.energy < 20) m.push("épuisé");
-    if (this.health < 30) m.push("blessé");
+    if (this.health < this.maxHealth * 0.3) m.push("blessé");
     return m;
   }
 
@@ -304,6 +325,8 @@ export class Villager {
         return "Va dormir";
       case "attack":
         return "Attaque un loup";
+      case "raid":
+        return "Détruit une tanière";
       case "talk":
         return o.what === "gift" ? "Va offrir un cadeau" : o.what === "recruit" ? "Va proposer de rejoindre le village" : "Va discuter";
     }
@@ -387,7 +410,8 @@ export class Villager {
     }
 
     // Un loup au contact : il se défend (combat automatique, l'ordre en cours attend)
-    const foe = this.colony.wolfNear(this.tile, 1);
+    this.useAbility(dt);
+    const foe = this.colony.wolfNear(this.tile, this.klass.range ?? 1);
     this.fighting = !!foe;
     if (foe) {
       this.fightCd -= dt * this.efficiency;
@@ -397,7 +421,8 @@ export class Villager {
       }
       if (this.fightCd <= 0) {
         this.fightCd = PUNCH_MS;
-        const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1);
+        const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1);
+        if ((this.klass.range ?? 1) > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile });
         this.gainXp("combat", 2);
         foe.hurt(Math.round(dmg), this);
       }
@@ -429,6 +454,44 @@ export class Villager {
       }
     } else {
       this.finish();
+    }
+  }
+
+  heal(n: number) {
+    this.health = Math.min(this.maxHealth, this.health + n);
+  }
+
+  /** Capacités de classe (automatiques). */
+  private useAbility(dt: number) {
+    this.abilityCd -= dt;
+    if (this.abilityCd > 0) return;
+    const c = this.colony;
+    switch (this.cls) {
+      case "mage": {
+        const wolf = c.wolfNear(this.tile, 4);
+        if (!wolf) return void (this.abilityCd = 500);
+        this.abilityCd = 5000;
+        c.emit("fx", { kind: "fireball", from: this.tile, to: wolf.tile });
+        wolf.hurt(Math.round(22 * this.skillMul("combat")), this);
+        this.gainXp("combat", 4);
+        return;
+      }
+      case "cleric": {
+        this.abilityCd = 4000;
+        const hurt = c.villagers.filter((v) => v.recruited && !v.dead && v.health < v.maxHealth && Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) <= 4);
+        for (const v of hurt) {
+          v.heal(6);
+          c.emit("fx", { kind: "heal", to: v.tile });
+        }
+        return;
+      }
+      case "druid": {
+        this.abilityCd = 30000;
+        if (c.druidGrowth(this.tile)) c.emit("fx", { kind: "grow", to: this.tile });
+        return;
+      }
+      default:
+        this.abilityCd = 5000; // capacités passives : rien à déclencher
     }
   }
 
@@ -582,7 +645,7 @@ export class Villager {
     const dy = ty - cy;
     const dist = Math.hypot(dx, dy);
     const eff = this.recruited ? this.efficiency / this.mul("work") : 0.6;
-    const step = (SPEED * eff * this.mul("move") * dt) / 1000;
+    const step = (SPEED * eff * this.mul("move") * (this.klass.move ?? 1) * dt) / 1000;
     if (dist <= step) {
       s?.setPosition(tx, ty);
       this.tile = { ...next };
@@ -602,8 +665,8 @@ export class Villager {
     } else {
       this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy") * (this.has("tireless") ? 0.75 : 1));
     }
-    if (this.hunger <= 0) this.health = clamp(this.health - dt * HEALTH_DRAIN_PER_MS);
-    else if (this.hunger > 50) this.health = clamp(this.health + dt * HEALTH_REGEN_PER_MS * (this.has("tireless") ? 2 : 1));
+    if (this.hunger <= 0) this.health = Math.max(0, this.health - dt * HEALTH_DRAIN_PER_MS);
+    else if (this.hunger > 50) this.heal(dt * HEALTH_REGEN_PER_MS * (this.has("tireless") ? 2 : 1));
 
     if (this.health <= 0) return this.die();
     if (this.energy <= 0 && !this.sleeping) {
@@ -661,7 +724,9 @@ export class Villager {
         if (!isHarvestable(obj)) return fail();
         const base = HARVEST[obj!.type];
         const skill = base.item as SkillId;
-        const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0), ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1)) };
+        const classBonus = (this.cls === "druid" && skill === "food") || (this.cls === "artisan" && skill === "stone") ? 1 : 0;
+        const classSpeed = this.cls === "artisan" && skill === "stone" ? 1.3 : 1;
+        const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0) + classBonus, ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1) * classSpeed) };
         if (!this.inv.canAdd(h.item, h.n)) {
           // Inventaire plein : d'abord déposer, puis revenir
           if (!c.nearestStorage(this.tile) || c.stock.free() <= 0) {
@@ -710,7 +775,7 @@ export class Villager {
         if (bagIsEmpty(need)) {
           this.phase = "work";
           if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return fail();
-          const ms = BLUEPRINTS[b.type].workMs / (this.skillMul("build") * (this.has("handy") ? 1.3 : 1));
+          const ms = BLUEPRINTS[b.type].workMs / (this.skillMul("build") * (this.has("handy") ? 1.3 : 1) * (this.klass.build ?? 1));
           this.action = {
             ms,
             left: ms,
@@ -793,6 +858,24 @@ export class Villager {
         return true;
       }
 
+      case "raid": {
+        const den = c.den(o.den);
+        if (!den) return fail();
+        if (!go(adjacentTo(den.x, den.y))) return fail();
+        this.action = {
+          ms: 6000,
+          left: 6000,
+          wobble: true,
+          run: () => {
+            if (c.den(o.den)) {
+              c.destroyDen(o.den);
+              this.gainXp("combat", 40);
+            }
+          },
+        };
+        return true;
+      }
+
       case "talk": {
         const npc = c.villagerById(o.npc);
         if (!npc || npc.recruited) return fail();
@@ -865,7 +948,8 @@ export class Villager {
   /** Dégâts (morsure…). Réveille un dormeur à la belle étoile. */
   hurt(n: number, cause: "faim" | "loup") {
     if (this.dead) return;
-    this.health = clamp(this.health - n * (this.has("thickskin") ? 0.7 : 1));
+    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1);
+    this.health = Math.max(0, this.health - n * armor);
     if (this.sleeping && this.bed === null) this.wake();
     if (this.sprite) {
       this.sprite.setTint(0xff7070);
@@ -879,7 +963,8 @@ export class Villager {
     this.clear();
     this.inv.clear();
     this.dead = true;
-    this.respawnLeft = RESPAWN_MS;
+    const cleric = this.colony.villagers.some((v) => v !== this && v.recruited && !v.dead && v.cls === "cleric");
+    this.respawnLeft = RESPAWN_MS * (cleric ? 0.5 : 1);
     this.sprite?.setTexture("tomb").setVisible(true);
     if (this.sprite) this.sprite.angle = 0;
     const how = cause === "loup" ? "tué par un loup" : "mort de faim";
@@ -894,7 +979,7 @@ export class Villager {
     this.dead = false;
     this.hunger = 50;
     this.energy = 70;
-    this.health = 60;
+    this.health = this.maxHealth * 0.6;
     this.warnedNoFood = false;
     this.sprite?.setTexture(this.texture).setPosition(px(this.tile.x), px(this.tile.y));
     c.toast(`${this.name} est de retour au camp`);

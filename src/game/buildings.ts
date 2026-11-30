@@ -40,6 +40,8 @@ export interface Building {
   occupant: number | null;
   /** La caisse de départ. */
   starter?: boolean;
+  /** Bâtiment d'un hameau indépendant (id du hameau) ; absent = au joueur. */
+  owner?: number;
 }
 
 /** Matériaux qu'il reste à apporter sur le chantier. */

@@ -3,6 +3,7 @@ import { TILE } from "../config";
 import { BLUEPRINTS, BUILD_ORDER, type BuildingType } from "../game/buildings";
 import type { Colony } from "../game/colony";
 import { bagToString, ITEM_LIST, ITEMS, type Item } from "../game/items";
+import { evolutionName } from "../game/classes";
 import { BRANCHES, levelOf, MAX_LEVEL, OCCUPATIONS, occupationName, PERK_LIST, PERKS, type PerkId, SKILL_LIST, SKILLS, XP_PER_LEVEL } from "../game/skills";
 import { TRAITS, TRUST_TO_RECRUIT } from "../game/traits";
 import { HUNGRY, TIRED, type Villager } from "../game/Villager";
@@ -74,6 +75,7 @@ export class UIScene extends Phaser.Scene {
   private npcPanel!: Phaser.GameObjects.Container;
   private npcId: number | null = null;
   private npcName!: Text;
+  private npcSub!: Text;
   private npcTraits!: Text;
   private npcTrustFill!: Rect;
   private npcTrustText!: Text;
@@ -270,31 +272,33 @@ export class UIScene extends Phaser.Scene {
       }
       this.game.events.emit("game:new");
     }, 13).setPosition(12, 32);
-    const saved = this.text(12, 72, "Sauvegarde automatique", 11, COL.muted);
-    this.gearPanel = this.add.container(0, 0, [bg, seed, this.newGameBtn, saved]).setDepth(50).setVisible(false).setSize(230, 96);
+    const saved = this.text(12, 72, `Évolution du monde : ${evolutionName(this.colony.evolution)} · sauvegarde auto`, 11, COL.muted);
+    bg.setSize(260, 96);
+    this.gearPanel = this.add.container(0, 0, [bg, seed, this.newGameBtn, saved]).setDepth(50).setVisible(false).setSize(260, 96);
   }
 
   private createNpcPanel() {
     const w = 330;
-    const h = 214;
+    const h = 236;
     const bg = this.panel(w, h);
     this.npcName = this.text(14, 10, "", 16).setFontStyle("bold");
     const close = this.button("✕", () => this.closeNpc(), 13).setPosition(w - 38, 8);
-    const sub = this.text(14, 32, "Inconnu · il faut gagner sa confiance", 11, COL.muted);
+    this.npcSub = this.text(14, 32, "", 11, COL.muted);
+    const sub = this.npcSub;
     this.npcTraits = this.text(14, 54, "", 12).setLineSpacing(5).setWordWrapWidth(w - 28);
-    const trustLabel = this.text(14, 120, "Confiance", 11, COL.muted);
-    const trustBg = this.add.rectangle(84, 124, 180, 8, 0x000000, 0.6).setOrigin(0).setDepth(20);
-    this.npcTrustFill = this.add.rectangle(84, 124, 0, 8, COL.warn).setOrigin(0).setDepth(21);
-    const mark = this.add.rectangle(84 + 180 * (TRUST_TO_RECRUIT / 100), 121, 2, 14, 0xffffff, 0.8).setOrigin(0.5, 0).setDepth(22);
-    this.npcTrustText = this.text(272, 118, "", 12);
+    const trustLabel = this.text(14, 142, "Confiance", 11, COL.muted);
+    const trustBg = this.add.rectangle(84, 146, 180, 8, 0x000000, 0.6).setOrigin(0).setDepth(20);
+    this.npcTrustFill = this.add.rectangle(84, 146, 0, 8, COL.warn).setOrigin(0).setDepth(21);
+    const mark = this.add.rectangle(84 + 180 * (TRUST_TO_RECRUIT / 100), 143, 2, 14, 0xffffff, 0.8).setOrigin(0.5, 0).setDepth(22);
+    this.npcTrustText = this.text(272, 140, "", 12);
     const doIt = (what: "chat" | "gift" | "recruit") => {
       if (this.npcId !== null) this.game.events.emit("npc:do", this.npcId, what);
     };
-    const chat = this.button("Discuter", () => doIt("chat"), 13).setPosition(14, 150);
-    const gift = this.button("Cadeau", () => doIt("gift"), 13).setPosition(chat.x + chat.width + 6, 150);
+    const chat = this.button("Discuter", () => doIt("chat"), 13).setPosition(14, 172);
+    const gift = this.button("Cadeau", () => doIt("gift"), 13).setPosition(chat.x + chat.width + 6, 172);
     this.npcRecruit = this.button("Recruter", () => doIt("recruit"), 13);
-    this.npcRecruit.setPosition(w - 14 - this.npcRecruit.width, 150);
-    const help = this.text(14, 190, `1 discussion par jour · Cadeau = 3 nourriture · Recruter dès ${TRUST_TO_RECRUIT} %`, 10, COL.muted);
+    this.npcRecruit.setPosition(w - 14 - this.npcRecruit.width, 172);
+    const help = this.text(14, 212, `1 discussion par jour · Cadeau = 3 nourriture · Recruter dès ${TRUST_TO_RECRUIT} %`, 10, COL.muted);
     this.npcPanel = this.add
       .container(0, 0, [bg, this.npcName, close, sub, this.npcTraits, trustLabel, trustBg, this.npcTrustFill, mark, this.npcTrustText, chat, gift, this.npcRecruit, help])
       .setDepth(50)
@@ -402,7 +406,11 @@ export class UIScene extends Phaser.Scene {
     if (!v || v.recruited) return;
     this.npcId = id;
     this.npcName.setText(v.name);
-    this.npcTraits.setText(v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name} : ${TRAITS[t].desc}`).join("\n"));
+    const k = v.klass;
+    const lines = [`${k.symbol} ${k.name} — ${k.ability} : ${k.abilityDesc}`, ...v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name} : ${TRAITS[t].desc}`)];
+    this.npcTraits.setText(lines.join("\n"));
+    const ham = this.colony.hamlet(v.hamletId);
+    this.npcSub.setText(ham ? `Habitant du hameau de ${ham.name}` : "Voyageur · il repartira s'il est ignoré");
     this.npcPanel.setVisible(true);
   }
 
@@ -470,7 +478,7 @@ export class UIScene extends Phaser.Scene {
     }
     right -= 6 + this.gearBtn.width;
     this.gearBtn.setPosition(right, 8);
-    this.gearPanel.setPosition(Math.max(8, W - 8 - 230), 46);
+    this.gearPanel.setPosition(Math.max(8, W - 8 - 260), 46);
 
     const cx = 8;
     const cy = H - CARD_H - 8;
@@ -555,9 +563,9 @@ export class UIScene extends Phaser.Scene {
     // Carte du personnage
     const mal = hero.maluses;
     this.nameText.setText(hero.name);
-    this.traitsText.setText(hero.traits.map((t) => TRAITS[t].name).join(" · ")).setPosition(this.nameText.x + this.nameText.width + 8, this.nameText.y + 3);
+    this.traitsText.setText([`${hero.klass.symbol} ${hero.klass.name}`, ...hero.traits.map((t) => TRAITS[t].name)].join(" · ")).setPosition(this.nameText.x + this.nameText.width + 8, this.nameText.y + 3);
     this.statusText.setText(hero.status + (mal.length && !hero.dead ? ` · ${mal.join(", ")}` : ""));
-    const vals = [hero.hunger, hero.energy, hero.health];
+    const vals = [hero.hunger, hero.energy, (hero.health / hero.maxHealth) * 100];
     const lows = [HUNGRY, TIRED, 30];
     this.bars.forEach((b, i) => {
       const v = vals[i];
@@ -603,8 +611,12 @@ export class UIScene extends Phaser.Scene {
     if (dark <= 0) return;
     this.night.fill(0x0a1230, dark * 0.66);
     const cam = this.gs.cameras.main;
-    for (const b of this.colony.lights()) {
-      const r = (BLUEPRINTS[b.type].light ?? 0) * TILE * cam.zoom;
+    const sources = [
+      ...this.colony.lights().map((b) => ({ x: b.x, y: b.y, r: BLUEPRINTS[b.type].light ?? 0 })),
+      ...this.colony.mageLights().map((v) => ({ x: v.tile.x, y: v.tile.y, r: 3.5 })),
+    ];
+    for (const b of sources) {
+      const r = b.r * TILE * cam.zoom;
       const sx = ((b.x + 0.5) * TILE - cam.worldView.x) * cam.zoom;
       const sy = ((b.y + 0.5) * TILE - cam.worldView.y) * cam.zoom;
       this.brush.setScale((r * 2) / 256);

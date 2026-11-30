@@ -25,7 +25,15 @@ export class BootScene extends Phaser.Scene {
     this.makeObjects();
     this.makeBuildings();
     this.makeIcons();
-    this.scene.start("game");
+    // Partie en cours → on reprend ; sinon écran de création (sauf ?seed= dans l'adresse)
+    let hasSave = false;
+    try {
+      hasSave = !!localStorage.getItem("rpg-simulator-save-v1");
+    } catch {
+      /* stockage indisponible */
+    }
+    const urlSeed = new URLSearchParams(location.search).get("seed");
+    this.scene.start(hasSave || urlSeed ? "game" : "newgame");
   }
 
   /**
@@ -136,6 +144,15 @@ export class BootScene extends Phaser.Scene {
     this.fromSheet("villager", "dungeon", [[HERO_SKIN]]);
     this.fromSheet("wolf", "dungeon", [[124]]);
     this.fromSheet("tomb", "dungeon", [[65]]);
+    // Tanière (pixel art) : butte de terre, entrée sombre, ossements
+    this.tex("den", 32, 32, (g) => {
+      g.fillStyle(0x3e2d3c).fillEllipse(16, 21, 30, 20);
+      g.fillStyle(0x7a5a3a).fillEllipse(16, 20, 27, 17);
+      g.fillStyle(0x93704a).fillEllipse(12, 15, 12, 6);
+      g.fillStyle(0x1a1214).fillEllipse(16, 23, 12, 9);
+      g.fillStyle(0xe8e0cc).fillRect(4, 26, 6, 2).fillRect(23, 27, 6, 2).fillRect(26, 25, 2, 2);
+      g.fillStyle(0xff3b30).fillRect(13, 22, 2, 1).fillRect(18, 22, 2, 1);
+    });
   }
 
   private makeBuildings() {
