@@ -70,6 +70,19 @@ Décisions :
 - **Monde généré** à chaque partie : lacs, forêts, relief, ressources et points d'intérêt placés par graine.
 - Pistes pour plus tard : factions et réputation, PNJ qui voyagent, caravanes, raids nocturnes, stockage par catégorie.
 
+## Spécialisations : métier ou classe (en cours)
+
+- Chaque personnage a **une spécialité principale** : soit une **classe** (combat : Guerrier, Rôdeur, Mage, Clerc), soit un **métier** (Bûcheron, Mineur, Cueilleur, Bâtisseur, Fermier, Chasseur, Cuisinier, Forgeron, Érudit, Druide).
+- Il peut avoir **une spécialité secondaire de l'autre type** (ex. métier Bûcheron + sous-classe Guerrier, ou classe Mage + sous-métier Druide).
+- La principale progresse à vitesse normale ; la secondaire **plus lentement** (×0,5) et son arbre est **limité aux rangs 1-2**.
+- **Affinités** (paires liées) : la secondaire progresse plus vite (×0,8) et une **synergie** donne un bonus.
+  Bûcheron/Mineur/Forgeron/Bâtisseur ↔ Guerrier · Chasseur ↔ Rôdeur · Druide/Érudit ↔ Mage · Cueilleur/Fermier/Cuisinier ↔ Clerc · Druide ↔ Clerc.
+- Vitesses de progression réglables (constantes `PROGRESSION`).
+- Chaque spécialité a son **arbre** (3-4 branches × 4 rangs). Points : principale = 1 par niveau ; secondaire = 1 tous les 2 niveaux.
+- **Ateliers et outils** : rang 1 libre ; **rang 2 : l'atelier de la spécialité** (constructible dès qu'un personnage atteint le niveau 2) ; **rangs 3-4 : l'outil** de la spécialité, fabriqué à la Forge par un Forgeron (fer, bois).
+- Nouveaux métiers : Fermier (entretient les champs), Chasseur (gibier : viande, peaux), Cuisinier (repas plus nourrissants à la cuisine), Forgeron (outils à la forge), Érudit (accélère la recherche), Druide (fait pousser la nature).
+- Migration : Druide (classe) → métier Druide ; Artisan nain → métier Bâtisseur.
+
 ## Feuille de route
 
 1. ✅ **Fondations** : pause/vitesses, cycle jour/nuit saisonnier, file d'ordres, ramassage rapide par zone
