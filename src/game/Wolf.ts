@@ -4,12 +4,14 @@ import type { Colony } from "./colony";
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import type { Villager } from "./Villager";
 
-const SPEED = 78; // un peu plus lent qu'un villageois : on peut fuir
-const SIGHT = 8; // distance de repérage (tuiles)
-const BITE = 8;
-const BITE_MS = 1200;
-export const WOLF_HP = 30;
-const MEAT = 2;
+const STATS = {
+  // Loup : surface, la nuit, craint le feu. Un peu plus lent qu'un villageois : on peut fuir
+  wolf: { speed: 78, sight: 8, bite: 8, biteMs: 1200, hp: 30, meat: 2, texture: "wolf", fearsLight: true },
+  // Araignée géante : sous-sol, jour et nuit, ne craint pas les torches
+  spider: { speed: 70, sight: 7, bite: 6, biteMs: 1100, hp: 20, meat: 0, texture: "spider", fearsLight: false },
+};
+export type Beast = keyof typeof STATS;
+export const WOLF_HP = STATS.wolf.hp;
 
 const px = (t: number) => t * TILE + TILE / 2;
 
@@ -17,9 +19,11 @@ const px = (t: number) => t * TILE + TILE / 2;
 export class Wolf {
   sprite?: Phaser.GameObjects.Sprite;
   hpBar?: Phaser.GameObjects.Graphics;
-  hp = WOLF_HP;
+  hp: number;
   dead = false;
   tile: Point;
+  /** Couche : 0 surface (loups), 1 sous-sol (araignées). */
+  readonly z: number;
   private path: Point[] = [];
   private repath = 0;
   private biteCd = 0;
@@ -29,12 +33,23 @@ export class Wolf {
     readonly colony: Colony,
     readonly id: number,
     start: Point,
+    readonly kind: Beast = "wolf",
   ) {
     this.tile = { ...start };
+    this.z = kind === "spider" ? 1 : 0;
+    this.hp = STATS[kind].hp;
+  }
+
+  get stats() {
+    return STATS[this.kind];
+  }
+
+  private get layer() {
+    return this.colony.layer(this.z);
   }
 
   attach(scene: Phaser.Scene) {
-    this.sprite = scene.add.sprite(px(this.tile.x), px(this.tile.y), "wolf");
+    this.sprite = scene.add.sprite(px(this.tile.x), px(this.tile.y), this.stats.texture);
     this.hpBar = scene.add.graphics().setDepth(400);
   }
 
@@ -43,13 +58,14 @@ export class Wolf {
     this.hpBar?.destroy();
   }
 
-  private walkable = (p: Point) => this.colony.world.isWalkable(p) && !this.colony.inLight(p);
+  private walkable = (p: Point) => this.layer.isWalkable(p) && !(this.stats.fearsLight && this.colony.inLight(p));
 
   private findTarget(): Villager | null {
     let best: Villager | null = null;
-    let bd = SIGHT + 1;
+    let bd = this.stats.sight + 1;
     for (const v of this.colony.villagers) {
-      if (!v.recruited || v.dead || v.sheltered || this.colony.inLight(v.tile)) continue;
+      if (!v.recruited || v.dead || v.sheltered || v.z !== this.z) continue;
+      if (this.stats.fearsLight && this.colony.inLight(v.tile)) continue;
       const d = Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) - (v.cls === "warrior" ? 3 : 0);
       if (d < bd) {
         bd = d;
@@ -66,22 +82,22 @@ export class Wolf {
       this.path = [];
       this.biteCd -= dt;
       if (this.biteCd <= 0) {
-        this.biteCd = BITE_MS;
-        target.hurt(BITE, "loup");
+        this.biteCd = this.stats.biteMs;
+        target.hurt(this.stats.bite, this.kind === "spider" ? "araignée" : "loup");
         if (this.sprite) this.sprite.setFlipX(target.tile.x < this.tile.x);
       }
     } else if (target) {
       this.repath -= dt;
       if (this.repath <= 0 || this.path.length === 0) {
         this.repath = 500;
-        this.path = findPath(this.tile, adjacentTo(target.tile.x, target.tile.y), this.walkable, this.colony.world.canStep) ?? [];
+        this.path = findPath(this.tile, adjacentTo(target.tile.x, target.tile.y), this.walkable, this.layer.canStep) ?? [];
       }
     } else {
       this.wanderCd -= dt;
       if (this.wanderCd <= 0 && this.path.length === 0) {
         this.wanderCd = 2500 + Math.random() * 3000;
         const goal = { x: this.tile.x + Math.round((Math.random() - 0.5) * 8), y: this.tile.y + Math.round((Math.random() - 0.5) * 8) };
-        if (this.walkable(goal)) this.path = findPath(this.tile, (p) => p.x === goal.x && p.y === goal.y, this.walkable, this.colony.world.canStep)?.slice(0, 8) ?? [];
+        if (this.walkable(goal)) this.path = findPath(this.tile, (p) => p.x === goal.x && p.y === goal.y, this.walkable, this.layer.canStep)?.slice(0, 8) ?? [];
       }
     }
     this.walk(dt);
@@ -91,7 +107,7 @@ export class Wolf {
   private walk(dt: number) {
     const next = this.path[0];
     if (!next) return;
-    if (!this.walkable(next) || !this.colony.world.canStep(this.tile, next)) {
+    if (!this.walkable(next) || !this.layer.canStep(this.tile, next)) {
       this.path = [];
       return;
     }
@@ -101,7 +117,7 @@ export class Wolf {
     const dx = tx - (s?.x ?? tx);
     const dy = ty - (s?.y ?? ty);
     const dist = Math.hypot(dx, dy);
-    const step = (SPEED * dt) / 1000;
+    const step = (this.stats.speed * dt) / 1000;
     if (dist <= step) {
       s?.setPosition(tx, ty);
       this.tile = { ...next };
@@ -119,9 +135,10 @@ export class Wolf {
     if (!g || !s) return;
     g.clear();
     s.setDepth(s.y / TILE + 0.5);
-    if (this.hp >= WOLF_HP) return;
+    g.setVisible(s.visible);
+    if (this.hp >= this.stats.hp) return;
     g.fillStyle(0x000000, 0.6).fillRect(s.x - 12, s.y - 20, 24, 4);
-    g.fillStyle(0xe0604c, 1).fillRect(s.x - 12, s.y - 20, 24 * (this.hp / WOLF_HP), 4);
+    g.fillStyle(0xe0604c, 1).fillRect(s.x - 12, s.y - 20, 24 * (this.hp / this.stats.hp), 4);
   }
 
   /** Dégâts reçus ; `by` = le villageois qui frappe (absent pour une tour de guet). */
@@ -132,11 +149,12 @@ export class Wolf {
     this.sprite?.scene.time.delayedCall(120, () => this.sprite?.clearTint());
     if (this.hp <= 0) {
       this.dead = true;
-      const meat = MEAT + (by?.has("hunter") ? 2 : 0) + (by?.cls === "ranger" ? 1 : 0);
+      const meat = this.stats.meat ? this.stats.meat + (by?.has("hunter") ? 2 : 0) + (by?.cls === "ranger" ? 1 : 0) : 0;
       const pocketLeft = by ? by.inv.add("food", meat) : meat;
       const left = this.colony.stock.add({ food: pocketLeft }).food ?? 0;
       by?.gainXp("combat", 20);
-      this.colony.toast(`Loup abattu${left < meat ? ` : +${meat - left} viande` : ""}`);
+      const name = this.kind === "spider" ? "Araignée géante abattue" : "Loup abattu";
+      this.colony.toast(`${name}${meat && left < meat ? ` : +${meat - left} viande` : ""}`);
       this.colony.removeWolf(this);
     }
   }

@@ -31,6 +31,13 @@ export class GameScene extends Phaser.Scene {
   private layer!: Phaser.Tilemaps.TilemapLayer;
   private relief!: Phaser.GameObjects.Graphics;
   private rampSprites: Phaser.GameObjects.Image[] = [];
+  /** Couche affichée : 0 surface, 1 sous-sol. */
+  viewZ = 0;
+  private lastSelZ = 0;
+  private underLayer!: Phaser.Tilemaps.TilemapLayer;
+  private underRelief!: Phaser.GameObjects.Graphics;
+  private underObj = new Map<string, Phaser.GameObjects.Image>();
+  private entranceSprites: { img: Phaser.GameObjects.Image; z: number }[] = [];
   private objSprites = new Map<string, Phaser.GameObjects.Image>();
   private bSprites = new Map<number, { img: Phaser.GameObjects.Image; bar: Phaser.GameObjects.Graphics; glow?: Phaser.GameObjects.Image }>();
   /** Cadres jaunes sur les éléments à récolter (ordres en file). */
@@ -46,6 +53,8 @@ export class GameScene extends Phaser.Scene {
   /** Personnage sélectionné : c'est lui qui reçoit les ordres. */
   selectedId = 0;
   private labels = new Map<number, Phaser.GameObjects.Text>();
+  /** Jauge de confiance sous le nom des inconnus. */
+  private trustBars = new Map<number, Phaser.GameObjects.Graphics>();
   private ring!: Phaser.GameObjects.Ellipse;
   private season = -1;
   private saveTimer = 0;
@@ -70,7 +79,44 @@ export class GameScene extends Phaser.Scene {
   select(v: Villager) {
     if (!v.recruited) return;
     this.selectedId = v.id;
+    this.lastSelZ = v.z;
+    this.setView(v.z);
     if (v.sprite) this.cameras.main.startFollow(v.sprite, true, 0.1, 0.1);
+  }
+
+  /** Affiche la surface ou le sous-sol. */
+  setView(z: number) {
+    this.viewZ = z;
+    const top = z === 0;
+    this.layer.setVisible(top);
+    this.relief.setVisible(top);
+    for (const r of this.rampSprites) r.setVisible(top);
+    for (const img of this.objSprites.values()) img.setVisible(top);
+    for (const sp of this.bSprites.values()) {
+      sp.img.setVisible(top);
+      sp.bar.setVisible(top);
+      sp.glow?.setVisible(top);
+    }
+    for (const img of this.denSprites.values()) img.setVisible(top);
+    this.underLayer.setVisible(!top);
+    this.underRelief.setVisible(!top);
+    for (const img of this.underObj.values()) img.setVisible(!top);
+    for (const e of this.entranceSprites) e.img.setVisible(e.z === z);
+    for (const m of this.marks.values()) m.setVisible(m.getData("z") === z);
+    this.game.events.emit("view:changed", z);
+  }
+
+  /** Grottes et mines : bouche en surface, échelle de sortie au sous-sol. */
+  private drawEntrances() {
+    for (const e of this.entranceSprites) e.img.destroy();
+    this.entranceSprites = [];
+    for (const cv of this.colony.world.caves) {
+      this.entranceSprites.push({ img: this.add.image(cv.x * TILE, (cv.y + 1) * TILE, "cave").setOrigin(0, 1).setDepth(cv.y + 0.85), z: 0 });
+    }
+    for (const e of this.colony.entrances()) {
+      this.entranceSprites.push({ img: this.add.image(e.x * TILE, e.y * TILE, "ladder").setOrigin(0).setDepth(0.7), z: 1 });
+    }
+    for (const e of this.entranceSprites) e.img.setVisible(e.z === this.viewZ);
   }
 
   init(data: { fresh?: boolean; opts?: NewGameOptions; seed?: number }) {
@@ -85,8 +131,13 @@ export class GameScene extends Phaser.Scene {
     this.bSprites.clear();
     this.marks.clear();
     this.labels.clear();
+    this.trustBars.clear();
     this.denSprites.clear();
     this.rampSprites = [];
+    this.underObj.clear();
+    this.entranceSprites = [];
+    this.viewZ = 0;
+    this.lastSelZ = 0;
     this.placing = null;
     this.selectedId = this.colony.villagers[0].id;
     this.season = -1;
@@ -94,6 +145,8 @@ export class GameScene extends Phaser.Scene {
 
     this.buildMap();
     for (const o of this.colony.world.objects.values()) this.addObjectSprite(o);
+    for (const o of this.colony.under.objects.values()) this.addObjectSprite(o, 1);
+    this.drawEntrances();
     for (const b of this.colony.buildings) this.addBuildingSprite(b);
     for (const d of this.colony.dens) this.addDenSprite(d);
     this.ring = this.add.ellipse(0, 0, 24, 9, 0xffe066, 0.55).setDepth(1);
@@ -161,7 +214,8 @@ export class GameScene extends Phaser.Scene {
   // ---------- Affichage ----------
 
   /** Index de tuile selon le terrain et la hauteur (plateau = version plus claire). */
-  private tileIndex(x: number, y: number) {
+  private tileIndex(x: number, y: number, z = 0) {
+    if (z === 1) return this.colony.under.terrain[y][x] === "mountain" ? 12 : 11;
     const w = this.colony.world;
     const t = w.terrain[y][x];
     const high = w.heightAt({ x, y }) === 1;
@@ -183,22 +237,32 @@ export class GameScene extends Phaser.Scene {
     const ts = map.addTilesetImage("tiles", "tiles", TILE, TILE, 0, 0)!;
     this.layer = map.createLayer(0, ts, 0, 0)!;
     this.relief = this.add.graphics().setDepth(0.5);
+    // Sous-sol : une seconde carte, cachée tant qu'on regarde la surface
+    const u = this.colony.under;
+    const udata = u.terrain.map((row, y) => row.map((_t, x) => this.tileIndex(x, y, 1)));
+    const umap = this.make.tilemap({ data: udata, tileWidth: TILE, tileHeight: TILE });
+    const uts = umap.addTilesetImage("tiles", "tiles", TILE, TILE, 0, 0)!;
+    this.underLayer = umap.createLayer(0, uts, 0, 0)!.setVisible(false);
+    this.underRelief = this.add.graphics().setDepth(0.5).setVisible(false);
     this.drawRelief();
+    this.drawRelief(1);
   }
 
   /** Falaises (face sombre sous un plateau ou une montagne), ombres latérales, rampes. */
-  private drawRelief() {
-    const w = this.colony.world;
-    const g = this.relief;
+  private drawRelief(z = 0) {
+    const w = this.colony.layer(z);
+    const g = z === 1 ? this.underRelief : this.relief;
     g.clear();
-    for (const img of this.rampSprites) img.destroy();
-    this.rampSprites = [];
+    if (z === 0) {
+      for (const img of this.rampSprites) img.destroy();
+      this.rampSprites = [];
+    }
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         const p = { x, y };
         const lv = w.level(p);
-        if (w.isRamp(p) && !this.colony.buildingAt(p)) {
-          this.rampSprites.push(this.add.image(x * TILE, y * TILE, "ramp").setOrigin(0).setDepth(0.6));
+        if (z === 0 && w.isRamp(p) && !this.colony.buildingAt(p)) {
+          this.rampSprites.push(this.add.image(x * TILE, y * TILE, "ramp").setOrigin(0).setDepth(0.6).setVisible(this.viewZ === 0));
         }
         if (lv === 0) continue;
         const ramp = w.isRamp(p);
@@ -207,8 +271,9 @@ export class GameScene extends Phaser.Scene {
           // Face de falaise en haut de la case du dessous
           const hgt = lv - w.level(below) >= 2 ? 14 : 11;
           const top = (y + 1) * TILE;
-          g.fillStyle(lv === 2 ? 0x5d6470 : 0x7a5f45, 1).fillRect(x * TILE, top, TILE, hgt);
-          g.fillStyle(lv === 2 ? 0x777f8c : 0x977a5a, 1).fillRect(x * TILE, top, TILE, 2);
+          const dark = z === 1;
+          g.fillStyle(dark ? 0x2c2630 : lv === 2 ? 0x5d6470 : 0x7a5f45, 1).fillRect(x * TILE, top, TILE, hgt);
+          g.fillStyle(dark ? 0x463c48 : lv === 2 ? 0x777f8c : 0x977a5a, 1).fillRect(x * TILE, top, TILE, 2);
           g.fillStyle(0x3e2d3c, 1).fillRect(x * TILE, top + hgt - 2, TILE, 2);
           g.fillStyle(0x3e2d3c, 0.35);
           for (let i = 4; i < TILE; i += 9) g.fillRect(x * TILE + i, top + 3, 2, hgt - 5);
@@ -232,23 +297,25 @@ export class GameScene extends Phaser.Scene {
       .setResolution(3)
       .setDepth(700);
     this.labels.set(v.id, label);
+    this.trustBars.set(v.id, this.add.graphics().setDepth(700));
   }
 
   /** Texture d'un objet : 3 variantes d'arbres, orange en automne. */
   private objTexture(o: WorldObject) {
     if (o.type === "bush") return o.berries ? "bush" : "bush-empty";
+    if (o.type === "iron" || o.type === "gold") return `ore-${o.type}`;
     if (o.type === "tree") return `${this.colony.clock.season === 2 ? "treeA" : "tree"}${(o.x * 7 + o.y * 3) % 3}`;
     return o.type;
   }
 
-  private addObjectSprite(o: WorldObject) {
+  private addObjectSprite(o: WorldObject, z = 0) {
     const tex = this.objTexture(o);
-    const img = this.add.image(o.x * TILE, (o.y + 1) * TILE, tex).setOrigin(0, 1).setDepth(o.y + 0.9);
-    this.objSprites.set(key(o), img);
+    const img = this.add.image(o.x * TILE, (o.y + 1) * TILE, tex).setOrigin(0, 1).setDepth(o.y + 0.9).setVisible(this.viewZ === z);
+    (z === 1 ? this.underObj : this.objSprites).set(key(o), img);
   }
 
   private addDenSprite(d: Den) {
-    const img = this.add.image(d.x * TILE + 16, (d.y + 1) * TILE, "den").setOrigin(0.5, 1).setDepth(d.y + 0.9);
+    const img = this.add.image(d.x * TILE + 16, (d.y + 1) * TILE, "den").setOrigin(0.5, 1).setDepth(d.y + 0.9).setVisible(this.viewZ === 0);
     this.denSprites.set(d.id, img);
     this.refreshDen(d);
   }
@@ -258,7 +325,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Effets visuels des capacités de classe. */
-  private fx(e: { kind: "arrow" | "fireball" | "heal" | "grow"; from?: Point; to: Point }) {
+  private fx(e: { kind: "arrow" | "fireball" | "heal" | "grow"; from?: Point; to: Point; z?: number }) {
+    if ((e.z ?? 0) !== this.viewZ) return;
     const c = (p: Point) => ({ x: p.x * TILE + 16, y: p.y * TILE + 16 });
     const to = c(e.to);
     if (e.kind === "arrow" || e.kind === "fireball") {
@@ -289,6 +357,8 @@ export class GameScene extends Phaser.Scene {
     const bp = BLUEPRINTS[b.type];
     const img = this.add.image(b.x * TILE, (b.y + b.h) * TILE, bp.texture).setOrigin(0, 1).setDepth(b.y + b.h - 0.1);
     const bar = this.add.graphics().setDepth(400);
+    img.setVisible(this.viewZ === 0);
+    bar.setVisible(this.viewZ === 0);
     this.bSprites.set(b.id, { img, bar });
     this.refreshBuilding(b);
   }
@@ -316,27 +386,40 @@ export class GameScene extends Phaser.Scene {
         .setTint(0xffa040)
         .setBlendMode(Phaser.BlendModes.ADD)
         .setDepth(b.y + 1)
-        .setAlpha(0.5);
+        .setAlpha(0.5)
+        .setVisible(this.viewZ === 0);
       this.tweens.add({ targets: s.glow, alpha: 0.25, scale: 0.32, duration: 260, yoyo: true, repeat: -1, ease: "Sine.inOut" });
     }
   }
 
   private listenColony() {
     const c = this.colony;
-    c.on("object:removed", (k: string) => {
-      this.objSprites.get(k)?.destroy();
-      this.objSprites.delete(k);
+    c.on("object:removed", (k: string, z = 0) => {
+      const m = z === 1 ? this.underObj : this.objSprites;
+      m.get(k)?.destroy();
+      m.delete(k);
+    });
+    c.on("under:changed", () => {
+      for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++) this.underLayer.putTileAt(this.tileIndex(x, y, 1), x, y);
+      for (const [k, img] of this.underObj) {
+        if (!c.under.objects.has(k)) {
+          img.destroy();
+          this.underObj.delete(k);
+        }
+      }
+      this.drawRelief(1);
+      this.drawEntrances();
     });
     c.on("object:changed", (o: WorldObject) => {
       this.objSprites.get(key(o))?.setTexture(this.objTexture(o));
     });
     c.on("building:added", (b: Building) => this.addBuildingSprite(b));
     c.on("object:added", (o: WorldObject) => this.addObjectSprite(o));
-    c.on("terrain:changed", (p: Point) => {
-      this.layer.putTileAt(this.tileIndex(p.x, p.y), p.x, p.y);
-      this.marks.get(key(p))?.destroy();
-      this.marks.delete(key(p));
-      this.drawRelief();
+    c.on("terrain:changed", (p: Point, z = 0) => {
+      (z === 1 ? this.underLayer : this.layer).putTileAt(this.tileIndex(p.x, p.y, z), p.x, p.y);
+      this.marks.get(`${z}:${key(p)}`)?.destroy();
+      this.marks.delete(`${z}:${key(p)}`);
+      this.drawRelief(z);
     });
     c.on("den:added", (d: Den) => this.addDenSprite(d));
     c.on("den:changed", (d: Den) => this.refreshDen(d));
@@ -345,7 +428,10 @@ export class GameScene extends Phaser.Scene {
       this.denSprites.delete(d.id);
     });
     c.on("fx", (e: Parameters<GameScene["fx"]>[0]) => this.fx(e));
-    c.on("building:changed", (b: Building) => this.refreshBuilding(b));
+    c.on("building:changed", (b: Building) => {
+      this.refreshBuilding(b);
+      if (b.type === "mine" && b.built) this.drawEntrances();
+    });
     const dropSprite = (b: Building) => {
       const sp = this.bSprites.get(b.id);
       sp?.img.destroy();
@@ -360,8 +446,9 @@ export class GameScene extends Phaser.Scene {
     c.on("building:removed", (b: Building) => dropSprite(b));
     c.on("order:end", (_v: Villager, o: Order) => {
       if (o.kind === "harvest" || o.kind === "dig") {
-        this.marks.get(key(o.at))?.destroy();
-        this.marks.delete(key(o.at));
+        const mk = `${o.z ?? 0}:${key(o.at)}`;
+        this.marks.get(mk)?.destroy();
+        this.marks.delete(mk);
       }
     });
     c.on("toast", (msg: string) => this.game.events.emit("toast", msg));
@@ -369,6 +456,8 @@ export class GameScene extends Phaser.Scene {
     c.on("villager:added", (v: Villager) => this.addVillager(v));
     c.on("villager:left", (v: Villager) => {
       v.sprite?.destroy();
+      this.trustBars.get(v.id)?.destroy();
+      this.trustBars.delete(v.id);
       this.labels.get(v.id)?.destroy();
       this.labels.delete(v.id);
       this.game.events.emit("npc:close", v.id);
@@ -479,6 +568,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Placer un nouveau plan, ou déplacer un chantier / bâtiment existant (`moving`). */
   private startPlacing(type: BuildingType, moving?: Building) {
+    if (this.viewZ !== 0) this.setView(0);
     if (!moving) {
       const can = this.colony.canBuild(type);
       if (!can.ok) return this.game.events.emit("toast", `${BLUEPRINTS[type].name} : ${can.reason}`);
@@ -587,12 +677,21 @@ export class GameScene extends Phaser.Scene {
 
   private onTap(tile: Point) {
     const c = this.colony;
+    const z = this.viewZ;
+    const L = c.layer(z);
     if (this.placing) {
       Object.assign(this.placing, { x: tile.x, y: tile.y, set: true });
       return this.updateGhost();
     }
+    // Toucher une entrée (grotte, mine) ou la sortie : on passe sur la carte de l'autre côté
+    if (c.entrances().some((e) => e.x === tile.x && e.y === tile.y)) {
+      this.cameras.main.stopFollow();
+      this.setView(1 - z);
+      this.cameras.main.centerOn(tile.x * TILE + 16, tile.y * TILE + 16);
+      return this.game.events.emit("toast", z === 0 ? "Sous-sol" : "Surface");
+    }
     // Toucher un personnage : le sélectionner, ou parler à un inconnu
-    const who = c.villagerAt(tile);
+    const who = c.villagerAt(tile, z);
     if (who) {
       if (who.recruited) {
         if (who.id === this.sel.id) this.game.events.emit("sheet:open");
@@ -604,8 +703,19 @@ export class GameScene extends Phaser.Scene {
     const sel = this.sel;
     if (sel.dead) return this.game.events.emit("toast", `${sel.name} est mort, il reviendra bientôt`);
 
-    const wolf = c.wolfNear(tile, 1);
-    if (wolf) return sel.interrupt({ kind: "attack", wolf: wolf.id });
+    const wolf = c.wolfNear(tile, 1, z);
+    if (wolf && wolf.z === sel.z) return sel.interrupt({ kind: "attack", wolf: wolf.id });
+
+    if (z === 1) {
+      if (isHarvestable(L.objectAt(tile))) return this.queueHarvest(tile, 1);
+      if (L.terrain[tile.y][tile.x] === "mountain") return this.queueDig(tile, 1);
+      if (L.isWalkable(tile)) {
+        sel.clear();
+        sel.enqueue({ kind: "move", to: tile, z: 1 });
+        this.moveMarker.setPosition(tile.x * TILE, tile.y * TILE);
+      }
+      return;
+    }
 
     const den = c.denAt(tile);
     if (den) {
@@ -629,27 +739,31 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private queueHarvest(p: Point) {
-    const k = key(p);
-    if (this.marks.has(k)) return;
-    this.sel.enqueue({ kind: "harvest", at: p });
-    this.marks.set(k, this.add.rectangle(p.x * TILE, p.y * TILE, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffe066, 1).setDepth(450));
+  private addMark(p: Point, z: number, color: number) {
+    const k = `${z}:${key(p)}`;
+    if (this.marks.has(k)) return false;
+    const m = this.add.rectangle(p.x * TILE, p.y * TILE, TILE, TILE).setOrigin(0).setStrokeStyle(2, color, 1).setDepth(450).setData("z", z);
+    m.setVisible(z === this.viewZ);
+    this.marks.set(k, m);
+    return true;
   }
 
-  private queueDig(p: Point) {
-    const k = key(p);
-    if (this.marks.has(k)) return;
-    this.sel.enqueue({ kind: "dig", at: p });
-    this.marks.set(k, this.add.rectangle(p.x * TILE, p.y * TILE, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xff9f43, 1).setDepth(450));
+  private queueHarvest(p: Point, z = 0) {
+    if (this.addMark(p, z, 0xffe066)) this.sel.enqueue({ kind: "harvest", at: p, z });
+  }
+
+  private queueDig(p: Point, z = 0) {
+    if (this.addMark(p, z, 0xff9f43)) this.sel.enqueue({ kind: "dig", at: p, z });
   }
 
   /** Ramassage rapide : tout ce qui est récoltable dans la zone, dans un ordre de parcours efficace. */
   private applyZone(a: Point, b: Point) {
-    const w = this.colony.world;
+    const z = this.viewZ;
+    const w = this.colony.layer(z);
     const todo: Point[] = [];
     for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) {
       for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) {
-        if ((isHarvestable(w.objectAt({ x, y })) || w.terrain[y][x] === "mountain") && !this.marks.has(`${x},${y}`)) todo.push({ x, y });
+        if ((isHarvestable(w.objectAt({ x, y })) || w.terrain[y][x] === "mountain") && !this.marks.has(`${z}:${x},${y}`)) todo.push({ x, y });
       }
     }
     let from = this.sel.tile;
@@ -664,8 +778,8 @@ export class GameScene extends Phaser.Scene {
         }
       });
       from = todo.splice(bi, 1)[0];
-      if (w.terrain[from.y][from.x] === "mountain") this.queueDig(from);
-      else this.queueHarvest(from);
+      if (w.terrain[from.y][from.x] === "mountain") this.queueDig(from, z);
+      else this.queueHarvest(from, z);
     }
   }
 
@@ -724,15 +838,37 @@ export class GameScene extends Phaser.Scene {
 
     this.colony.update(dt);
 
+    // Le personnage sélectionné change de couche : la vue le suit
+    if (this.sel.z !== this.lastSelZ) {
+      this.lastSelZ = this.sel.z;
+      this.setView(this.sel.z);
+      if (this.sel.sprite) this.cameras.main.startFollow(this.sel.sprite, true, 0.1, 0.1);
+    }
+    for (const w of this.colony.wolves) w.sprite?.setVisible(w.z === this.viewZ);
     for (const v of this.colony.villagers) {
       const sp = v.sprite;
       if (!sp) continue;
+      sp.setVisible(v.z === this.viewZ && !v.sheltered);
       sp.setDepth(sp.y / TILE + 0.5);
       const label = this.labels.get(v.id);
-      label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(`${v.klass.symbol} ${v.recruited ? v.name : `${v.name} · ${v.trust} %`}`);
+      const zoom = this.cameras.main.zoom;
+      label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(`${v.klass.symbol} ${v.name}`);
       label?.setColor(v.recruited ? "#ffffff" : "#ffe08a");
       // Les noms gardent la même taille à l'écran, quel que soit le zoom
-      label?.setScale(1 / this.cameras.main.zoom).setY(sp.y - 15 - 2 / this.cameras.main.zoom);
+      label?.setScale(1 / zoom).setY(sp.y - 15 - 2 / zoom);
+      // Inconnu : petite jauge de confiance sous le nom (verte quand on peut le recruter)
+      const bar = this.trustBars.get(v.id);
+      if (bar) {
+        bar.clear();
+        if (!v.recruited && sp.visible) {
+          const w = 24 / zoom;
+          const h = 3 / zoom;
+          const x = sp.x - w / 2;
+          const y = sp.y - 15 + 1 / zoom;
+          bar.fillStyle(0x000000, 0.7).fillRect(x - 1 / zoom, y - 1 / zoom, w + 2 / zoom, h + 2 / zoom);
+          bar.fillStyle(v.canRecruit ? 0x7cc36b : 0xe9c46a, 1).fillRect(x, y, (w * v.trust) / 100, h);
+        }
+      }
     }
     const selSprite = this.sel.sprite;
     this.ring.setVisible(!!selSprite?.visible && this.colony.villagers.filter((v) => v.recruited).length > 1);

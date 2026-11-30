@@ -129,7 +129,7 @@ export class Evolution {
     for (const o of w.objects.values()) {
       if (o.type === "bush") continue;
       const d = dist(o, h);
-      if (d > 10 || d >= bd || dist(o, w.spawn) < 14 || claimed.has(`${o.x},${o.y}`)) continue;
+      if (d > 10 || d >= bd || dist(o, w.spawn) < 14 || claimed.has(`0:${o.x},${o.y}`)) continue;
       bd = d;
       target = { x: o.x, y: o.y };
     }

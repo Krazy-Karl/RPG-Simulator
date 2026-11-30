@@ -865,12 +865,19 @@ export class UIScene extends Phaser.Scene {
 
   /** Voile de nuit, percé par la lumière des feux, des tours et des mages. */
   private drawNight() {
-    const dark = this.colony.clock.darkness();
+    const under = this.gs.viewZ === 1;
+    const dark = under ? 1 : this.colony.clock.darkness();
     this.night.clear();
     if (dark <= 0) return;
-    this.night.fill(0x0a1230, dark * 0.66);
+    this.night.fill(under ? 0x05030a : 0x0a1230, under ? 0.72 : dark * 0.66);
     const cam = this.gs.cameras.main;
-    const sources = [
+    // Sous terre : seules les torches des personnages et les entrées éclairent
+    const sources = under
+      ? [
+          ...this.colony.villagers.filter((v) => v.recruited && !v.dead && v.z === 1).map((v) => ({ x: v.tile.x, y: v.tile.y, r: 4.2 })),
+          ...this.colony.entrances().map((e) => ({ x: e.x, y: e.y, r: 2.2 })),
+        ]
+      : [
       ...this.colony.lights().map((b) => ({ x: b.x, y: b.y, r: BLUEPRINTS[b.type].light ?? 0 })),
       ...this.colony.mageLights().map((m) => ({ x: m.tile.x, y: m.tile.y, r: 3.5 })),
     ];

@@ -59,7 +59,22 @@ export class BootScene extends Phaser.Scene {
    * 7-9 herbe de plateau, 10 rocaille de plateau (versions plus claires).
    */
   private makeTiles() {
-    this.fromSheet("tiles", "town", [[0, 1, 2, 40, -1, 43, -1, 0, 1, 2, 43]], TILE, (ctx, k) => {
+    this.fromSheet("tiles", "town", [[0, 1, 2, 40, -1, 43, -1, 0, 1, 2, 43, -1, -1]], TILE, (ctx, k) => {
+      // Sous-sol : sol de grotte (11) et paroi rocheuse (12)
+      const f = 11 * TILE;
+      ctx.fillStyle = "#4a4048";
+      ctx.fillRect(f, 0, TILE, TILE);
+      ctx.fillStyle = "#574c55";
+      for (const [x, y, w] of [[2, 3, 3], [10, 6, 3], [5, 11, 2], [12, 13, 2], [7, 1, 2]]) ctx.fillRect(f + x * k, y * k, w * k, k);
+      ctx.fillStyle = "#3b333a";
+      for (const [x, y, w] of [[1, 9, 2], [9, 2, 2], [13, 9, 2], [4, 14, 3]]) ctx.fillRect(f + x * k, y * k, w * k, k);
+      const r = 12 * TILE;
+      ctx.fillStyle = "#2a2329";
+      ctx.fillRect(r, 0, TILE, TILE);
+      ctx.fillStyle = "#3a3139";
+      for (const [x, y, w] of [[1, 2, 5], [8, 4, 6], [2, 9, 4], [10, 11, 5], [4, 14, 6]]) ctx.fillRect(r + x * k, y * k, w * k, k);
+      ctx.fillStyle = "#1c171b";
+      for (const [x, y, w] of [[6, 7, 4], [1, 12, 3], [12, 1, 3]]) ctx.fillRect(r + x * k, y * k, w * k, k);
       // Plateau : même herbe, éclaircie
       ctx.fillStyle = "rgba(255,255,230,0.16)";
       ctx.fillRect(7 * TILE, 0, 4 * TILE, TILE);
@@ -120,7 +135,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   /** Rocher en pixel art 16×16 (le pack n'en a pas), contour sombre comme les tuiles Kenney. */
-  private pixelRock(key: string, size: number) {
+  private pixelRock(key: string, size: number, specks?: { H: string; s: string }) {
     const rows = [
       "................",
       "................",
@@ -140,6 +155,7 @@ export class BootScene extends Phaser.Scene {
       "................",
     ];
     const col: Record<string, string> = { o: "#3e2d3c", H: "#c3cbd4", h: "#939daa", s: "#6c7582" };
+    const veins = specks ? [[6, 5, "H"], [9, 7, "H"], [5, 9, "s"], [10, 10, "H"], [7, 11, "s"], [12, 8, "s"]] as [number, number, string][] : [];
     const tex = this.textures.createCanvas(key, size, size)!;
     const ctx = tex.getContext();
     const k = size / 16;
@@ -150,6 +166,11 @@ export class BootScene extends Phaser.Scene {
         ctx.fillRect(x * k, y * k, k, k);
       }),
     );
+    // Filons (fer, or) : éclats colorés dans la roche
+    for (const [x, y, c] of veins) {
+      ctx.fillStyle = specks![c as "H" | "s"];
+      ctx.fillRect(x * k, y * k, 2 * k, k);
+    }
     tex.refresh();
   }
 
@@ -190,6 +211,64 @@ export class BootScene extends Phaser.Scene {
       "................",
       "................",
     ], { o: "#3e2d3c", G: "#7d828c", L: "#b9bdc4", R: "#e84a3c", W: "#e8e4dc" });
+    this.fromSheet("spider", "dungeon", [[122]]);
+    const cave = { o: "#3e2d3c", R: "#6f7784", r: "#535a66", D: "#120d11", d: "#2a2028" };
+    this.pixelArt("cave", [
+      "................",
+      "....oooooooo....",
+      "...oRRRRRRRRo...",
+      "..oRRrrrrrrRRo..",
+      "..oRrddddddrRo..",
+      ".oRrdDDDDDDdrRo.",
+      ".oRrdDDDDDDdrRo.",
+      ".oRrdDDDDDDdrRo.",
+      ".oRrdDDDDDDdrRo.",
+      ".oRrdDDDDDDdrRo.",
+      ".oRrdDDDDDDdrRo.",
+      ".oRrdDDDDDDdrRo.",
+      ".oRrdDDDDDDdrRo.",
+      ".oooooooooooooo.",
+      "................",
+      "................",
+    ], cave);
+    this.pixelArt("b-mine", [
+      "................",
+      ".oooooooooooooo.",
+      ".oWWWWWWWWWWWWo.",
+      ".oooooooooooooo.",
+      "..oWo......oWo..",
+      "..oWoDDDDDDoWo..",
+      "..oWoDDDDDDoWo..",
+      "..oWoDDDDDDoWo..",
+      "..oWoDDyDDDoWo..",
+      "..oWoDDyDDDoWo..",
+      "..oWoDyyyDDoWo..",
+      "..oWoDDDDDDoWo..",
+      "..oWoDDDDDDoWo..",
+      ".ooooooooooooooo",
+      "................",
+      "................",
+    ], { o: "#3e2d3c", W: "#9b6b3d", D: "#120d11", y: "#c9a77c" });
+    this.pixelArt("ladder", [
+      "................",
+      "...oo......oo...",
+      "...oWo....oWo...",
+      "...oWooooooWo...",
+      "...oWWWWWWWWo...",
+      "...oWooooooWo...",
+      "...oWo....oWo...",
+      "...oWooooooWo...",
+      "...oWWWWWWWWo...",
+      "...oWooooooWo...",
+      "...oWo....oWo...",
+      "...oWooooooWo...",
+      "...oWWWWWWWWo...",
+      "...oWooooooWo...",
+      "...oo......oo...",
+      "................",
+    ], { o: "#3e2d3c", W: "#c9a77c" });
+    this.pixelRock("ore-iron", TILE, { H: "#d9a27a", s: "#8a4f2e" });
+    this.pixelRock("ore-gold", TILE, { H: "#ffe27a", s: "#c9921c" });
     this.pixelArt("ramp", [
       "................",
       ".oooooooooooooo.",
@@ -278,6 +357,16 @@ export class BootScene extends Phaser.Scene {
   private makeIcons() {
     this.fromSheet("icon-wood", "town", [[106]], 16);
     this.pixelRock("icon-stone", 16);
+    this.pixelArt("icon-iron", [
+      "................", "................", "................", "................", "................",
+      "....oooooooo....", "...oHHHHHHHHo...", "..oHhhhhhhhhho..", "..ohhhhhhhhhso..", "..osssssssssso..",
+      "...oooooooooo...", "................", "................", "................", "................", "................",
+    ], { o: "#3e2d3c", H: "#e2e6ea", h: "#b4bcc4", s: "#7c858e" }, 1, 16);
+    this.pixelArt("icon-gold", [
+      "................", "................", "................", "......ooo.......", ".....oYYYo......",
+      "....oYyyyYo.....", "...oYyyyyyYoo...", "...oyyyyyyyYYo..", "..oyyyyyyyyyyo..", "..oyyyyyyyyyso..",
+      "...ossssssssso..", "....ooooooooo...", "................", "................", "................", "................",
+    ], { o: "#3e2d3c", Y: "#fff1a8", y: "#f2c84b", s: "#b8861b" }, 1, 16);
     this.fromSheet("icon-food", "town", [[29]], 16);
   }
 }

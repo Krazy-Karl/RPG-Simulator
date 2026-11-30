@@ -4,7 +4,7 @@ import { fbm, mulberry32 } from "./noise";
 import { findPath, type Point } from "./pathfinding";
 
 export type Terrain = "grass" | "sand" | "water" | "rocky" | "mountain";
-export type ObjType = "tree" | "rock" | "bush";
+export type ObjType = "tree" | "rock" | "bush" | "iron" | "gold";
 
 export interface WorldObject {
   type: ObjType;
@@ -21,7 +21,12 @@ export const HARVEST: Record<ObjType, { item: Item; n: number; ms: number; verb:
   tree: { item: "wood", n: 3, ms: 1800, verb: "Coupe du bois" },
   rock: { item: "stone", n: 2, ms: 2600, verb: "Extrait de la pierre" },
   bush: { item: "food", n: 3, ms: 900, verb: "Cueille des baies" },
+  iron: { item: "iron", n: 2, ms: 3200, verb: "Extrait du fer" },
+  gold: { item: "gold", n: 1, ms: 4200, verb: "Extrait de l'or" },
 };
+
+/** Compétence utilisée pour récolter une ressource. */
+export const skillOfItem = (i: Item) => (i === "wood" ? "wood" : i === "food" ? "food" : "stone") as "wood" | "stone" | "food";
 
 export function isHarvestable(o: WorldObject | undefined) {
   return !!o && (o.type !== "bush" || !!o.berries);
@@ -39,8 +44,18 @@ export class World {
   /** Rampes et escaliers : relient deux hauteurs. */
   ramps = new Uint8Array(MAP_W * MAP_H);
   spawn: Point = { x: 0, y: 0 };
+  /** Entrées de grotte naturelles (au pied des montagnes) : mènent au sous-sol. */
+  caves: Point[] = [];
 
-  constructor(readonly seed: number) {
+  /** Couche : 0 surface, 1 sous-sol. */
+  readonly z: number;
+
+  constructor(readonly seed: number, kind: "surface" | "under" = "surface") {
+    this.z = kind === "under" ? 1 : 0;
+    if (kind === "under") {
+      this.generateUnder();
+      return;
+    }
     const rand = mulberry32(seed);
 
     // Relief (eau, sable, herbe, rocaille) et humidité (forêts)
@@ -77,6 +92,77 @@ export class World {
     this.spawn = this.findSpawn();
     this.prepareCamp(rand);
     this.addRamps(rand);
+    this.addCaves(rand);
+  }
+
+  /** Quelques entrées de grotte au pied des montagnes, à distance du camp. */
+  private addCaves(rand: () => number) {
+    // Seulement là où l'on peut marcher depuis le camp (arbres, rochers et falaises compris)
+    const reach = new Uint8Array(MAP_W * MAP_H);
+    const stack = [this.spawn];
+    reach[this.spawn.y * MAP_W + this.spawn.x] = 1;
+    while (stack.length) {
+      const c = stack.pop()!;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const n = { x: c.x + dx, y: c.y + dy };
+        if (!this.isWalkable(n) || reach[n.y * MAP_W + n.x] || !this.canStep(c, n)) continue;
+        reach[n.y * MAP_W + n.x] = 1;
+        stack.push(n);
+      }
+    }
+    const spots: Point[] = [];
+    for (let y = 2; y < MAP_H - 2; y++) {
+      for (let x = 2; x < MAP_W - 2; x++) {
+        const p = { x, y };
+        if (!reach[y * MAP_W + x] || Math.abs(x - this.spawn.x) + Math.abs(y - this.spawn.y) < 10) continue;
+        if (this.terrain[y - 1][x] === "mountain") spots.push(p);
+      }
+    }
+    for (let i = 0; i < 3 && spots.length; i++) {
+      const p = spots.splice(Math.floor(rand() * spots.length), 1)[0];
+      if (this.caves.some((c) => Math.abs(c.x - p.x) + Math.abs(c.y - p.y) < 15)) continue;
+      this.caves.push(p);
+    }
+  }
+
+  /**
+   * Sous-sol : roche pleine (« mountain », à creuser) percée de grottes (« rocky », praticable),
+   * avec des filons de fer et d'or le long des parois. L'or est plus fréquent loin du centre.
+   */
+  private generateUnder() {
+    const seed = this.seed;
+    const rand = mulberry32(seed);
+    for (let y = 0; y < MAP_H; y++) {
+      const row: Terrain[] = [];
+      for (let x = 0; x < MAP_W; x++) {
+        const a = fbm(x / 7, y / 7, seed);
+        const b = fbm(x / 15 + 30, y / 15 + 30, seed + 5);
+        row.push(a > 0.57 || b > 0.64 ? "rocky" : "mountain");
+      }
+      this.terrain.push(row);
+    }
+    for (let y = 1; y < MAP_H - 1; y++) {
+      for (let x = 1; x < MAP_W - 1; x++) {
+        if (this.terrain[y][x] !== "rocky") continue;
+        const wall = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.terrain[y + dy][x + dx] === "mountain");
+        if (!wall) continue;
+        const far = Math.hypot(x - MAP_W / 2, y - MAP_H / 2) > 22;
+        const r = rand();
+        if (r < (far ? 0.03 : 0.012)) this.put("gold", x, y);
+        else if (r < 0.09) this.put("iron", x, y);
+      }
+    }
+  }
+
+  /** Ouvre une salle autour d'un puits de mine (sous-sol). */
+  carve(c: Point, radius = 1) {
+    for (let y = c.y - radius; y <= c.y + radius; y++) {
+      for (let x = c.x - radius; x <= c.x + radius; x++) {
+        if (!this.inBounds({ x, y })) continue;
+        this.terrain[y][x] = "rocky";
+        this.objects.delete(`${x},${y}`);
+      }
+    }
   }
 
   // ---------- Relief ----------

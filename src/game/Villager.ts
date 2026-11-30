@@ -8,12 +8,12 @@ import { adjacentTo, findPath, type Point } from "./pathfinding";
 import { type ClassId, CLASSES } from "./classes";
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS } from "./skills";
 import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
-import { HARVEST, isHarvestable, key, type ObjType } from "./world";
+import { HARVEST, isHarvestable, key, type ObjType, skillOfItem } from "./world";
 
 /** Ordres possibles. Le joueur en donne certains ; le personnage s'en donne d'autres (manger, dormir, déposer). */
 export type Order =
-  | { kind: "move"; to: Point; auto?: boolean }
-  | { kind: "harvest"; at: Point; auto?: boolean }
+  | { kind: "move"; to: Point; auto?: boolean; z?: number }
+  | { kind: "harvest"; at: Point; auto?: boolean; z?: number }
   | { kind: "deposit" }
   | { kind: "build"; site: number; auto?: boolean }
   | { kind: "eat"; auto?: boolean }
@@ -23,7 +23,7 @@ export type Order =
   /** Détruire une tanière : réservé aux ordres du joueur. */
   | { kind: "raid"; den: number }
   /** Creuser une case de montagne (pierre). */
-  | { kind: "dig"; at: Point; auto?: boolean };
+  | { kind: "dig"; at: Point; auto?: boolean; z?: number };
 
 export interface VillagerSave {
   name: string;
@@ -35,6 +35,7 @@ export interface VillagerSave {
   slots: (Slot | null)[];
   dead: boolean;
   respawnLeft: number;
+  z?: number;
   recruited?: boolean;
   traits?: TraitId[];
   trust?: number;
@@ -96,6 +97,8 @@ export class Villager {
   health = 100;
   sleeping = false;
   dead = false;
+  /** Couche où se trouve le personnage : 0 surface, 1 sous-sol. */
+  z = 0;
   respawnLeft = 0;
   private path: Point[] = [];
   private action: Action | null = null;
@@ -207,6 +210,7 @@ export class Villager {
     const v = new Villager(colony, id, { x: s.x, y: s.y }, s.name);
     Object.assign(v, { hunger: s.hunger, energy: s.energy, health: s.health, dead: s.dead, respawnLeft: s.respawnLeft });
     v.inv.slots = s.slots.map((sl) => (sl ? { ...sl } : null));
+    v.z = s.z ?? 0;
     v.recruited = s.recruited ?? true;
     v.traits = s.traits ?? [];
     v.trust = s.trust ?? 0;
@@ -236,6 +240,7 @@ export class Villager {
       slots: this.inv.slots.map((s) => (s ? { ...s } : null)),
       dead: this.dead,
       respawnLeft: this.respawnLeft,
+      z: this.z,
       recruited: this.recruited,
       traits: this.traits,
       trust: this.trust,
@@ -304,6 +309,7 @@ export class Villager {
       if (this.restLeft > 0) return "Fait une pause (paresseux)";
       return this.occupation === "wait" ? "Attend des ordres" : `${occupationName(this.occupation)} · cherche du travail`;
     }
+    if (this.phase === "travel") return this.orderZ(o) === 1 ? "Descend sous terre" : "Remonte à la surface";
     const auto = "auto" in o && o.auto;
     if (o.kind === "move" && auto) return this.colony.clock.isNight() ? "Reste près du feu" : "Flâne au camp";
     return this.orderLabel(o) + (auto ? " (de lui-même)" : "");
@@ -314,7 +320,7 @@ export class Villager {
       case "move":
         return "Se déplace";
       case "harvest": {
-        const obj = this.colony.world.objectAt(o.at);
+        const obj = this.colony.layer(o.z ?? 0).objectAt(o.at);
         return obj ? HARVEST[obj.type].verb : "Récolte";
       }
       case "deposit":
@@ -330,7 +336,7 @@ export class Villager {
       case "raid":
         return "Détruit une tanière";
       case "dig":
-        return "Creuse la montagne";
+        return (o.z ?? 0) === 1 ? "Creuse une galerie" : "Creuse la montagne";
       case "talk":
         return o.what === "gift" ? "Va offrir un cadeau" : o.what === "recruit" ? "Va proposer de rejoindre le village" : "Va discuter";
     }
@@ -416,8 +422,8 @@ export class Villager {
     // Un loup au contact : il se défend (combat automatique, l'ordre en cours attend)
     this.useAbility(dt);
     // Sur un plateau, les tireurs voient et tirent plus loin
-    const range = (this.klass.range ?? 1) + ((this.klass.range ?? 1) > 1 ? this.colony.world.heightAt(this.tile) : 0);
-    const foe = this.colony.wolfNear(this.tile, range);
+    const range = (this.klass.range ?? 1) + ((this.klass.range ?? 1) > 1 ? this.colony.layer(this.z).heightAt(this.tile) : 0);
+    const foe = this.colony.wolfNear(this.tile, range, this.z);
     this.fighting = !!foe;
     if (foe) {
       this.fightCd -= dt * this.efficiency;
@@ -428,7 +434,7 @@ export class Villager {
       if (this.fightCd <= 0) {
         this.fightCd = PUNCH_MS;
         const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (this.colony.has("forge") ? 1.3 : 1);
-        if ((this.klass.range ?? 1) > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile });
+        if ((this.klass.range ?? 1) > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile, z: this.z });
         this.gainXp("combat", 2);
         foe.hurt(Math.round(dmg), this);
       }
@@ -474,20 +480,20 @@ export class Villager {
     const c = this.colony;
     switch (this.cls) {
       case "mage": {
-        const wolf = c.wolfNear(this.tile, 4);
+        const wolf = c.wolfNear(this.tile, 4, this.z);
         if (!wolf) return void (this.abilityCd = 500);
         this.abilityCd = 5000;
-        c.emit("fx", { kind: "fireball", from: this.tile, to: wolf.tile });
+        c.emit("fx", { kind: "fireball", from: this.tile, to: wolf.tile, z: this.z });
         wolf.hurt(Math.round(22 * this.skillMul("combat")), this);
         this.gainXp("combat", 4);
         return;
       }
       case "cleric": {
         this.abilityCd = 4000;
-        const hurt = c.villagers.filter((v) => v.recruited && !v.dead && v.health < v.maxHealth && Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) <= 4);
+        const hurt = c.villagers.filter((v) => v.recruited && !v.dead && v.z === this.z && v.health < v.maxHealth && Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) <= 4);
         for (const v of hurt) {
           v.heal(6);
-          c.emit("fx", { kind: "heal", to: v.tile });
+          c.emit("fx", { kind: "heal", to: v.tile, z: v.z });
         }
         return;
       }
@@ -515,7 +521,7 @@ export class Villager {
     const job = this.pickJob();
     if (job) {
       if (this.begin(job)) return;
-      if (job.kind === "harvest" || job.kind === "dig") this.badTargets.set(key(job.at), this.elapsed + 60000);
+      if (job.kind === "harvest" || job.kind === "dig") this.badTargets.set(`${job.z ?? 0}:${key(job.at)}`, this.elapsed + 60000);
       if (job.kind === "build") this.badTargets.set(`b${job.site}`, this.elapsed + 30000);
     }
     this.idle();
@@ -552,8 +558,15 @@ export class Villager {
     }
     if (!type) return null;
     const target = this.findTarget(type, camp, night);
-    if (!target && type === "rock" && !night) {
-      const m = this.findMountain(camp);
+    if (!target && type === "rock") {
+      // Plus de rochers : le mineur descend à la mine (filons, puis galeries), sinon il creuse la montagne
+      for (const e of c.entrances()) {
+        const ore = this.findTarget("iron", e, false, 1) ?? this.findTarget("gold", e, false, 1);
+        if (ore) return { kind: "harvest", at: ore, auto: true, z: 1 };
+        const wall = this.findMountain(e, 1);
+        if (wall) return { kind: "dig", at: wall, auto: true, z: 1 };
+      }
+      const m = night ? null : this.findMountain(camp);
       return m ? { kind: "dig", at: m, auto: true } : null;
     }
     if (!target && type === "bush" && (occ === "free" || occ === "guard")) {
@@ -565,15 +578,15 @@ export class Villager {
   }
 
   /** Case de montagne à creuser près du camp, accessible depuis un sol praticable. */
-  private findMountain(camp: Point): Point | null {
+  private findMountain(camp: Point, z = 0): Point | null {
     const c = this.colony;
-    const w = c.world;
+    const w = c.layer(z);
     const claimed = c.claimedTargets();
     let best: Point | null = null;
     let bd = Infinity;
     for (let y = Math.max(0, camp.y - 18); y <= Math.min(w.terrain.length - 1, camp.y + 18); y++) {
       for (let x = Math.max(0, camp.x - 18); x <= Math.min(w.terrain[0].length - 1, camp.x + 18); x++) {
-        if (w.terrain[y][x] !== "mountain" || claimed.has(`${x},${y}`) || (this.badTargets.get(`${x},${y}`) ?? 0) > this.elapsed) continue;
+        if (w.terrain[y][x] !== "mountain" || claimed.has(`${w.z}:${x},${y}`) || (this.badTargets.get(`${w.z}:${x},${y}`) ?? 0) > this.elapsed) continue;
         const open = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.isWalkable({ x: x + dx, y: y + dy }));
         if (!open) continue;
         const d = Math.abs(x - this.tile.x) + Math.abs(y - this.tile.y);
@@ -598,17 +611,17 @@ export class Villager {
   }
 
   /** Élément récoltable le plus proche (≤ 18 cases du camp), pas déjà visé ; la nuit, seulement à la lumière. */
-  private findTarget(type: ObjType, camp: Point, night: boolean): Point | null {
+  private findTarget(type: ObjType, camp: Point, night: boolean, z = 0): Point | null {
     const c = this.colony;
     const claimed = c.claimedTargets();
     let best: Point | null = null;
     let bd = Infinity;
-    for (const o of c.world.objects.values()) {
+    for (const o of c.layer(z).objects.values()) {
       if (o.type !== type || !isHarvestable(o)) continue;
       if (Math.abs(o.x - camp.x) + Math.abs(o.y - camp.y) > 18) continue;
-      const k = key(o);
+      const k = `${z}:${key(o)}`;
       if (claimed.has(k) || (this.badTargets.get(k) ?? 0) > this.elapsed) continue;
-      if (night && !c.inLight(o)) continue;
+      if (z === 0 && night && !c.inLight(o)) continue; // sous terre, il fait toujours noir : on travaille à la torche
       const d = Math.abs(o.x - this.tile.x) + Math.abs(o.y - this.tile.y);
       if (d < bd) {
         bd = d;
@@ -621,6 +634,7 @@ export class Villager {
   /** Rien à faire : flâner près du camp le jour, rester près du feu la nuit. */
   private idle() {
     const c = this.colony;
+    if (this.z !== 0) return void this.begin({ kind: "move", to: this.campCenter(), auto: true, z: 0 }); // remonter
     const w = c.world;
     const fire = c.clock.isNight() ? c.lights()[0] : undefined;
     const center = fire ? { x: fire.x, y: fire.y } : this.campCenter();
@@ -661,7 +675,7 @@ export class Villager {
 
   private walk(dt: number) {
     const next = this.path[0];
-    const w = this.colony.world;
+    const w = this.colony.layer(this.z);
     if (!w.isWalkable(next) || !w.canStep(this.tile, next)) {
       // Le chemin est coupé (bâtiment posé…) : on recalcule
       const o = this.current!;
@@ -733,9 +747,14 @@ export class Villager {
   }
 
   /** Prépare un ordre (chemin + action). Renvoie false s'il est impossible. */
+  /** Couche où se déroule un ordre : récolter, creuser, aller quelque part peuvent viser le sous-sol ; le reste se fait en surface. */
+  private orderZ(o: Order) {
+    return o.kind === "move" || o.kind === "harvest" || o.kind === "dig" ? o.z ?? 0 : 0;
+  }
+
   private begin(o: Order): boolean {
     const c = this.colony;
-    const w = c.world;
+    const w = c.layer(this.z);
     this.current = o;
     this.resetMotion();
     const fail = () => {
@@ -749,6 +768,39 @@ export class Villager {
       return true;
     };
 
+    // L'ordre est sur l'autre couche : on rejoint une entrée (mine ou grotte), on la franchit, puis on reprend
+    const targetZ = this.orderZ(o);
+    if (targetZ !== this.z) {
+      let exits = c.entrances();
+      if (!exits.length) {
+        if (!("auto" in o && o.auto)) c.toast("Il faut une entrée de mine ou de grotte pour descendre");
+        return fail();
+      }
+      // Seulement les entrées d'où la cible est atteignable de l'autre côté (les grottes ne sont pas toutes reliées)
+      const dest = c.layer(targetZ);
+      const goal = o.kind === "move" ? (p: Point) => p.x === o.to.x && p.y === o.to.y : o.kind === "harvest" || o.kind === "dig" ? adjacentTo(o.at.x, o.at.y) : null;
+      if (goal) exits = exits.filter((e) => findPath(e, goal, (q) => dest.isWalkable(q), dest.canStep) !== null);
+      if (!exits.length) {
+        if (!("auto" in o && o.auto)) c.toast("Inaccessible depuis les entrées : creuse une galerie");
+        return fail();
+      }
+      if (!go((p) => exits.some((e) => e.x === p.x && e.y === p.y))) {
+        if (!("auto" in o && o.auto)) c.toast("Chemin bloqué jusqu'à l'entrée : dégage un passage (arbres, rochers)");
+        return fail();
+      }
+      this.phase = "travel";
+      this.action = {
+        ms: 600,
+        left: 600,
+        run: () => {
+          this.z = targetZ;
+          this.queue.unshift(o);
+          c.emit("villager:layer", this);
+        },
+      };
+      return true;
+    }
+
     switch (o.kind) {
       case "move":
         return go((p) => p.x === o.to.x && p.y === o.to.y) || fail();
@@ -757,7 +809,7 @@ export class Villager {
         const obj = w.objectAt(o.at);
         if (!isHarvestable(obj)) return fail();
         const base = HARVEST[obj!.type];
-        const skill = base.item as SkillId;
+        const skill = skillOfItem(base.item) as SkillId;
         const classBonus = (this.cls === "druid" && skill === "food") || (this.cls === "artisan" && skill === "stone") ? 1 : 0;
         const classSpeed = this.cls === "artisan" && skill === "stone" ? 1.3 : 1;
         const techSpeed = c.has("iron_tools") ? 1.2 : 1;
@@ -779,7 +831,7 @@ export class Villager {
           run: () => {
             if (isHarvestable(w.objectAt(o.at)) && this.inv.canAdd(h.item, h.n)) {
               this.inv.add(h.item, h.n);
-              c.harvest(o.at);
+              c.harvest(o.at, this.z);
               this.gainXp(skill, 10);
             }
           },
@@ -919,8 +971,10 @@ export class Villager {
           left: ms,
           wobble: true,
           run: () => {
-            if (c.dig(o.at, w.heightAt(this.tile))) {
+            if (c.dig(o.at, w.heightAt(this.tile), this.z)) {
               this.inv.add("stone", 3);
+              // Sous terre, une galerie révèle parfois du fer
+              if (this.z === 1 && Math.random() < 0.2) this.inv.add("iron", 1);
               this.gainXp("stone", 12);
             }
           },
@@ -1016,7 +1070,7 @@ export class Villager {
   }
 
   /** Dégâts (morsure…). Réveille un dormeur à la belle étoile. */
-  hurt(n: number, cause: "faim" | "loup") {
+  hurt(n: number, cause: "faim" | "loup" | "araignée") {
     if (this.dead) return;
     const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (this.colony.has("forge") ? 0.85 : 1);
     this.health = Math.max(0, this.health - n * armor);
@@ -1028,7 +1082,7 @@ export class Villager {
     if (this.health <= 0) this.die(cause);
   }
 
-  private die(cause: "faim" | "loup" = "faim") {
+  private die(cause: "faim" | "loup" | "araignée" = "faim") {
     this.fighting = false;
     this.clear();
     this.inv.clear();
@@ -1037,7 +1091,7 @@ export class Villager {
     this.respawnLeft = RESPAWN_MS * (cleric ? 0.5 : 1) * (this.colony.has("medicine") ? 0.7 : 1);
     this.sprite?.setTexture("tomb").setVisible(true);
     if (this.sprite) this.sprite.angle = 0;
-    const how = cause === "loup" ? "tué par un loup" : "mort de faim";
+    const how = cause === "loup" ? "tué par un loup" : cause === "araignée" ? "tué par une araignée géante" : "mort de faim";
     this.colony.toast(`${this.name} est ${how}. Il reviendra au camp dans 2 h (inventaire perdu).`);
   }
 
@@ -1046,6 +1100,7 @@ export class Villager {
     const s = c.nearestStorage(this.tile);
     const target = s ? { x: s.x, y: s.y + s.h } : c.world.spawn;
     this.tile = c.world.nearestWalkable(target);
+    this.z = 0;
     this.dead = false;
     this.hunger = 50;
     this.energy = 70;

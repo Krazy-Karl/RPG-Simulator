@@ -1,10 +1,12 @@
-export type Item = "wood" | "stone" | "food";
-export const ITEM_LIST: Item[] = ["wood", "stone", "food"];
+export type Item = "wood" | "stone" | "food" | "iron" | "gold";
+export const ITEM_LIST: Item[] = ["wood", "stone", "food", "iron", "gold"];
 
 export const ITEMS: Record<Item, { name: string; icon: string; stack: number }> = {
   wood: { name: "bois", icon: "icon-wood", stack: 20 },
   stone: { name: "pierre", icon: "icon-stone", stack: 20 },
   food: { name: "nourriture", icon: "icon-food", stack: 20 },
+  iron: { name: "fer", icon: "icon-iron", stack: 20 },
+  gold: { name: "or", icon: "icon-gold", stack: 20 },
 };
 
 /** Un lot de ressources, ex. { wood: 12, stone: 4 }. */
@@ -128,7 +130,7 @@ export class Inventory {
 
 /** Stock du village : la somme des entrepôts, avec une capacité totale. */
 export class Stock {
-  items: Record<Item, number> = { wood: 0, stone: 0, food: 0 };
+  items: Record<Item, number> = { wood: 0, stone: 0, food: 0, iron: 0, gold: 0 };
 
   constructor(private capacity: () => number) {}
 

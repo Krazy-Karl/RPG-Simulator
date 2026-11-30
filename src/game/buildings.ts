@@ -1,7 +1,7 @@
 import { type Bag, ITEM_LIST } from "./items";
 import type { TechId } from "./tech";
 
-export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs";
+export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine";
 
 export interface Blueprint {
   name: string;
@@ -34,11 +34,12 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
   palisade: { name: "Palissade", desc: "Mur de bois : bloque le passage des loups", w: 1, h: 1, cost: { wood: 3 }, workMs: 1200, texture: "b-palisade", tech: "palisade", movable: true },
   bigstock: { name: "Grand entrepôt", desc: "+400 places de stockage", w: 1, h: 1, cost: { wood: 30, stone: 10 }, workMs: 8000, texture: "b-bigstock", storage: 400, tech: "granary", movable: true },
   tower: { name: "Tour de guet", desc: "Tire sur les loups à 5 cases, éclaire un peu", w: 1, h: 1, cost: { wood: 20, stone: 15 }, workMs: 9000, texture: "b-tower", light: 2.5, tech: "watchtower", movable: true },
+  mine: { name: "Entrée de mine", desc: "Descend au sous-sol : grottes, fer, or (et araignées)", w: 1, h: 1, cost: { wood: 15, stone: 5 }, workMs: 6000, texture: "b-mine", walkable: true },
   stairs: { name: "Escalier", desc: "Relie la plaine et un plateau (à poser au bord d'une falaise)", w: 1, h: 1, cost: { stone: 6 }, workMs: 4000, texture: "b-stairs", walkable: true },
   stonehouse: { name: "Maison en pierre", desc: "Compte pour 2 maisons, avec un lit", w: 2, h: 2, cost: { wood: 20, stone: 30 }, workMs: 12000, texture: "b-stonehouse", houses: 2, tech: "masonry" },
 };
 
-export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "stairs", "field", "palisade", "bigstock", "tower", "stonehouse"];
+export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "stairs", "mine", "field", "palisade", "bigstock", "tower", "stonehouse"];
 
 export interface Building {
   id: number;

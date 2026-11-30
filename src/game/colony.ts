@@ -31,7 +31,8 @@ export interface ColonySave {
   techs?: TechId[];
   research?: { id: TechId; left: number } | null;
   tier?: number;
-  dug?: { x: number; y: number; h: number }[];
+  dug?: { x: number; y: number; h: number; z?: number }[];
+  underObjects?: WorldObject[];
 }
 
 export interface NewGameOptions {
@@ -46,6 +47,8 @@ export interface NewGameOptions {
  */
 export class Colony extends Phaser.Events.EventEmitter {
   world: World;
+  /** Sous-sol (accessible par les entrées de mine). */
+  under: World;
   clock = new GameClock();
   stock: Stock;
   buildings: Building[] = [];
@@ -66,7 +69,8 @@ export class Colony extends Phaser.Events.EventEmitter {
   research: { id: TechId; left: number } | null = null;
   private fieldTimer = 0;
   /** Cases de montagne creusées (le terrain est régénéré depuis la graine au chargement). */
-  dug: { x: number; y: number; h: number }[] = [];
+  dug: { x: number; y: number; h: number; z?: number }[] = [];
+  private spiderTimer = 0;
   private towerCd = new Map<number, number>();
   /** Jour auquel le prochain inconnu apparaîtra. */
   nextStrangerDay = 0;
@@ -75,6 +79,8 @@ export class Colony extends Phaser.Events.EventEmitter {
   constructor(readonly seed: number, save?: ColonySave, opts: NewGameOptions = { evolution: 1, heroClass: "warrior" }) {
     super();
     this.world = new World(seed);
+    this.under = new World(seed + 31, "under");
+    for (const cv of this.world.caves) this.under.carve(cv, 2);
     this.stock = new Stock(() => this.buildings.reduce((s, b) => s + (b.built && b.owner === undefined ? b.storage : 0), 0));
 
     if (save) {
@@ -101,7 +107,9 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.research = save.research ?? null;
       this.tier = save.tier ?? 0;
       this.dug = save.dug ?? [];
-      for (const d of this.dug) this.world.dig(d, d.h);
+      for (const b of this.buildings) if (b.type === "mine" && b.built) this.under.carve(b);
+      for (const d of this.dug) this.layer(d.z ?? 0).dig(d, d.h);
+      if (save.underObjects) this.under.objects = new Map(save.underObjects.map((o) => [key(o), o]));
       for (const d of this.dens) {
         this.world.setBlocked(d.x, d.y, 1, 1, true);
         this.nextId = Math.max(this.nextId, d.id + 1);
@@ -160,8 +168,8 @@ export class Colony extends Phaser.Events.EventEmitter {
     return this.villagers.find((v) => v.id === id);
   }
 
-  villagerAt(p: Point) {
-    return this.villagers.find((v) => !v.dead && v.tile.x === p.x && v.tile.y === p.y && v.sprite?.visible !== false);
+  villagerAt(p: Point, z = 0) {
+    return this.villagers.find((v) => !v.dead && v.z === z && v.tile.x === p.x && v.tile.y === p.y && !v.sheltered);
   }
 
   /** Fait apparaître un inconnu à 10-20 cases du camp. */
@@ -334,16 +342,25 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   private updateWolves(dt: number) {
+    // Sous-sol : les araignées rôdent jour et nuit, dès qu'une mine est ouverte
+    this.spiderTimer -= dt;
+    const spiders = this.wolves.filter((w) => w.z === 1).length;
+    if (this.spiderTimer <= 0 && spiders < Math.min(6, 2 + Math.floor(this.clock.day / 3))) {
+      this.spiderTimer = 30000 + Math.random() * 25000;
+      this.spawnSpider();
+    }
+    for (const w of this.wolves) if (w.z === 1) w.update(dt);
+
     const night = this.clock.isNight();
     if (!night) {
       // Au lever du jour, les loups repartent
-      for (const w of [...this.wolves]) this.removeWolf(w);
+      for (const w of [...this.wolves]) if (w.z === 0) this.removeWolf(w);
       this.wolfTimer = 0;
       return;
     }
-    for (const w of this.wolves) w.update(dt);
+    for (const w of this.wolves) if (w.z === 0) w.update(dt);
     this.wolfTimer -= dt;
-    if (this.wolfTimer <= 0 && this.wolves.length < this.maxWolves()) {
+    if (this.wolfTimer <= 0 && this.wolves.filter((w) => w.z === 0).length < this.maxWolves()) {
       this.wolfTimer = 25000 + Math.random() * 20000;
       this.spawnWolf();
     }
@@ -368,6 +385,21 @@ export class Colony extends Phaser.Events.EventEmitter {
     }
   }
 
+  private spawnSpider() {
+    const u = this.under;
+    const below = this.villagers.filter((v) => v.recruited && v.z === 1);
+    for (let tries = 0; tries < 80; tries++) {
+      const p = { x: Math.floor(Math.random() * u.terrain[0].length), y: Math.floor(Math.random() * u.terrain.length) };
+      if (!u.isWalkable(p)) continue;
+      if (this.entrances().some((s) => Math.abs(s.x - p.x) + Math.abs(s.y - p.y) < 8)) continue;
+      if (below.some((v) => Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) < 12)) continue;
+      const sp = new Wolf(this, this.nextId++, p, "spider");
+      this.wolves.push(sp);
+      this.emit("wolf:added", sp);
+      return;
+    }
+  }
+
   removeWolf(w: Wolf) {
     w.dead = true;
     this.wolves = this.wolves.filter((x) => x !== w);
@@ -378,8 +410,8 @@ export class Colony extends Phaser.Events.EventEmitter {
     return this.wolves.find((w) => w.id === id && !w.dead);
   }
 
-  wolfNear(p: Point, r = 1) {
-    return this.wolves.find((w) => !w.dead && Math.abs(w.tile.x - p.x) + Math.abs(w.tile.y - p.y) <= r);
+  wolfNear(p: Point, r = 1, z = 0) {
+    return this.wolves.find((w) => !w.dead && w.z === z && Math.abs(w.tile.x - p.x) + Math.abs(w.tile.y - p.y) <= r);
   }
 
   /** La case est-elle éclairée par un feu de camp ? Les loups n'y entrent pas. */
@@ -412,8 +444,9 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   /** Récolte : un arbre ou un rocher disparaît, un buisson perd ses baies. */
-  harvest(p: Point) {
-    const o = this.world.objectAt(p);
+  harvest(p: Point, z = 0) {
+    const L = this.layer(z);
+    const o = L.objectAt(p);
     if (!o) return;
     if (o.type === "bush") {
       o.berries = false;
@@ -421,8 +454,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.emptyBushes.add(key(o));
       this.emit("object:changed", o);
     } else {
-      this.world.objects.delete(key(o));
-      this.emit("object:removed", key(o));
+      L.objects.delete(key(o));
+      this.emit("object:removed", key(o), z);
     }
   }
 
@@ -434,6 +467,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.buildings.push(b);
     if (!bp.walkable) this.world.setBlocked(x, y, b.w, b.h, true);
     if (built && type === "stairs") this.world.setRamp(b);
+    if (built && type === "mine") this.under.carve(b);
     this.emit("building:added", b);
     return b;
   }
@@ -447,8 +481,7 @@ export class Colony extends Phaser.Events.EventEmitter {
         if (!this.world.inBounds(p) || this.world.terrain[j][i] === "water" || this.world.terrain[j][i] === "mountain") return false;
         if (this.world.heightAt(p) !== this.world.heightAt({ x, y })) return false; // tout le bâtiment sur la même hauteur
         if (this.world.objects.has(key(p)) || this.world.isBlocked(p)) return false;
-        if (this.villagers.some((v) => !v.dead && v.tile.x === i && v.tile.y === j)) return false;
-        if (this.wolves.some((w) => !w.dead && w.tile.x === i && w.tile.y === j)) return false;
+        if (this.occupied(p)) return false;
       }
     }
     return true;
@@ -456,6 +489,10 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   completeBuilding(b: Building, thrifty = false) {
     b.built = true;
+    if (b.type === "mine") {
+      this.under.carve(b);
+      this.emit("under:changed");
+    }
     if (b.type === "stairs") {
       this.world.setRamp(b);
       this.emit("terrain:changed", { x: b.x, y: b.y });
@@ -524,11 +561,26 @@ export class Colony extends Phaser.Events.EventEmitter {
     });
   }
 
-  /** Creuser une case de montagne. */
-  dig(p: Point, h: number) {
-    if (!this.world.dig(p, h)) return false;
-    this.dug.push({ x: p.x, y: p.y, h });
-    this.emit("terrain:changed", p);
+  /** La couche demandée : 0 surface, 1 sous-sol. */
+  layer(z: number) {
+    return z === 1 ? this.under : this.world;
+  }
+
+  /** Entrées de mine terminées. */
+  shafts() {
+    return this.buildings.filter((b) => b.type === "mine" && b.built && b.owner === undefined);
+  }
+
+  /** Tous les passages entre surface et sous-sol : mines construites et grottes naturelles (même case sur les deux couches). */
+  entrances(): Point[] {
+    return [...this.shafts().map((b) => ({ x: b.x, y: b.y })), ...this.world.caves];
+  }
+
+  /** Creuser une case de roche (montagne en surface, paroi au sous-sol). */
+  dig(p: Point, h: number, z = 0) {
+    if (!this.layer(z).dig(p, h)) return false;
+    this.dug.push({ x: p.x, y: p.y, h, z });
+    this.emit("terrain:changed", p, z);
     return true;
   }
 
@@ -652,8 +704,11 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   /** Personne (villageois ou loup) sur cette case ? */
-  occupied(p: Point) {
-    return this.villagers.some((v) => !v.dead && v.tile.x === p.x && v.tile.y === p.y) || this.wolves.some((w) => !w.dead && w.tile.x === p.x && w.tile.y === p.y);
+  occupied(p: Point, z = 0) {
+    return (
+      this.villagers.some((v) => !v.dead && v.z === z && v.tile.x === p.x && v.tile.y === p.y) ||
+      this.wolves.some((w) => !w.dead && w.z === z && w.tile.x === p.x && w.tile.y === p.y)
+    );
   }
 
   /** Annule un chantier : les matériaux livrés retournent au stock. */
@@ -669,7 +724,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   claimedTargets() {
     const out = new Set<string>();
     for (const v of this.villagers) {
-      for (const o of [v.current, ...v.queue]) if (o?.kind === "harvest" || o?.kind === "dig") out.add(key(o.at));
+      for (const o of [v.current, ...v.queue]) if (o?.kind === "harvest" || o?.kind === "dig") out.add(`${o.z ?? 0}:${key(o.at)}`);
     }
     return out;
   }
@@ -732,6 +787,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       research: this.research ? { ...this.research } : null,
       tier: this.tier,
       dug: [...this.dug],
+      underObjects: [...this.under.objects.values()],
     };
   }
 }
