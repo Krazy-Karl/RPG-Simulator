@@ -65,6 +65,7 @@ export class UIScene extends Phaser.Scene {
   private chipStatus!: Text;
   private chipBars: Bar[] = [];
   private team: { id: number; bg: Rect; face: Img }[] = [];
+  private allBtn: Text | null = null;
   private teamKey = "";
   private buildBtn!: Text;
   private villageBtn!: Text;
@@ -145,7 +146,7 @@ export class UIScene extends Phaser.Scene {
     this.createTalents();
 
     this.toastText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setDepth(90).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
-    this.hint = this.text(0, 0, "Touche un arbre, un rocher, un buisson : il le récolte · Appui long + glisser : une zone\nGlisser : déplacer la vue · Pincer ou − / + : zoom · Touche ton personnage : sa fiche · 👁 : masquer l'interface", 12)
+    this.hint = this.text(0, 0, "Touche un arbre, un rocher, un buisson : il le récolte · Appui long + glisser : une zone\nGlisser : déplacer la vue · Pincer ou − / + : zoom · Appui long sur un portrait : groupe · 👁 : masquer l'interface", 12)
       .setOrigin(0.5)
       .setAlign("center")
       .setBackgroundColor("#000000aa")
@@ -277,6 +278,7 @@ export class UIScene extends Phaser.Scene {
       t.bg.setVisible(this.hudVisible);
       t.face.setVisible(this.hudVisible);
     }
+    this.allBtn?.setVisible(this.hudVisible);
     this.eyeBtn.setAlpha(this.hudVisible ? 1 : 0.7);
     if (!this.hudVisible) this.gearPanel.setVisible(false);
   }
@@ -290,17 +292,44 @@ export class UIScene extends Phaser.Scene {
         t.bg.destroy();
         t.face.destroy();
       });
+      this.allBtn?.destroy();
+      this.allBtn = null;
+      // Toucher un portrait : ce personnage seul · appui long : l'ajouter au groupe ou l'en retirer
       this.team = recruits.length > 1
         ? recruits.map((v) => {
             const bg = this.add.rectangle(0, 0, 34, 34, COL.card, 0.95).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(20).setInteractive({ useHandCursor: true });
-            bg.on("pointerdown", () => this.game.events.emit("select", v.id));
+            let downAt = 0;
+            let held: Phaser.Time.TimerEvent | null = null;
+            bg.on("pointerdown", () => {
+              downAt = this.time.now;
+              held = this.time.delayedCall(400, () => {
+                held = null;
+                this.game.events.emit("select:toggle", v.id);
+              });
+            });
+            bg.on("pointerup", () => {
+              if (held) {
+                held.remove();
+                held = null;
+                if (this.time.now - downAt < 400) this.game.events.emit("select", v.id);
+              }
+            });
+            bg.on("pointerout", () => {
+              held?.remove();
+              held = null;
+            });
             return { id: v.id, bg, face: this.add.image(0, 0, v.texture).setDepth(21) };
           })
         : [];
+      if (this.team.length) this.allBtn = this.button("Tous", () => this.game.events.emit("select:all"), 11);
       this.applyHud();
       this.layout();
     }
-    for (const t of this.team) t.bg.setStrokeStyle(t.id === selId ? 2 : 1, t.id === selId ? COL.gold : COL.edge);
+    for (const t of this.team) {
+      const inGroup = this.gs.group.has(t.id);
+      t.bg.setStrokeStyle(t.id === selId ? 3 : inGroup ? 2 : 1, inGroup || t.id === selId ? COL.gold : COL.edge);
+      t.bg.setFillStyle(inGroup ? 0x2a3a26 : COL.card, 0.95);
+    }
   }
 
   // ---------- Fiche de personnage ----------
@@ -802,6 +831,7 @@ export class UIScene extends Phaser.Scene {
       t.bg.setPosition(8 + i * 38, cy - 40);
       t.face.setPosition(8 + i * 38 + 17, cy - 40 + 17);
     });
+    this.allBtn?.setPosition(8 + this.team.length * 38 + 2, cy - 40 + 6).setVisible(this.hudVisible);
 
     this.followBtn.setPosition(W - 8 - this.followBtn.width, H - 8 - this.followBtn.height);
     this.zoomIn.setPosition(this.followBtn.x - 3 - this.zoomIn.width, this.followBtn.y);
@@ -839,7 +869,8 @@ export class UIScene extends Phaser.Scene {
     this.refreshTeam(c.villagers.filter((p) => p.recruited), v.id);
     this.chipFace.setTexture(v.dead ? "tomb" : v.texture);
     const pts = v.skillPoints;
-    this.chipName.setText(`${v.name} ${v.klass.symbol}${pts > 0 ? "  ★" : ""}`);
+    const extra = this.gs.selection.length - 1;
+    this.chipName.setText(`${v.name} ${v.klass.symbol}${pts > 0 ? "  ★" : ""}${extra > 0 ? `  +${extra} dans le groupe` : ""}`);
     const status = v.status;
     this.chipStatus.setText(status.length > 30 ? `${status.slice(0, 29)}…` : status);
     const vals: [number, number][] = [[v.hunger / 100, HUNGRY / 100], [v.energy / 100, TIRED / 100], [v.health / v.maxHealth, 0.3]];

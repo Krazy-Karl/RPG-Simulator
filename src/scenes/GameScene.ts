@@ -22,7 +22,7 @@ export const ZOOM_MAX = 3;
 const ZOOM_KEY = "rpg-zoom";
 const SEASON_TINT = [0xffffff, 0xfff6dc, 0xf4e2b8, 0xe2ecf6];
 
-type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan" | "ghost"; start: Point; lastX: number; lastY: number; grab?: Point };
+type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan" | "ghost" | "done"; start: Point; lastX: number; lastY: number; grab?: Point };
 
 export class GameScene extends Phaser.Scene {
   colony!: Colony;
@@ -52,6 +52,9 @@ export class GameScene extends Phaser.Scene {
   private pinchDist = 0;
   /** Personnage sélectionné : c'est lui qui reçoit les ordres. */
   selectedId = 0;
+  /** Groupe sélectionné (Kenshi) : tous reçoivent les ordres. Contient toujours le personnage principal. */
+  group = new Set<number>();
+  private rings: Phaser.GameObjects.Ellipse[] = [];
   private labels = new Map<number, Phaser.GameObjects.Text>();
   /** Jauge de confiance sous le nom des inconnus. */
   private trustBars = new Map<number, Phaser.GameObjects.Graphics>();
@@ -76,9 +79,79 @@ export class GameScene extends Phaser.Scene {
     return this.colony.villagers.find((v) => v.id === this.selectedId && v.recruited) ?? this.hero;
   }
 
+  /** Les personnages qui reçoivent les ordres (groupe, ou le personnage principal seul). */
+  get selection(): Villager[] {
+    const list = this.colony.villagers.filter((v) => v.recruited && this.group.has(v.id));
+    return list.length ? list : [this.sel];
+  }
+
+  /** Ajoute ou retire un personnage du groupe. */
+  toggleGroup(v: Villager) {
+    if (!v.recruited) return;
+    if (this.group.has(v.id) && this.group.size > 1) {
+      this.group.delete(v.id);
+      if (this.selectedId === v.id) this.selectedId = [...this.group][0];
+    } else {
+      this.group.add(v.id);
+    }
+    this.game.events.emit("toast", this.group.size > 1 ? `Groupe : ${this.group.size} personnages` : `${v.name} sélectionné`);
+  }
+
+  selectAll() {
+    for (const v of this.colony.villagers) if (v.recruited) this.group.add(v.id);
+    this.game.events.emit("toast", `Groupe : ${this.group.size} personnages`);
+  }
+
+  /** Le membre du groupe le plus proche d'une case (de préférence sur la même couche). */
+  private nearestMember(p: Point, z: number) {
+    let best = this.sel;
+    let bd = Infinity;
+    for (const v of this.selection) {
+      const d = Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) + (v.z === z ? 0 : 200) + (v.dead ? 1e6 : 0);
+      if (d < bd) {
+        bd = d;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  /** Cases libres autour d'une destination, pour se déplacer en formation. */
+  private formation(target: Point, n: number, z: number) {
+    const L = this.colony.layer(z);
+    const out: Point[] = [];
+    const seen = new Set([`${target.x},${target.y}`]);
+    const queue = [target];
+    while (queue.length && out.length < n) {
+      const c = queue.shift()!;
+      if (L.isWalkable(c)) out.push(c);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const q = { x: c.x + dx, y: c.y + dy };
+        const k = `${q.x},${q.y}`;
+        if (seen.has(k) || !L.inBounds(q) || (!L.isWalkable(q) && Math.abs(q.x - target.x) + Math.abs(q.y - target.y) > 1)) continue;
+        seen.add(k);
+        queue.push(q);
+      }
+    }
+    while (out.length < n) out.push(target);
+    return out;
+  }
+
+  /** Tout le groupe va à une case, en formation (aller quelque part annule leurs files). */
+  private moveGroup(tile: Point, z: number) {
+    const members = this.selection.filter((v) => !v.dead);
+    const spots = this.formation(tile, members.length, z);
+    members.forEach((v, i) => {
+      v.clear();
+      v.enqueue({ kind: "move", to: spots[i], z });
+    });
+    this.moveMarker.setPosition(tile.x * TILE, tile.y * TILE);
+  }
+
   select(v: Villager) {
     if (!v.recruited) return;
     this.selectedId = v.id;
+    this.group = new Set([v.id]);
     this.lastSelZ = v.z;
     this.setView(v.z);
     if (v.sprite) this.cameras.main.startFollow(v.sprite, true, 0.1, 0.1);
@@ -140,6 +213,8 @@ export class GameScene extends Phaser.Scene {
     this.lastSelZ = 0;
     this.placing = null;
     this.selectedId = this.colony.villagers[0].id;
+    this.group = new Set([this.selectedId]);
+    this.rings = [];
     this.season = -1;
     if (this.registry.get("speed") === undefined) this.registry.set("speed", 1);
 
@@ -526,9 +601,9 @@ export class GameScene extends Phaser.Scene {
     const ev = this.game.events;
     const handlers: [string, (...a: never[]) => void][] = [
       ["build:choose", (type: BuildingType) => this.startPlacing(type)],
-      ["bld:build", (id: number) => this.sel.enqueue({ kind: "build", site: id })],
-      ["bld:deposit", () => this.sel.enqueue({ kind: "deposit" })],
-      ["bld:sleep", () => this.sel.interrupt({ kind: "sleep" })],
+      ["bld:build", (id: number) => this.selection.forEach((v) => v.enqueue({ kind: "build", site: id }))],
+      ["bld:deposit", () => this.selection.forEach((v) => v.enqueue({ kind: "deposit" }))],
+      ["bld:sleep", () => this.selection.forEach((v) => v.interrupt({ kind: "sleep" }))],
       ["bld:move", (id: number) => {
         const b = this.colony.building(id);
         if (b) this.startPlacing(b.type, b);
@@ -547,20 +622,25 @@ export class GameScene extends Phaser.Scene {
         if (!b) return;
         const msg = this.colony.startFloor(b);
         this.game.events.emit("toast", msg);
-        if (b.upgrading) this.sel.enqueue({ kind: "build", site: b.id });
+        if (b.upgrading) this.selection.forEach((v) => v.enqueue({ kind: "build", site: b.id }));
       }],
       ["tech:start", (id: TechId) => this.game.events.emit("toast", this.colony.startResearch(id))],
       ["build:confirm", () => this.confirmPlacing()],
       ["build:cancel", () => this.stopPlacing()],
       ["cam:follow", () => this.select(this.sel)],
       ["cam:zoom", (factor: number) => this.zoomBy(factor)],
-      ["hero:eat", () => this.sel.interrupt({ kind: "eat" })],
-      ["hero:sleep", () => this.sel.interrupt({ kind: "sleep" })],
-      ["hero:cancel", () => this.sel.clear()],
+      ["hero:eat", () => this.selection.forEach((v) => v.interrupt({ kind: "eat" }))],
+      ["hero:sleep", () => this.selection.forEach((v) => v.interrupt({ kind: "sleep" }))],
+      ["hero:cancel", () => this.selection.forEach((v) => v.clear())],
       ["select", (id: number) => {
         const v = this.colony.villagerById(id);
         if (v) this.select(v);
       }],
+      ["select:toggle", (id: number) => {
+        const v = this.colony.villagerById(id);
+        if (v) this.toggleGroup(v);
+      }],
+      ["select:all", () => this.selectAll()],
       ["npc:do", (id: number, what: "chat" | "gift" | "recruit") => this.sel.enqueue({ kind: "talk", npc: id, what })],
       ["hero:occupation", (occ: Occupation) => {
         this.sel.occupation = occ;
@@ -627,7 +707,7 @@ export class GameScene extends Phaser.Scene {
     if (p.moveId !== undefined) {
       const b = this.colony.building(p.moveId);
       if (b && this.colony.relocate(b, p.x, p.y)) {
-        this.sel.enqueue({ kind: "build", site: b.id });
+        this.selection.forEach((v) => v.enqueue({ kind: "build", site: b.id }));
         this.game.events.emit("toast", `${BLUEPRINTS[b.type].name} : déplacement lancé`);
       }
       return this.stopPlacing();
@@ -638,7 +718,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const b = this.colony.addBuilding(p.type, p.x, p.y);
-    this.sel.enqueue({ kind: "build", site: b.id });
+    this.selection.forEach((v) => v.enqueue({ kind: "build", site: b.id }));
     this.stopPlacing();
   }
 
@@ -719,22 +799,21 @@ export class GameScene extends Phaser.Scene {
     if (sel.dead) return this.game.events.emit("toast", `${sel.name} est mort, il reviendra bientôt`);
 
     const wolf = c.wolfNear(tile, 1, z);
-    if (wolf && wolf.z === sel.z) return sel.interrupt({ kind: "attack", wolf: wolf.id });
+    if (wolf) {
+      for (const v of this.selection) if (v.z === wolf.z) v.interrupt({ kind: "attack", wolf: wolf.id });
+      return;
+    }
 
     if (z === 1) {
       if (isHarvestable(L.objectAt(tile))) return this.queueHarvest(tile, 1);
       if (L.terrain[tile.y][tile.x] === "mountain") return this.queueDig(tile, 1);
-      if (L.isWalkable(tile)) {
-        sel.clear();
-        sel.enqueue({ kind: "move", to: tile, z: 1 });
-        this.moveMarker.setPosition(tile.x * TILE, tile.y * TILE);
-      }
+      if (L.isWalkable(tile)) this.moveGroup(tile, 1);
       return;
     }
 
     const den = c.denAt(tile);
     if (den) {
-      sel.enqueue({ kind: "raid", den: den.id });
+      this.selection.forEach((v) => v.enqueue({ kind: "raid", den: den.id }));
       return this.game.events.emit("toast", `${sel.name} va détruire la tanière (niveau ${den.level})`);
     }
 
@@ -747,11 +826,7 @@ export class GameScene extends Phaser.Scene {
     if (b) return this.game.events.emit("bld:open", b.id);
     if (isHarvestable(c.world.objectAt(tile))) return this.queueHarvest(tile);
     if (c.world.terrain[tile.y][tile.x] === "mountain") return this.queueDig(tile);
-    if (c.world.isWalkable(tile)) {
-      sel.clear(); // aller quelque part annule la file
-      sel.enqueue({ kind: "move", to: tile });
-      this.moveMarker.setPosition(tile.x * TILE, tile.y * TILE);
-    }
+    if (c.world.isWalkable(tile)) this.moveGroup(tile, 0); // aller quelque part annule les files
   }
 
   private addMark(p: Point, z: number, color: number) {
@@ -763,12 +838,13 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
-  private queueHarvest(p: Point, z = 0) {
-    if (this.addMark(p, z, 0xffe066)) this.sel.enqueue({ kind: "harvest", at: p, z });
+  /** Une cible unique va au membre le plus proche (ou à celui désigné lors d'une répartition de zone). */
+  private queueHarvest(p: Point, z = 0, who?: Villager) {
+    if (this.addMark(p, z, 0xffe066)) (who ?? this.nearestMember(p, z)).enqueue({ kind: "harvest", at: p, z });
   }
 
-  private queueDig(p: Point, z = 0) {
-    if (this.addMark(p, z, 0xff9f43)) this.sel.enqueue({ kind: "dig", at: p, z });
+  private queueDig(p: Point, z = 0, who?: Villager) {
+    if (this.addMark(p, z, 0xff9f43)) (who ?? this.nearestMember(p, z)).enqueue({ kind: "dig", at: p, z });
   }
 
   /** Ramassage rapide : tout ce qui est récoltable dans la zone, dans un ordre de parcours efficace. */
@@ -781,8 +857,13 @@ export class GameScene extends Phaser.Scene {
         if ((isHarvestable(w.objectAt({ x, y })) || w.terrain[y][x] === "mountain") && !this.marks.has(`${z}:${x},${y}`)) todo.push({ x, y });
       }
     }
-    let from = this.sel.tile;
+    // Répartition entre les membres du groupe : chacun prend tour à tour la cible la plus proche de sa dernière
+    const members = this.selection.filter((v) => !v.dead);
+    const last = new Map(members.map((v) => [v.id, { ...v.tile }]));
+    let turn = 0;
     while (todo.length) {
+      const v = members[turn++ % members.length];
+      const from = last.get(v.id)!;
       let bi = 0;
       let bd = Infinity;
       todo.forEach((p, i) => {
@@ -792,9 +873,10 @@ export class GameScene extends Phaser.Scene {
           bi = i;
         }
       });
-      from = todo.splice(bi, 1)[0];
-      if (w.terrain[from.y][from.x] === "mountain") this.queueDig(from, z);
-      else this.queueHarvest(from, z);
+      const t = todo.splice(bi, 1)[0];
+      last.set(v.id, t);
+      if (w.terrain[t.y][t.x] === "mountain") this.queueDig(t, z, v);
+      else this.queueHarvest(t, z, v);
     }
   }
 
@@ -825,7 +907,11 @@ export class GameScene extends Phaser.Scene {
         press.mode = "pan";
         this.cameras.main.stopFollow();
       } else if (press.mode === "tap" && !this.placing && this.time.now - press.since > LONG_PRESS_MS) {
-        press.mode = "zone";
+        const who = this.colony.villagerAt(press.start, this.viewZ);
+        if (who?.recruited) {
+          this.toggleGroup(who);
+          press.mode = "done";
+        } else press.mode = "zone";
       }
       if (press.mode === "ghost" && this.placing) {
         const cur = this.worldTile(p);
@@ -888,6 +974,14 @@ export class GameScene extends Phaser.Scene {
     const selSprite = this.sel.sprite;
     this.ring.setVisible(!!selSprite?.visible && this.colony.villagers.filter((v) => v.recruited).length > 1);
     if (selSprite) this.ring.setPosition(selSprite.x, selSprite.y + 12).setDepth(selSprite.depth - 0.01);
+    // Autres membres du groupe : anneau plus discret
+    const others = this.selection.filter((v) => v.id !== this.sel.id && v.sprite?.visible);
+    while (this.rings.length < others.length) this.rings.push(this.add.ellipse(0, 0, 22, 8, 0xffe066, 0.3).setStrokeStyle(1, 0xffe066, 0.9));
+    this.rings.forEach((r, i) => {
+      const v = others[i];
+      r.setVisible(!!v);
+      if (v?.sprite) r.setPosition(v.sprite.x, v.sprite.y + 12).setDepth(v.sprite.depth - 0.01);
+    });
     const cur = this.sel.current;
     this.moveMarker.setVisible(cur?.kind === "move");
 
