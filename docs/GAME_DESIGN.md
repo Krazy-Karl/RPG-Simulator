@@ -18,6 +18,8 @@ Le joueur **ne contrôle pas directement** ses personnages : il leur donne des o
 | Mort | Possible (faim, ennemis) |
 | Ambiance | Survie, **dangers la nuit** |
 | But | Aucun : bac à sable libre |
+| Difficulté | Exigeante mais **pas brutale, façon Terraria** : on progresse, on se prépare, on peut échouer sans tout perdre |
+| Monde | **Généré à chaque partie** (graine/seed, sauvegardée avec la partie) |
 | Contrôle | Indirect : ordres, file d'ordres |
 | Plateforme | Mobile, paysage, tactile |
 
@@ -56,6 +58,18 @@ Le joueur **ne contrôle pas directement** ses personnages : il leur donne des o
 - Le joueur **choisit qui recruter ou non** : un mauvais recrutement a un coût.
 - Une fois recruté, le PNJ reçoit des ordres comme les autres personnages.
 
+## Inspiration : Kenshi (en 2D, version mobile et plus accessible)
+
+Retenu de Kenshi : pas d'objectifs imposés, systèmes qui interagissent, escouade avec ordres en file (même en pause),
+économie de base (récolte, transport, stocks spécialisés), factions avec réputation, monde qui vit sans le joueur.
+Écarté : la brutalité (perte totale), l'interface lourde. Priorité : menus tactiles, ordres par zone, groupes.
+
+Décisions :
+- **Blessures par membre** : gardées pour **plus tard** (après inventaire et besoins).
+- **Difficulté** : type Terraria. À préciser : conséquences de la mort (voir questions ouvertes).
+- **Monde généré** à chaque partie : lacs, forêts, relief, ressources et points d'intérêt placés par graine.
+- Pistes pour plus tard : factions et réputation, PNJ qui voyagent, caravanes, raids nocturnes, stockage par catégorie.
+
 ## Feuille de route proposée
 
 1. ✅ **Fondations** : pause/vitesses, cycle jour/nuit saisonnier, file d'ordres, ramassage rapide par zone
@@ -71,4 +85,6 @@ Le joueur **ne contrôle pas directement** ses personnages : il leur donne des o
 
 - Nombre de slots par personnage et taille des piles (proposition : 8 slots, piles de 20).
 - Types d'ennemis de la nuit.
-- Taille et forme du monde (carte fixe, ou générée à chaque partie).
+- Taille du monde généré et biomes (forêt, plaine, désert, montagne, neige selon la saison ?).
+- Mort d'un personnage : perte d'une partie de l'inventaire et réapparition au village (style Terraria), ou mort définitive pour les PNJ recrutés ?
+- Choix de difficulté au lancement (réglages de faim, de dangers nocturnes) ?
