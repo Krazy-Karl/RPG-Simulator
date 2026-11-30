@@ -3,6 +3,7 @@ import { TILE } from "../config";
 import type { Colony } from "./colony";
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import type { Villager } from "./Villager";
+import { FACTION_EVENTS } from "./factions";
 
 const STATS = {
   // Loup : surface, la nuit, craint le feu. Un peu plus lent qu'un villageois : on peut fuir
@@ -58,7 +59,7 @@ export class Wolf {
     this.hpBar?.destroy();
   }
 
-  private walkable = (p: Point) => this.layer.isWalkable(p) && !(this.stats.fearsLight && this.colony.inLight(p));
+  private walkable = (p: Point) => this.layer.isWalkable(p) && !(this.z === 0 && this.colony.isGate(p)) && !(this.stats.fearsLight && this.colony.inLight(p));
 
   private findTarget(): Villager | null {
     let best: Villager | null = null;
@@ -153,6 +154,7 @@ export class Wolf {
       const pocketLeft = by ? by.inv.add("food", meat) : meat;
       const left = this.colony.stock.add({ food: pocketLeft }).food ?? 0;
       by?.gainXp("combat", 20);
+      if (this.z === 0) this.colony.helpNear(this.tile, FACTION_EVENTS.defend, "Tu les as défendus contre un loup");
       const name = this.kind === "spider" ? "Araignée géante abattue" : "Loup abattu";
       this.colony.toast(`${name}${meat && left < meat ? ` : +${meat - left} viande` : ""}`);
       this.colony.removeWolf(this);

@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { TILE } from "../config";
-import { BLUEPRINTS, buildingName, remaining } from "./buildings";
+import { BLUEPRINTS, buildingName, maxHp, remaining, repairCost } from "./buildings";
+import { FACTION_EVENTS } from "./factions";
 import { GAME_MIN_PER_REAL_SEC } from "./clock";
 import type { Colony } from "./colony";
 import { bagIsEmpty, bagToString, Inventory, ITEM_LIST, type Slot } from "./items";
@@ -23,7 +24,11 @@ export type Order =
   /** Détruire une tanière : réservé aux ordres du joueur. */
   | { kind: "raid"; den: number }
   /** Creuser une case de montagne (pierre). */
-  | { kind: "dig"; at: Point; auto?: boolean; z?: number };
+  | { kind: "dig"; at: Point; auto?: boolean; z?: number }
+  /** Attaquer un PNJ (le joueur le déclare ennemi). */
+  | { kind: "fight"; target: number }
+  /** Réparer un rempart abîmé. */
+  | { kind: "repair"; site: number; auto?: boolean };
 
 export interface VillagerSave {
   name: string;
@@ -45,6 +50,9 @@ export interface VillagerSave {
   skin?: number;
   cls?: ClassId;
   hamletId?: number;
+  aggro?: boolean;
+  raider?: boolean;
+  fleeing?: boolean;
   xp?: Partial<Record<SkillId, number>>;
   perks?: PerkId[];
   occupation?: Occupation;
@@ -119,6 +127,13 @@ export class Villager {
   cls: ClassId = "warrior";
   /** Habitant d'un hameau indépendant (null = voyageur). */
   hamletId: number | null = null;
+  /** PNJ attaqué par le joueur : il se défend et attaque à vue. */
+  aggro = false;
+  /** Pillard : vient voler le stock, puis repart. */
+  raider = false;
+  fleeing = false;
+  private huntCd = 0;
+  private breachId: number | null = null;
   private abilityCd = 3000;
   /** Expérience par compétence. */
   xp: Record<SkillId, number> = { wood: 0, stone: 0, food: 0, build: 0, combat: 0 };
@@ -220,6 +235,9 @@ export class Villager {
     v.skin = s.skin ?? 0;
     v.cls = s.cls ?? "warrior";
     v.hamletId = s.hamletId ?? null;
+    v.aggro = s.aggro ?? false;
+    v.raider = s.raider ?? false;
+    v.fleeing = s.fleeing ?? false;
     if (v.skin) v.tint = 0xffffff;
     Object.assign(v.xp, s.xp ?? {});
     v.perks = s.perks ?? [];
@@ -250,6 +268,9 @@ export class Villager {
       skin: this.skin,
       cls: this.cls,
       hamletId: this.hamletId ?? undefined,
+      aggro: this.aggro || undefined,
+      raider: this.raider || undefined,
+      fleeing: this.fleeing || undefined,
       xp: { ...this.xp },
       perks: [...this.perks],
       occupation: this.occupation,
@@ -337,6 +358,10 @@ export class Villager {
         return "Détruit une tanière";
       case "dig":
         return (o.z ?? 0) === 1 ? "Creuse une galerie" : "Creuse la montagne";
+      case "fight":
+        return "Attaque";
+      case "repair":
+        return "Répare un rempart";
       case "talk":
         return o.what === "gift" ? "Va offrir un cadeau" : o.what === "recruit" ? "Va proposer de rejoindre le village" : "Va discuter";
     }
@@ -404,7 +429,11 @@ export class Villager {
   update(dt: number) {
     if (dt <= 0) return;
     this.elapsed += dt;
-    if (!this.recruited) return this.wander(dt);
+    if (!this.recruited) {
+      if (this.colony.isHostile(this)) return this.hunt(dt);
+      this.heal(dt * 0.002);
+      return this.wander(dt);
+    }
     if (this.dead) {
       this.respawnLeft -= dt;
       if (this.respawnLeft <= 0) this.respawn();
@@ -423,7 +452,7 @@ export class Villager {
     this.useAbility(dt);
     // Sur un plateau, les tireurs voient et tirent plus loin
     const range = (this.klass.range ?? 1) + ((this.klass.range ?? 1) > 1 ? this.colony.layer(this.z).heightAt(this.tile) : 0);
-    const foe = this.colony.wolfNear(this.tile, range, this.z);
+    const foe = this.colony.wolfNear(this.tile, range, this.z) ?? this.colony.hostileNear(this.tile, range, this.z);
     this.fighting = !!foe;
     if (foe) {
       this.fightCd -= dt * this.efficiency;
@@ -436,7 +465,8 @@ export class Villager {
         const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (this.colony.has("forge") ? 1.3 : 1);
         if ((this.klass.range ?? 1) > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile, z: this.z });
         this.gainXp("combat", 2);
-        foe.hurt(Math.round(dmg), this);
+        if (foe instanceof Villager) foe.hurtBy(Math.round(dmg), this);
+        else foe.hurt(Math.round(dmg), this);
       }
       return;
     }
@@ -545,6 +575,12 @@ export class Villager {
     if (occ === "build" || occ === "free" || occ === "guard") {
       const site = this.pickSite();
       if (site) return { kind: "build", site: site.id, auto: true };
+      const broken = c.buildings.find((b) => b.owner === undefined && b.built && b.hp !== undefined && b.hp < maxHp(b) && c.stock.has(repairCost(b)));
+      if (broken && (occ === "build" || !night)) return { kind: "repair", site: broken.id, auto: true };
+    }
+    if (occ === "guard") {
+      const foe = c.hostileNear(camp, 12, 0);
+      if (foe) return { kind: "fight", target: foe.id };
     }
     if (c.stock.free() <= 0 && !night) return null; // entrepôts pleins : rien à récolter
 
@@ -692,7 +728,7 @@ export class Villager {
     const dx = tx - cx;
     const dy = ty - cy;
     const dist = Math.hypot(dx, dy);
-    const eff = this.recruited ? this.efficiency / this.mul("work") : 0.6;
+    const eff = this.recruited ? this.efficiency / this.mul("work") : this.colony.isHostile(this) ? 0.9 : 0.6;
     const step = (SPEED * eff * this.mul("move") * (this.klass.move ?? 1) * dt) / 1000;
     if (dist <= step) {
       s?.setPosition(tx, ty);
@@ -990,6 +1026,44 @@ export class Villager {
         return true;
       }
 
+      case "fight": {
+        const npc = c.villagerById(o.target);
+        if (!npc || npc.recruited || npc.dead || npc.z !== this.z) return fail();
+        if (!c.isHostile(npc)) {
+          npc.aggro = true;
+          c.factionEvent(npc.hamletId, FACTION_EVENTS.attack, `Tu as attaqué ${npc.name}`);
+        }
+        if (!go(adjacentTo(npc.tile.x, npc.tile.y))) return fail();
+        this.path = this.path.slice(0, 3);
+        this.action = { ms: 100, left: 100, run: () => void (c.villagerById(o.target) && this.queue.unshift(o)) };
+        return true;
+      }
+
+      case "repair": {
+        const b = c.building(o.site);
+        if (!b || !b.built || b.hp === undefined || b.hp >= maxHp(b)) return fail();
+        const cost = repairCost(b);
+        if (!c.stock.has(cost)) {
+          if (!o.auto) c.toast(`Réparation : il manque ${bagToString(c.stock.missing(cost))}`);
+          return fail();
+        }
+        if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return fail();
+        this.phase = "work";
+        this.action = {
+          ms: 2500,
+          left: 2500,
+          wobble: true,
+          run: () => {
+            if (c.building(b.id) !== b || !c.stock.has(cost)) return;
+            c.stock.take(cost);
+            b.hp = maxHp(b);
+            c.emit("building:changed", b);
+            this.gainXp("build", 8);
+          },
+        };
+        return true;
+      }
+
       case "raid": {
         const den = c.den(o.den);
         if (!den) return fail();
@@ -1078,7 +1152,110 @@ export class Villager {
   }
 
   /** Dégâts (morsure…). Réveille un dormeur à la belle étoile. */
-  hurt(n: number, cause: "faim" | "loup" | "araignée") {
+  /** Coup porté par un personnage. Un PNJ frappé devient hostile ; sa faction s'en souvient. */
+  hurtBy(n: number, by: Villager) {
+    if (this.dead) return;
+    if (this.recruited) return this.hurt(n, "combat", by.name);
+    if (!this.colony.isHostile(this) && by.recruited) {
+      this.aggro = true;
+      this.colony.factionEvent(this.hamletId, FACTION_EVENTS.attack, `Tu as attaqué ${this.name}`);
+    }
+    this.health = Math.max(0, this.health - n);
+    if (this.sprite) {
+      this.sprite.setTint(0xff7070);
+      this.sprite.scene.time.delayedCall(150, () => this.sprite?.clearTint());
+    }
+    if (this.health <= 0) this.colony.killNpc(this, by.recruited ? by : undefined);
+  }
+
+  /** PNJ hostile : attaque les personnages du joueur à vue ; un pillard vient voler le stock. */
+  private hunt(dt: number) {
+    const c = this.colony;
+    const sight = this.raider ? 6 : 8;
+    let target: Villager | null = null;
+    let bd = sight + 1;
+    for (const v of c.villagers) {
+      if (!v.recruited || v.dead || v.sheltered || v.z !== this.z) continue;
+      const d = Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y);
+      if (d < bd) {
+        bd = d;
+        target = v;
+      }
+    }
+    const range = this.klass.range ?? 1;
+    if (target && bd <= range) {
+      this.path = [];
+      this.fightCd -= dt;
+      if (this.sprite) this.sprite.setFlipX(target.tile.x < this.tile.x);
+      if (this.fightCd <= 0) {
+        this.fightCd = PUNCH_MS * 1.2;
+        if (range > 1) c.emit("fx", { kind: "arrow", from: this.tile, to: target.tile, z: this.z });
+        target.hurt(Math.round(PUNCH * 0.8 * (this.klass.damage ?? 1)), "combat", this.name);
+      }
+      return;
+    }
+    if (this.raider && !this.fleeing) {
+      const s = c.nearestStorage(this.tile);
+      if (s && adjacentTo(s.x, s.y, s.w, s.h)(this.tile)) {
+        c.raidSteal(this);
+        this.fleeing = true;
+        this.path = [];
+      }
+    }
+    // Pillard en fuite : atteint le bord de la carte et disparaît avec son butin
+    const W = c.world.terrain[0].length;
+    const H = c.world.terrain.length;
+    if (this.fleeing && (this.tile.x <= 0 || this.tile.y <= 0 || this.tile.x >= W - 1 || this.tile.y >= H - 1)) {
+      c.villagers = c.villagers.filter((x) => x !== this);
+      c.emit("villager:left", this);
+      return;
+    }
+    // Un rempart à abattre ?
+    const wall = this.breachId !== null ? c.building(this.breachId) : undefined;
+    if (wall && adjacentTo(wall.x, wall.y, wall.w, wall.h)(this.tile)) {
+      this.path = [];
+      this.fightCd -= dt;
+      if (this.sprite) this.sprite.angle = Math.sin(this.fightCd / 60) * 10;
+      if (this.fightCd <= 0) {
+        this.fightCd = PUNCH_MS * 1.2;
+        c.damageBuilding(wall, 8);
+      }
+      return;
+    }
+    if (this.sprite) this.sprite.angle = 0;
+    this.huntCd -= dt;
+    if (this.huntCd <= 0 || this.path.length === 0) {
+      this.huntCd = 700;
+      this.breachId = null;
+      const walk = (q: Point) => c.enemyWalkable(q);
+      let goal: ((p: Point) => boolean) | null = null;
+      if (target) goal = adjacentTo(target.tile.x, target.tile.y);
+      else if (this.fleeing) goal = (p) => p.x <= 0 || p.y <= 0 || p.x >= W - 1 || p.y >= H - 1;
+      else if (this.raider) {
+        const s = c.nearestStorage(this.tile);
+        if (s) goal = adjacentTo(s.x, s.y, s.w, s.h);
+      }
+      if (goal) {
+        const p = findPath(this.tile, goal, walk, c.world.canStep);
+        if (p) this.path = p.slice(0, 12);
+        else if (this.raider) {
+          // Bloqué par les remparts : on abat le premier qui barre le chemin
+          const through = findPath(this.tile, goal, c.raidPassable, c.world.canStep);
+          const block = through?.map((q) => c.wallAt(q)).find((b) => !!b);
+          if (block) {
+            this.breachId = block.id;
+            this.path = findPath(this.tile, adjacentTo(block.x, block.y, block.w, block.h), walk, c.world.canStep)?.slice(0, 12) ?? [];
+          }
+        }
+      } else if (!this.raider) {
+        this.wander(dt);
+        return;
+      }
+    }
+    if (this.path.length > 0) this.walk(dt);
+  }
+
+  hurt(n: number, cause: "faim" | "loup" | "araignée" | "combat", by?: string) {
     if (this.dead) return;
     const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (this.colony.has("forge") ? 0.85 : 1);
     this.health = Math.max(0, this.health - n * armor);
@@ -1087,10 +1264,10 @@ export class Villager {
       this.sprite.setTint(0xff7070);
       this.sprite.scene.time.delayedCall(150, () => this.sprite?.clearTint());
     }
-    if (this.health <= 0) this.die(cause);
+    if (this.health <= 0) this.die(cause, by);
   }
 
-  private die(cause: "faim" | "loup" | "araignée" = "faim") {
+  private die(cause: "faim" | "loup" | "araignée" | "combat" = "faim", by?: string) {
     this.fighting = false;
     this.clear();
     this.inv.clear();
@@ -1099,7 +1276,7 @@ export class Villager {
     this.respawnLeft = RESPAWN_MS * (cleric ? 0.5 : 1) * (this.colony.has("medicine") ? 0.7 : 1);
     this.sprite?.setTexture("tomb").setVisible(true);
     if (this.sprite) this.sprite.angle = 0;
-    const how = cause === "loup" ? "tué par un loup" : cause === "araignée" ? "tué par une araignée géante" : "mort de faim";
+    const how = cause === "loup" ? "tué par un loup" : cause === "araignée" ? "tué par une araignée géante" : cause === "combat" ? `tué par ${by ?? "un ennemi"}` : "mort de faim";
     this.colony.toast(`${this.name} est ${how}. Il reviendra au camp dans 2 h (inventaire perdu).`);
   }
 

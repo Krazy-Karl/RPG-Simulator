@@ -345,6 +345,42 @@ export class BootScene extends Phaser.Scene {
       "................",
     ], { o: "#3e2d3c", H: "#c3cbd4", s: "#8d97a3" });
     this.fromSheet("b-palisade", "town", [[81]]);
+    this.pixelArt("b-stonewall", [
+      "................",
+      "oooooooooooooooo",
+      "oHHHHHHoHHHHHHHo",
+      "ohhhhhhohhhhhhho",
+      "oooooooooooooooo",
+      "oHHHoHHHHHHHoHHo",
+      "ohhhohhhhhhhohho",
+      "oooooooooooooooo",
+      "oHHHHHHoHHHHHHHo",
+      "ohhhhhhohhhhhhho",
+      "oooooooooooooooo",
+      "oHHHoHHHHHHHoHHo",
+      "osssossssssssosso",
+      "oooooooooooooooo",
+      "................",
+      "................",
+    ], { o: "#3e2d3c", H: "#c3cbd4", h: "#939daa", s: "#6c7582" });
+    this.pixelArt("b-gate", [
+      "................",
+      ".oo..........oo.",
+      ".oWoooooooooooWo",
+      ".oWwwwowwwowwwWo",
+      ".oWwwwowwwowwwWo",
+      ".oWoooooooooooWo",
+      ".oWwwwowwwowwwWo",
+      ".oWwwwowwwowwwWo",
+      ".oWwwwowyyowwwWo",
+      ".oWwwwowwwowwwWo",
+      ".oWoooooooooooWo",
+      ".oWwwwowwwowwwWo",
+      ".oWwwwowwwowwwWo",
+      ".oooooooooooooooo",
+      "................",
+      "................",
+    ], { o: "#3e2d3c", W: "#6b4423", w: "#a87645", y: "#e9c46a" });
     this.fromSheet("b-bigstock", "dungeon", [[90]]);
     this.fromSheet("b-tower", "dungeon", [[6], [18]], TILE, (ctx, k) => {
       ctx.fillStyle = "#c0392b"; // fanion

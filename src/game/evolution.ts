@@ -14,6 +14,9 @@ export interface Hamlet {
   built: number;
   /** 0 hameau, 1 village, 2 bourg. */
   tier?: number;
+  /** Relation avec le joueur (-100 à 100) et souvenirs de ses actes. */
+  rel?: number;
+  memory?: { day: number; text: string; delta: number }[];
 }
 
 export const HAMLET_TIERS = ["Hameau", "Village", "Bourg"];
@@ -108,7 +111,7 @@ export class Evolution {
       let water = 0;
       for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) if (w.terrain[p.y + j]?.[p.x + i] === "water") water++;
       if (water > 6) continue;
-      const h: Hamlet = { id: c.newId(), name, x: p.x, y: p.y, pop: 1, wealth: 0, built: 0 };
+      const h: Hamlet = { id: c.newId(), name, x: p.x, y: p.y, pop: 1, wealth: 0, built: 0, rel: Math.round((Math.random() - 0.5) * 20), memory: [] };
       c.hamlets.push(h);
       const fire = c.addBuilding("campfire", p.x, p.y, true);
       fire.owner = h.id;

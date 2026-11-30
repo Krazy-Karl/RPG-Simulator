@@ -443,6 +443,13 @@ export class GameScene extends Phaser.Scene {
     const bp = BLUEPRINTS[b.type];
     s.img.setTexture(buildingTexture(b)).setAlpha(b.built ? 1 : 0.45).setTint(b.built ? 0xffffff : 0xb8d8ff);
     s.bar.clear();
+    if (b.built && !b.upgrading && b.hp !== undefined && bp.hp && b.hp < bp.hp) {
+      const x = b.x * TILE + 2;
+      const y = b.y * TILE - 6;
+      const w = b.w * TILE - 4;
+      s.bar.fillStyle(0x000000, 0.6).fillRect(x, y, w, 4);
+      s.bar.fillStyle(b.hp < bp.hp * 0.35 ? 0xe0604c : 0xe9a93c, 1).fillRect(x, y, (w * b.hp) / bp.hp, 4);
+    }
     if (!b.built || b.upgrading) {
       const cost = Object.values(b.upgrading ? floorCost(b) : bp.cost).reduce((a, n) => a + (n ?? 0), 0);
       const left = Object.values(remaining(b)).reduce((a, n) => a + (n ?? 0), 0);
@@ -644,6 +651,8 @@ export class GameScene extends Phaser.Scene {
       }],
       ["select:all", () => this.selectAll()],
       ["npc:do", (id: number, what: "chat" | "gift" | "recruit") => this.sel.enqueue({ kind: "talk", npc: id, what })],
+      ["npc:fight", (id: number) => this.selection.forEach((v) => v.interrupt({ kind: "fight", target: id }))],
+      ["bld:repair", (id: number) => this.selection.forEach((v) => v.enqueue({ kind: "repair", site: id }))],
       ["hero:occupation", (occ: Occupation) => {
         this.sel.occupation = occ;
         this.game.events.emit("toast", `${this.sel.name} : ${occupationName(occ)}`);
@@ -832,6 +841,8 @@ export class GameScene extends Phaser.Scene {
       if (who.recruited) {
         if (who.id === this.sel.id) this.game.events.emit("sheet:open");
         this.select(who);
+      } else if (c.isHostile(who)) {
+        for (const v of this.selection) if (v.z === who.z) v.interrupt({ kind: "fight", target: who.id });
       } else this.game.events.emit("npc:open", who.id);
       return;
     }
@@ -995,14 +1006,14 @@ export class GameScene extends Phaser.Scene {
       const label = this.labels.get(v.id);
       const zoom = this.cameras.main.zoom;
       label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(`${v.klass.symbol} ${v.name}`);
-      label?.setColor(v.recruited ? "#ffffff" : "#ffe08a");
+      label?.setColor(v.recruited ? "#ffffff" : this.colony.isHostile(v) ? "#ff6b5a" : "#ffe08a");
       // Les noms gardent la même taille à l'écran, quel que soit le zoom
       label?.setScale(1 / zoom).setY(sp.y - 15 - 2 / zoom);
       // Inconnu : petite jauge de confiance sous le nom (verte quand on peut le recruter)
       const bar = this.trustBars.get(v.id);
       if (bar) {
         bar.clear();
-        if (!v.recruited && sp.visible) {
+        if (!v.recruited && sp.visible && !this.colony.isHostile(v)) {
           const w = 24 / zoom;
           const h = 3 / zoom;
           const x = sp.x - w / 2;

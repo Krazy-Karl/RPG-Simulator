@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { TILE } from "../config";
-import { BLUEPRINTS, BUILD_ORDER, type BuildingType, buildingName, canAddFloor, floorCost, floorsOf, remaining } from "../game/buildings";
+import { BLUEPRINTS, BUILD_ORDER, type BuildingType, buildingName, canAddFloor, floorCost, floorsOf, maxHp, remaining, repairCost } from "../game/buildings";
+import { relationColor, relationLabel } from "../game/factions";
 import { evolutionName } from "../game/classes";
 import type { Colony } from "../game/colony";
 import { HAMLET_TIERS } from "../game/evolution";
@@ -105,6 +106,12 @@ export class UIScene extends Phaser.Scene {
   private npcTrustFill!: Rect;
   private npcTrustText!: Text;
   private npcRecruit!: Text;
+  private npcFight!: Text;
+  private npcChat!: Text;
+  private npcGift!: Text;
+  private confirmFight = false;
+  private factionsBox!: Box;
+  private factionsText!: Text;
   private occMenu!: Box;
   private talents!: Box;
   private talentTitle!: Text;
@@ -145,6 +152,7 @@ export class UIScene extends Phaser.Scene {
     this.createNpcPanel();
     this.createOccupationMenu();
     this.createTalents();
+    this.createFactions();
 
     this.toastText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setDepth(90).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
     this.hint = this.text(0, 0, "Touche un arbre, un rocher, un buisson : il le récolte · Appui long + glisser : une zone\nGlisser : déplacer la vue · Pincer ou − / + : zoom · Appui long sur un portrait : groupe · 👁 : masquer l'interface", 12)
@@ -440,7 +448,7 @@ export class UIScene extends Phaser.Scene {
     const cost = this.text(16, 160, "", 11, COL.muted).setWordWrapWidth(260);
     const upgrade = this.button("", () => this.game.events.emit("village:upgrade"), 13, 16, 182);
     const hint = this.text(16, 186, "", 11, COL.muted).setWordWrapWidth(260);
-    const neighbors = this.text(16, 228, "", 11, COL.muted).setLineSpacing(3).setWordWrapWidth(260);
+    const neighbors = this.text(16, 224, "", 11, COL.muted).setLineSpacing(3).setWordWrapWidth(260);
     items.push(title, team, next, reqs, cost, upgrade, hint, neighbors);
 
     const rx = 296;
@@ -463,6 +471,7 @@ export class UIScene extends Phaser.Scene {
         items.push(bg, name, desc, state);
       });
     }
+    items.push(this.button("Relations", () => this.openFactions(), 12, 16, h - 40));
     items.push(this.closeBtn(w, () => this.village));
     this.vl = { title, team, next, reqs, cost, upgrade, hint, neighbors, research, cells };
     this.village = this.modal(items, w, h);
@@ -494,7 +503,7 @@ export class UIScene extends Phaser.Scene {
       v.upgrade.setVisible(false);
       v.hint.setVisible(false);
     }
-    const ham = c.hamlets.map((h) => `• ${h.name} — ${HAMLET_TIERS[h.tier ?? 0]}, ${h.pop} hab.`);
+    const ham = c.hamlets.slice(0, 3).map((h) => `• ${h.name} — ${HAMLET_TIERS[h.tier ?? 0]}, ${relationLabel(h.rel ?? 0)}`);
     v.neighbors.setText(ham.length ? `Voisins :\n${ham.join("\n")}` : "Aucun village voisin connu");
     const r = c.research;
     v.research.setText(!c.hall()?.built ? "Nécessite un hôtel de ville terminé" : r ? `En cours : ${TECHS[r.id].name} (${Math.ceil(r.left / MS_PER_GAME_HOUR)} h)` : "Touche une technologie pour la rechercher");
@@ -508,6 +517,34 @@ export class UIScene extends Phaser.Scene {
       else if (st === "locked") cell.state.setText(t.requires && !c.has(t.requires) ? `🔒 ${TECHS[t.requires].name}` : `🔒 ${TIERS[t.tier].name}`).setColor(COL.muted);
       else cell.state.setText(bagToString(t.cost)).setColor(c.stock.has(t.cost) ? "#a8e39a" : "#f08a7a");
     }
+  }
+
+  // ---------- Relations avec les factions ----------
+
+  private createFactions() {
+    const w = 520;
+    const h = 320;
+    this.factionsText = this.text(16, 44, "", 12).setLineSpacing(4).setWordWrapWidth(w - 32);
+    this.factionsBox = this.modal(
+      [this.panel(w, h, 0.98), this.text(16, 12, "Relations avec les factions", 16).setFontStyle("bold"), this.factionsText, this.closeBtn(w, () => this.factionsBox)],
+      w,
+      h,
+      66,
+    );
+  }
+
+  private openFactions() {
+    const c = this.colony;
+    const lines: string[] = [];
+    for (const h of c.hamlets) {
+      const rel = h.rel ?? 0;
+      lines.push(`${h.name} (${HAMLET_TIERS[h.tier ?? 0].toLowerCase()}, ${h.pop} hab.) — ${relationLabel(rel)} (${rel > 0 ? "+" : ""}${rel})`);
+      const mem = (h.memory ?? []).slice(0, 3).map((m) => `    jour ${m.day + 1} : ${m.text} (${m.delta > 0 ? "+" : ""}${m.delta})`);
+      lines.push(...(mem.length ? mem : ["    Aucun souvenir de toi"]));
+    }
+    lines.push("", `Pillards — toujours hostiles · prochain raid vers le jour ${c.nextRaidDay + 1}${c.evolution > 0 ? "" : " (monde figé : pas de raids)"}`);
+    this.factionsText.setText(c.hamlets.length ? lines.join("\n") : `Aucun village voisin pour l'instant.\n\n${lines.slice(-1)[0]}`);
+    this.openModal(this.factionsBox);
   }
 
   // ---------- Construire ----------
@@ -615,6 +652,10 @@ export class UIScene extends Phaser.Scene {
       }, 12));
       if (bp.movable) btns.push(act("Déplacer", "bld:move"));
       if (canAddFloor(b)) btns.push(act(`+ Étage (${bagToString(floorCost(b))})`, "bld:floor"));
+      if (b.hp !== undefined && maxHp(b)) {
+        info = `${bp.desc} · durabilité ${Math.ceil(b.hp)}/${maxHp(b)}`;
+        if (b.hp < maxHp(b)) btns.push(act(`Réparer (${bagToString(repairCost(b))})`, "bld:repair"));
+      }
       if (b.storage > 0) info = `${bp.desc} · ${b.storage} places · stock : ${this.colony.stock.total()}/${this.colony.stock.cap()}`;
       if (b.type === "hut" || b.type === "stonehouse") info = `${bp.desc} · lits occupés : ${b.sleepers?.length ?? 0}/${floors}`;
       if (b.type === "hall") info = `${bp.desc} · +${(floors - 1) * 2} places d'équipe grâce aux étages`;
@@ -682,10 +723,23 @@ export class UIScene extends Phaser.Scene {
     const chat = this.button("Discuter", () => doIt("chat"), 13, 14, 172);
     const gift = this.button("Cadeau", () => doIt("gift"), 13, chat.x + chat.width + 6, 172);
     this.npcRecruit = this.button("Recruter", () => doIt("recruit"), 13);
-    this.npcRecruit.setPosition(w - 14 - this.npcRecruit.width, 172);
+    this.npcRecruit.setPosition(gift.x + gift.width + 6, 172);
+    this.npcFight = this.button("Attaquer", () => {
+      if (this.npcId === null) return;
+      if (!this.confirmFight) {
+        this.confirmFight = true;
+        this.npcFight.setText("Sûr ?").setBackgroundColor("#7a2a22");
+        return;
+      }
+      this.game.events.emit("npc:fight", this.npcId);
+      this.npcPanel.setVisible(false);
+    }, 13);
+    this.npcFight.setPosition(w - 14 - this.npcFight.width, 172);
+    this.npcChat = chat;
+    this.npcGift = gift;
     items.push(
       this.npcName, this.npcSub, this.npcTraits, this.text(14, 142, "Confiance", 11, COL.muted), trustBg, this.npcTrustFill, mark, this.npcTrustText,
-      chat, gift, this.npcRecruit, this.text(14, 212, `1 discussion par jour · Cadeau = 3 nourriture · Recruter dès ${TRUST_TO_RECRUIT} %`, 10, COL.muted),
+      chat, gift, this.npcRecruit, this.npcFight, this.text(14, 212, `1 discussion par jour · Cadeau = 3 nourriture · Recruter dès ${TRUST_TO_RECRUIT} %`, 10, COL.muted),
       this.closeBtn(w, () => this.npcPanel),
     );
     this.npcPanel = this.modal(items, w, h, 62);
@@ -700,7 +754,10 @@ export class UIScene extends Phaser.Scene {
     this.npcTraits.setText([`${k.symbol} ${k.name} — ${k.ability} : ${k.abilityDesc}`, ...v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name} : ${TRAITS[t].desc}`)].join("\n"));
     const ham = this.colony.hamlet(v.hamletId);
     const lv = SKILL_LIST.reduce((n, s) => n + v.level(s), 0);
-    this.npcSub.setText(`${ham ? `Habitant de ${ham.name}` : "Voyageur · repartira s'il est ignoré"} · niveaux de compétence : ${lv}`);
+    const rel = ham ? ` · ${ham.name} : ${relationLabel(ham.rel ?? 0)}` : "";
+    this.npcSub.setText(`${ham ? "Habitant" : "Voyageur · repartira s'il est ignoré"}${rel} · niveaux : ${lv}`).setColor(ham ? relationColor(ham.rel ?? 0) : COL.muted);
+    this.confirmFight = false;
+    this.npcFight.setText("Attaquer").setBackgroundColor(COL.btn);
     this.openModal(this.npcPanel);
     const { width: W, height: H } = this.scale;
     const sc = this.npcPanel.scale;
@@ -894,7 +951,10 @@ export class UIScene extends Phaser.Scene {
       else {
         this.npcTrustFill.setSize(180 * (npc.trust / 100), 8).setFillStyle(npc.trust >= TRUST_TO_RECRUIT ? COL.good : COL.warn);
         this.npcTrustText.setText(`${npc.trust} %`);
-        this.npcRecruit.setAlpha(npc.canRecruit && c.teamSize() < c.teamCap() ? 1 : 0.45);
+        const hostile = c.isHostile(npc);
+        this.npcRecruit.setAlpha(npc.canRecruit && !hostile && c.teamSize() < c.teamCap() ? 1 : 0.45);
+        this.npcChat.setAlpha(hostile ? 0.45 : 1);
+        this.npcGift.setAlpha(hostile ? 0.45 : 1);
       }
     }
     // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre

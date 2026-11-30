@@ -1,7 +1,7 @@
 import Phaser from "phaser";
 import { BLUEPRINTS, type Building, type BuildingType, canAddFloor, floorCost, floorsOf, remaining } from "./buildings";
 import { GameClock } from "./clock";
-import { type Bag, bagToString, ITEM_LIST, Stock } from "./items";
+import { type Bag, bagIsEmpty, bagToString, ITEM_LIST, Stock } from "./items";
 import type { Point } from "./pathfinding";
 import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
 import { Wolf } from "./Wolf";
@@ -9,6 +9,7 @@ import { SKINS } from "./appearance";
 import { type ClassId, randomClass } from "./classes";
 import { type Den, Evolution, type Hamlet } from "./evolution";
 import { type TechId, TECHS, TIERS } from "./tech";
+import { BANDITS, FACTION_EVENTS, RELATION, relationLabel } from "./factions";
 import { NAMES, rollTraits, TRAITS, TRUST_TO_RECRUIT } from "./traits";
 import { key, World, type WorldObject } from "./world";
 
@@ -33,6 +34,7 @@ export interface ColonySave {
   tier?: number;
   dug?: { x: number; y: number; h: number; z?: number }[];
   underObjects?: WorldObject[];
+  nextRaidDay?: number;
 }
 
 export interface NewGameOptions {
@@ -71,6 +73,10 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Cases de montagne creusées (le terrain est régénéré depuis la graine au chargement). */
   dug: { x: number; y: number; h: number; z?: number }[] = [];
   private spiderTimer = 0;
+  /** Jour du prochain raid de pillards. */
+  nextRaidDay = 5;
+  private raidHour = 14;
+  private lastDay = 0;
   private towerCd = new Map<number, number>();
   /** Jour auquel le prochain inconnu apparaîtra. */
   nextStrangerDay = 0;
@@ -88,6 +94,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.world.objects = new Map(save.objects.map((o) => [key(o), o]));
       for (const o of save.objects) if (o.type === "bush" && !o.berries) this.emptyBushes.add(key(o));
       for (const b of save.buildings) {
+        if (b.hp === undefined && BLUEPRINTS[b.type].hp) b.hp = BLUEPRINTS[b.type].hp;
         this.buildings.push(b);
         if (!BLUEPRINTS[b.type].walkable) this.world.setBlocked(b.x, b.y, b.w, b.h, true);
         if (b.type === "stairs" && b.built) this.world.setRamp(b);
@@ -107,6 +114,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.techs = save.techs ?? [];
       this.research = save.research ?? null;
       this.tier = save.tier ?? 0;
+      this.nextRaidDay = save.nextRaidDay ?? this.clock.day + 3;
+      this.lastDay = this.clock.day; // pas de « jour qui passe » au chargement
       this.dug = save.dug ?? [];
       for (const b of this.buildings) if (b.type === "mine" && b.built) this.under.carve(b);
       for (const d of this.dug) this.layer(d.z ?? 0).dig(d, d.h);
@@ -143,8 +152,9 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (dt <= 0) return;
     this.clock.advance(dt);
     this.regrow();
-    for (const v of this.villagers) v.update(dt);
+    for (const v of [...this.villagers]) v.update(dt);
     this.updateWolves(dt);
+    this.updateFactions();
     this.evo.update(dt);
     this.updateVillage(dt);
     // Un inconnu ignoré trop longtemps finit par repartir
@@ -293,6 +303,162 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.world.setBlocked(d.x, d.y, 1, 1, false);
     this.emit("den:removed", d);
     this.toast("Tanière détruite ! Les nuits seront plus calmes");
+    this.helpNear(d, FACTION_EVENTS.den, "Tu as détruit une tanière près de chez eux");
+  }
+
+  // ---------- Factions, hostilité, raids ----------
+
+  relationOf(hamletId: number | null) {
+    return this.hamlet(hamletId)?.rel ?? 0;
+  }
+
+  /** Un acte du joueur envers une faction : la relation change et la faction s'en souvient. */
+  factionEvent(hamletId: number | null, delta: number, text: string) {
+    const h = this.hamlet(hamletId);
+    if (!h) return;
+    const before = relationLabel(h.rel ?? 0);
+    h.rel = Math.max(-100, Math.min(100, (h.rel ?? 0) + delta));
+    h.memory = [{ day: this.clock.day, text, delta }, ...(h.memory ?? [])].slice(0, 6);
+    const after = relationLabel(h.rel);
+    if (after !== before) this.toast(`${h.name} : relation ${after.toLowerCase()}`);
+  }
+
+  /** Un PNJ est-il hostile ? (pillard, attaqué par le joueur, ou faction hostile) */
+  isHostile(v: Villager) {
+    if (v.recruited || v.dead) return false;
+    return v.raider || v.aggro || (v.hamletId !== null && this.relationOf(v.hamletId) <= RELATION.HOSTILE);
+  }
+
+  hostileNear(p: Point, r: number, z: number) {
+    let best: Villager | undefined;
+    let bd = r + 1;
+    for (const v of this.villagers) {
+      if (v.z !== z || !this.isHostile(v)) continue;
+      const d = Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y);
+      if (d < bd) {
+        bd = d;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  /** Case infranchissable pour un ennemi : une porte du joueur. */
+  isGate(p: Point) {
+    return this.buildings.some((b) => b.built && b.owner === undefined && BLUEPRINTS[b.type].gate && b.x === p.x && b.y === p.y);
+  }
+
+  /** Rempart du joueur sur cette case (mur, palissade, porte). */
+  wallAt(p: Point) {
+    return this.buildings.find((b) => b.owner === undefined && b.built && BLUEPRINTS[b.type].hp && p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h);
+  }
+
+  enemyWalkable = (p: Point) => this.world.isWalkable(p) && !this.isGate(p);
+  /** Pour savoir par où passer en abattant les remparts. */
+  raidPassable = (p: Point) => this.world.isWalkable(p) || !!this.wallAt(p);
+
+  damageBuilding(b: Building, n: number) {
+    if (b.hp === undefined) return;
+    b.hp -= n;
+    this.emit("building:changed", b);
+    if (b.hp > 0) return;
+    this.buildings = this.buildings.filter((x) => x !== b);
+    if (!BLUEPRINTS[b.type].walkable) this.world.setBlocked(b.x, b.y, b.w, b.h, false);
+    this.emit("building:removed", b);
+    this.toast(`Rempart détruit : ${BLUEPRINTS[b.type].name}`);
+  }
+
+  /** Un PNJ meurt : il disparaît ; sa faction s'en souvient ; un pillard lâche son butin. */
+  killNpc(v: Villager, by?: Villager) {
+    v.dead = true;
+    this.villagers = this.villagers.filter((x) => x !== v);
+    this.emit("villager:left", v);
+    if (v.hamletId !== null && !v.raider) {
+      const h = this.hamlet(v.hamletId);
+      if (h) h.pop = Math.max(0, h.pop - 1);
+      this.factionEvent(v.hamletId, FACTION_EVENTS.kill, `Tu as tué ${v.name}`);
+    }
+    const loot = v.inv.takeAll();
+    const left = by ? by.inv.addBag(loot) : loot;
+    this.stock.add(left);
+    this.toast(`${v.name} est mort${by ? `, tué par ${by.name}` : ""}`);
+  }
+
+  /** Le joueur aide une faction (loup tué ou tanière détruite près de chez elle). */
+  helpNear(p: Point, delta: number, text: string) {
+    for (const h of this.hamlets) if (Math.abs(h.x - p.x) + Math.abs(h.y - p.y) <= 12) this.factionEvent(h.id, delta, text);
+  }
+
+  /** Des pillards volent une partie du stock. */
+  raidSteal(v: Villager) {
+    const order = ["gold", "iron", "food", "stone", "wood"] as const;
+    let room = 30;
+    const stolen: Bag = {};
+    for (const i of order) {
+      const n = Math.min(room, Math.ceil(this.stock.items[i] * 0.25));
+      if (n <= 0) continue;
+      this.stock.items[i] -= n;
+      stolen[i] = n;
+      room -= n;
+    }
+    this.stock.add(v.inv.addBag(stolen)); // ce qui ne rentre pas dans ses poches reste
+    if (!bagIsEmpty(stolen)) this.toast(`Des pillards ont volé : ${bagToString(stolen)} !`);
+  }
+
+  /** Une fois par jour : la rancune s'estompe, et les raids se préparent. */
+  private updateFactions() {
+    const day = this.clock.day;
+    if (day !== this.lastDay) {
+      this.lastDay = day;
+      for (const h of this.hamlets) if (h.rel) h.rel += h.rel > 0 ? -1 : 1;
+      this.raidHour = 9 + Math.floor(Math.random() * 12);
+    }
+    if (this.evolution > 0 && day >= this.nextRaidDay && this.clock.hour >= this.raidHour) {
+      this.nextRaidDay = day + Math.max(2, Math.round(4 / this.evolution));
+      this.spawnRaid();
+    }
+  }
+
+  /** Un groupe de pillards (ou d'un village ennemi) arrive par un bord de la carte. */
+  spawnRaid(from?: Hamlet) {
+    const enemy = from ?? this.hamlets.find((h) => (h.rel ?? 0) <= RELATION.ENEMY && Math.random() < 0.5);
+    const n = Math.min(6, 2 + Math.floor(this.clock.day / 6));
+    const W = this.world.terrain[0].length;
+    const H = this.world.terrain.length;
+    const sp = this.world.spawn;
+    // Bords atteignables depuis le camp (en abattant les remparts au besoin)
+    const reach = new Set<string>();
+    const stack = [sp];
+    reach.add(`${sp.x},${sp.y}`);
+    const edges: Point[] = [];
+    while (stack.length) {
+      const c = stack.pop()!;
+      if (c.x <= 1 || c.y <= 1 || c.x >= W - 2 || c.y >= H - 2) edges.push(c);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const q = { x: c.x + dx, y: c.y + dy };
+        const k = `${q.x},${q.y}`;
+        if (reach.has(k) || !this.world.inBounds(q) || !this.raidPassable(q) || !this.world.canStep(c, q)) continue;
+        reach.add(k);
+        stack.push(q);
+      }
+    }
+    if (!edges.length) return;
+    const start = edges[Math.floor(Math.random() * edges.length)];
+    for (let i = 0; i < n; i++) {
+      const p = this.world.nearestWalkable({ x: start.x + (i % 3) - 1, y: start.y + Math.floor(i / 3) });
+      const v = new Villager(this, this.nextId++, p, enemy ? `${enemy.name} (guerrier)` : BANDITS.slice(0, -1));
+      v.recruited = false;
+      v.raider = true;
+      v.hamletId = enemy?.id ?? null;
+      v.cls = Math.random() < 0.7 ? "warrior" : "ranger";
+      v.health = v.maxHealth * 0.8;
+      v.skin = SKINS[1 + Math.floor(Math.random() * (SKINS.length - 1))];
+      v.arrivedDay = this.clock.day;
+      this.villagers.push(v);
+      this.emit("villager:added", v);
+    }
+    const dir = this.evo.direction(start);
+    this.toast(enemy ? `${enemy.name} attaque ton village ${dir} !` : `Des pillards approchent ${dir} !`);
   }
 
   /** Discuter, offrir un cadeau ou proposer de rejoindre le village. */
@@ -315,8 +481,10 @@ export class Colony extends Phaser.Events.EventEmitter {
       }
       const gain = Math.round(15 * npc.mul("gift"));
       npc.trust = Math.min(100, npc.trust + gain);
+      this.factionEvent(npc.hamletId, FACTION_EVENTS.gift, `Tu as offert un cadeau à ${npc.name}`);
       return this.toast(`${npc.name} accepte ton cadeau (+${gain} confiance)`);
     }
+    if (this.isHostile(npc)) return this.toast(`${npc.name} refuse : sa faction t'est hostile`);
     if (npc.trust < TRUST_TO_RECRUIT) return this.toast(`${npc.name} ne te fait pas encore assez confiance (${TRUST_TO_RECRUIT} % requis)`);
     if (this.teamSize() >= this.teamCap()) {
       return this.toast(`Équipe complète (${this.teamSize()}/${this.teamCap()}) : fais grandir le village pour accueillir ${npc.name}`);
@@ -324,7 +492,10 @@ export class Colony extends Phaser.Events.EventEmitter {
     npc.recruited = true;
     npc.occupation = "free";
     const h = this.hamlet(npc.hamletId);
-    if (h) h.pop = Math.max(0, h.pop - 1);
+    if (h) {
+      h.pop = Math.max(0, h.pop - 1);
+      if ((h.rel ?? 0) < RELATION.ALLY) this.factionEvent(h.id, FACTION_EVENTS.recruit, `Tu as recruté ${npc.name}`);
+    }
     npc.hamletId = null;
     if (npc.sprite) npc.sprite.angle = 0;
     npc.hunger = 70;
@@ -464,7 +635,7 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   addBuilding(type: BuildingType, x: number, y: number, built = false): Building {
     const bp = BLUEPRINTS[type];
-    const b: Building = { id: this.nextId++, type, x, y, w: bp.w, h: bp.h, built, delivered: {}, storage: bp.storage ?? 0, occupant: null };
+    const b: Building = { id: this.nextId++, type, x, y, w: bp.w, h: bp.h, built, delivered: {}, storage: bp.storage ?? 0, occupant: null, hp: bp.hp };
     this.buildings.push(b);
     if (!bp.walkable) this.world.setBlocked(x, y, b.w, b.h, true);
     if (built && type === "stairs") this.world.setRamp(b);
@@ -828,6 +999,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       tier: this.tier,
       dug: [...this.dug],
       underObjects: [...this.under.objects.values()],
+      nextRaidDay: this.nextRaidDay,
     };
   }
 }

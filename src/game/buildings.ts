@@ -1,7 +1,7 @@
 import { type Bag, ITEM_LIST } from "./items";
 import type { TechId } from "./tech";
 
-export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine";
+export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine" | "stonewall" | "gate";
 
 export interface Blueprint {
   name: string;
@@ -25,6 +25,10 @@ export interface Blueprint {
   walkable?: boolean;
   /** Nombre d'étages maximal (1 = pas d'étage possible). */
   maxFloors?: number;
+  /** Durabilité (remparts) : les pillards peuvent l'abattre. */
+  hp?: number;
+  /** Porte : tes villageois passent, les ennemis non. */
+  gate?: boolean;
 }
 
 export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
@@ -33,7 +37,9 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
   hut: { name: "Cabane", desc: "Une maison avec un lit", w: 2, h: 2, cost: { wood: 24, stone: 8 }, workMs: 9000, texture: "b-hut", houses: 1 , maxFloors: 3 },
   hall: { name: "Hôtel de ville", desc: "Fait du camp un village : technologies, équipe plus grande", w: 3, h: 2, cost: { wood: 40, stone: 20 }, workMs: 15000, texture: "b-hall", storage: 50 , maxFloors: 2 },
   field: { name: "Champ", desc: "Produit 1 nourriture par heure (sauf en hiver)", w: 1, h: 1, cost: { wood: 8 }, workMs: 3000, texture: "b-field", tech: "agriculture", movable: true },
-  palisade: { name: "Palissade", desc: "Mur de bois : bloque le passage des loups", w: 1, h: 1, cost: { wood: 3 }, workMs: 1200, texture: "b-palisade", tech: "palisade", movable: true },
+  palisade: { name: "Palissade", desc: "Mur de bois (60 PV) : bloque loups et pillards", w: 1, h: 1, cost: { wood: 3 }, workMs: 1200, texture: "b-palisade", tech: "palisade", movable: true, hp: 60 },
+  stonewall: { name: "Mur de pierre", desc: "Rempart solide (160 PV)", w: 1, h: 1, cost: { stone: 6 }, workMs: 2500, texture: "b-stonewall", tech: "masonry", hp: 160 },
+  gate: { name: "Porte", desc: "Tes villageois passent, les ennemis non (100 PV)", w: 1, h: 1, cost: { wood: 8, stone: 2 }, workMs: 2500, texture: "b-gate", tech: "palisade", walkable: true, gate: true, hp: 100 },
   bigstock: { name: "Grand entrepôt", desc: "+400 places de stockage", w: 1, h: 1, cost: { wood: 30, stone: 10 }, workMs: 8000, texture: "b-bigstock", storage: 400, tech: "granary", movable: true , maxFloors: 2 },
   tower: { name: "Tour de guet", desc: "Tire sur les loups à 5 cases, éclaire un peu", w: 1, h: 1, cost: { wood: 20, stone: 15 }, workMs: 9000, texture: "b-tower", light: 2.5, tech: "watchtower", movable: true },
   mine: { name: "Entrée de mine", desc: "Descend au sous-sol : grottes, fer, or (et araignées)", w: 1, h: 1, cost: { wood: 15, stone: 5 }, workMs: 6000, texture: "b-mine", walkable: true },
@@ -41,7 +47,7 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
   stonehouse: { name: "Maison en pierre", desc: "Compte pour 2 maisons, avec un lit", w: 2, h: 2, cost: { wood: 20, stone: 30 }, workMs: 12000, texture: "b-stonehouse", houses: 2, tech: "masonry" , maxFloors: 3 },
 };
 
-export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "stairs", "mine", "field", "palisade", "bigstock", "tower", "stonehouse"];
+export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "stairs", "mine", "field", "palisade", "bigstock", "tower", "stonehouse", "stonewall", "gate"];
 
 export interface Building {
   id: number;
@@ -62,6 +68,8 @@ export interface Building {
   floors?: number;
   /** Un étage est en construction (le bâtiment reste utilisable). */
   upgrading?: boolean;
+  /** Durabilité actuelle (remparts). */
+  hp?: number;
   /** La caisse de départ. */
   starter?: boolean;
   /** Bâtiment d'un hameau indépendant (id du hameau) ; absent = au joueur. */
@@ -81,6 +89,16 @@ export function floorCost(b: Building): Bag {
 }
 
 export const floorsOf = (b: Building) => b.floors ?? 1;
+export const maxHp = (b: Building) => BLUEPRINTS[b.type].hp ?? 0;
+/** Coût d'une réparation : un quart du coût (au moins 1). */
+export function repairCost(b: Building): Bag {
+  const out: Bag = {};
+  for (const i of ITEM_LIST) {
+    const n = BLUEPRINTS[b.type].cost[i];
+    if (n) out[i] = Math.max(1, Math.ceil(n / 4));
+  }
+  return out;
+}
 export const canAddFloor = (b: Building) => b.built && !b.upgrading && floorsOf(b) < (BLUEPRINTS[b.type].maxFloors ?? 1);
 
 /** Texture selon le nombre d'étages. */
