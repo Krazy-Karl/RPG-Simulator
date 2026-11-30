@@ -1,14 +1,23 @@
 import Phaser from "phaser";
 import { MAP_H, MAP_W, TILE } from "../config";
+import { GameClock } from "../game/clock";
 import type { Point } from "../game/pathfinding";
-import { Villager } from "../game/Villager";
+import { type Order, Villager } from "../game/Villager";
 import { World } from "../game/world";
+
+const LONG_PRESS_MS = 350;
+const TAP_MAX_MOVE = 12;
 
 export class GameScene extends Phaser.Scene {
   private world!: World;
   private hero!: Villager;
+  private clock = new GameClock();
   private treeSprites = new Map<string, Phaser.GameObjects.Image>();
-  private marker!: Phaser.GameObjects.Rectangle;
+  /** Cadres jaunes sur les arbres dont la coupe est dans la file d'ordres. */
+  private queuedMarks = new Map<string, Phaser.GameObjects.Rectangle>();
+  private moveMarker!: Phaser.GameObjects.Rectangle;
+  private zoneBox!: Phaser.GameObjects.Rectangle;
+  private press: { x: number; y: number; since: number; zone: boolean; start: Point } | null = null;
 
   constructor() {
     super("game");
@@ -16,7 +25,10 @@ export class GameScene extends Phaser.Scene {
 
   create() {
     this.world = new World();
+    this.clock = new GameClock();
     this.registry.set("wood", 0);
+    this.registry.set("speed", 1);
+    this.registry.set("uiRects", []);
 
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
@@ -25,23 +37,33 @@ export class GameScene extends Phaser.Scene {
     }
     for (const k of this.world.trees) {
       const [x, y] = k.split(",").map(Number);
-      const img = this.add.image(x * TILE, y * TILE, "tree").setOrigin(0).setDepth(y + 1);
-      this.treeSprites.set(k, img);
+      this.treeSprites.set(k, this.add.image(x * TILE, y * TILE, "tree").setOrigin(0).setDepth(y + 1));
     }
 
-    this.marker = this.add
+    this.moveMarker = this.add
       .rectangle(0, 0, TILE, TILE)
       .setOrigin(0)
       .setStrokeStyle(2, 0xffffff, 0.9)
       .setDepth(50)
       .setVisible(false);
+    this.zoneBox = this.add
+      .rectangle(0, 0, TILE, TILE, 0xffe066, 0.25)
+      .setOrigin(0)
+      .setStrokeStyle(2, 0xffe066, 1)
+      .setDepth(60)
+      .setVisible(false);
 
-    this.hero = new Villager(this, this.world, this.world.spawn(), (tree, wood) => {
-      this.treeSprites.get(`${tree.x},${tree.y}`)?.destroy();
-      this.treeSprites.delete(`${tree.x},${tree.y}`);
-      this.registry.set("wood", (this.registry.get("wood") as number) + wood);
-      this.marker.setVisible(false);
-    });
+    this.hero = new Villager(
+      this,
+      this.world,
+      this.world.spawn(),
+      (tree, wood) => {
+        this.treeSprites.get(`${tree.x},${tree.y}`)?.destroy();
+        this.treeSprites.delete(`${tree.x},${tree.y}`);
+        this.registry.set("wood", (this.registry.get("wood") as number) + wood);
+      },
+      (order) => this.onOrderEnd(order),
+    );
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, MAP_W * TILE, MAP_H * TILE);
@@ -49,13 +71,20 @@ export class GameScene extends Phaser.Scene {
     this.fitZoom();
     this.scale.on("resize", () => this.fitZoom());
 
-    // Un "tap" = appui + relâchement sans trop bouger (compatible tactile et souris).
+    this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
+      if (this.overUI(p)) return;
+      this.press = { x: p.x, y: p.y, since: this.time.now, zone: false, start: this.worldTile(p) };
+    });
     this.input.on("pointerup", (p: Phaser.Input.Pointer) => {
-      if (p.getDistance() > 12) return;
-      this.onTap({
-        x: Math.floor(p.worldX / TILE),
-        y: Math.floor(p.worldY / TILE),
-      });
+      const press = this.press;
+      this.press = null;
+      if (!press) return;
+      if (press.zone) {
+        this.zoneBox.setVisible(false);
+        this.applyZone(press.start, this.worldTile(p));
+      } else if (p.getDistance() <= TAP_MAX_MOVE) {
+        this.onTap(this.worldTile(p));
+      }
     });
   }
 
@@ -64,28 +93,95 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setZoom(Math.max(1, Math.round(this.scale.height / (TILE * 10))));
   }
 
+  private worldTile(p: Phaser.Input.Pointer): Point {
+    const wp = p.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
+    return {
+      x: Phaser.Math.Clamp(Math.floor(wp.x / TILE), 0, MAP_W - 1),
+      y: Phaser.Math.Clamp(Math.floor(wp.y / TILE), 0, MAP_H - 1),
+    };
+  }
+
+  /** Les boutons de l'interface déclarent leur zone : on ignore les touches dessus. */
+  private overUI(p: Phaser.Input.Pointer) {
+    const rects = this.registry.get("uiRects") as { x: number; y: number; w: number; h: number }[];
+    return rects.some((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h);
+  }
+
   private onTap(tile: Point) {
-    if (!this.world.inBounds(tile)) return;
+    if (this.world.hasTree(tile)) {
+      this.queueChop(tile); // s'ajoute à la file
+    } else if (this.world.isWalkable(tile)) {
+      this.hero.clear(); // aller quelque part annule la file
+      this.hero.enqueue({ kind: "move", to: tile });
+      this.moveMarker.setPosition(tile.x * TILE, tile.y * TILE).setVisible(true);
+    }
+  }
 
-    const ok = this.world.hasTree(tile)
-      ? this.hero.give({ kind: "chop", tree: tile })
-      : this.hero.give({ kind: "move", to: tile });
+  private queueChop(tree: Point) {
+    const key = `${tree.x},${tree.y}`;
+    if (this.queuedMarks.has(key)) return;
+    this.hero.enqueue({ kind: "chop", tree });
+    this.queuedMarks.set(
+      key,
+      this.add
+        .rectangle(tree.x * TILE, tree.y * TILE, TILE, TILE)
+        .setOrigin(0)
+        .setStrokeStyle(2, 0xffe066, 1)
+        .setDepth(40),
+    );
+  }
 
-    if (ok) {
-      this.marker.setPosition(tile.x * TILE, tile.y * TILE).setVisible(true);
+  /** Ramassage rapide : tous les arbres de la zone sont ajoutés à la file, les plus proches d'abord. */
+  private applyZone(a: Point, b: Point) {
+    const [x0, x1] = [Math.min(a.x, b.x), Math.max(a.x, b.x)];
+    const [y0, y1] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+    const from = this.hero.tile;
+    const trees: Point[] = [];
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) if (this.world.hasTree({ x, y })) trees.push({ x, y });
+    }
+    const d = (p: Point) => Math.abs(p.x - from.x) + Math.abs(p.y - from.y);
+    trees.sort((p, q) => d(p) - d(q));
+    trees.forEach((t) => this.queueChop(t));
+  }
+
+  private onOrderEnd(order: Order) {
+    if (order.kind === "chop") {
+      const key = `${order.tree.x},${order.tree.y}`;
+      this.queuedMarks.get(key)?.destroy();
+      this.queuedMarks.delete(key);
     }
   }
 
   update(_time: number, delta: number) {
-    this.hero.update(delta);
-    this.hero.sprite.setDepth(this.hero.sprite.y / TILE + 1);
-    if (
-      this.marker.visible &&
-      !this.world.hasTree({ x: this.marker.x / TILE, y: this.marker.y / TILE }) &&
-      this.hero.tile.x === this.marker.x / TILE &&
-      this.hero.tile.y === this.marker.y / TILE
-    ) {
-      this.marker.setVisible(false);
+    const speed = this.registry.get("speed") as number; // 0 = pause, 1, 2 ou 3
+    const dt = delta * speed;
+
+    // Appui long : on passe en mode "zone"
+    const press = this.press;
+    if (press) {
+      const p = this.input.activePointer;
+      if (!press.zone && this.time.now - press.since > LONG_PRESS_MS && p.getDistance() <= TAP_MAX_MOVE * 2) {
+        press.zone = true;
+      }
+      if (press.zone) {
+        const cur = this.worldTile(p);
+        const x0 = Math.min(press.start.x, cur.x);
+        const y0 = Math.min(press.start.y, cur.y);
+        this.zoneBox
+          .setPosition(x0 * TILE, y0 * TILE)
+          .setSize((Math.abs(cur.x - press.start.x) + 1) * TILE, (Math.abs(cur.y - press.start.y) + 1) * TILE)
+          .setVisible(true);
+      }
     }
+
+    this.clock.advance(dt);
+    this.hero.update(dt);
+    this.hero.sprite.setDepth(this.hero.sprite.y / TILE + 1);
+    this.moveMarker.setVisible(this.hero.current?.kind === "move");
+
+    this.registry.set("timeLabel", this.clock.label());
+    this.registry.set("darkness", this.clock.darkness());
+    this.registry.set("queueLength", this.hero.queue.length + (this.hero.current ? 1 : 0));
   }
 }

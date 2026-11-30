@@ -13,7 +13,8 @@ Le joueur **ne contrôle pas directement** ses personnages : il leur donne des o
 
 | Sujet | Décision |
 |---|---|
-| Temps | Continu, cycle jour/nuit, boutons **pause / lecture** |
+| Temps | Continu, boutons **pause / x1 / x2 / x3**. **20 min réelles = 24 h de jeu** (1 s = 1,2 min de jeu) |
+| Saisons | 4 saisons de 7 jours. Jour de ~16 h en plein été, ~8 h en plein hiver, 12 h aux équinoxes |
 | Mort | Possible (faim, ennemis) |
 | Ambiance | Survie, **dangers la nuit** |
 | But | Aucun : bac à sable libre |
@@ -57,7 +58,7 @@ Le joueur **ne contrôle pas directement** ses personnages : il leur donne des o
 
 ## Feuille de route proposée
 
-1. **Fondations** : pause/lecture, cycle jour/nuit, file d'ordres, ramassage rapide par zone
+1. ✅ **Fondations** : pause/vitesses, cycle jour/nuit saisonnier, file d'ordres, ramassage rapide par zone
 2. **Inventaire** : slots par personnage, stock visible à l'écran, dépôt au stock
 3. **Construction** : menu de plans, première cabane, stockage
 4. **Besoins** : faim, énergie, malus, mort ; nourriture (baies, chasse)
@@ -69,6 +70,5 @@ Le joueur **ne contrôle pas directement** ses personnages : il leur donne des o
 ## Questions ouvertes
 
 - Nombre de slots par personnage et taille des piles (proposition : 8 slots, piles de 20).
-- Vitesse du temps : x1 / x2 / x3 en plus de la pause ?
 - Types d'ennemis de la nuit.
 - Taille et forme du monde (carte fixe, ou générée à chaque partie).
