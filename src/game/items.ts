@@ -28,13 +28,19 @@ export interface Slot {
 /** Inventaire d'un personnage : nombre d'emplacements limité, piles plafonnées. */
 export class Inventory {
   slots: (Slot | null)[];
+  /** Multiplicateur de taille des piles (talent Porteur). */
+  stackMul = 1;
 
   constructor(size = 8) {
     this.slots = Array.from({ length: size }, () => null);
   }
 
+  stack(item: Item) {
+    return Math.round(ITEMS[item].stack * this.stackMul);
+  }
+
   space(item: Item) {
-    const max = ITEMS[item].stack;
+    const max = this.stack(item);
     return this.slots.reduce((s, sl) => s + (sl === null ? max : sl.item === item ? max - sl.n : 0), 0);
   }
 
@@ -44,7 +50,7 @@ export class Inventory {
 
   /** Ajoute et renvoie ce qui n'a pas pu rentrer. */
   add(item: Item, n: number) {
-    const max = ITEMS[item].stack;
+    const max = this.stack(item);
     for (const sl of this.slots) {
       if (n <= 0) break;
       if (sl && sl.item === item && sl.n < max) {

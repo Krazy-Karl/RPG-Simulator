@@ -56,6 +56,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       }
       Object.assign(this.stock.items, save.stock);
       for (const vs of save.villagers) this.villagers.push(Villager.load(this, this.nextId++, vs));
+      if (!save.villagers[0]?.occupation) this.villagers[0].occupation = "wait";
       this.nextStrangerDay = save.nextStrangerDay ?? this.clock.day + 1;
       return;
     }
@@ -65,7 +66,9 @@ export class Colony extends Phaser.Events.EventEmitter {
     starter.storage = 100;
     starter.starter = true;
     this.stock.items.food = 6;
-    this.villagers.push(new Villager(this, this.nextId++, s, "Kael"));
+    const hero = new Villager(this, this.nextId++, s, "Kael");
+    hero.occupation = "wait"; // le héros attend tes ordres ; les recrues travaillent seules
+    this.villagers.push(hero);
     this.spawnStranger(); // un premier inconnu dès le début, pas trop loin
     this.nextStrangerDay = 3;
   }
@@ -80,6 +83,14 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.regrow();
     for (const v of this.villagers) v.update(dt);
     this.updateWolves(dt);
+    // Un inconnu ignoré trop longtemps finit par repartir
+    for (const v of [...this.villagers]) {
+      if (!v.recruited && this.clock.day - v.arrivedDay >= 7) {
+        this.villagers = this.villagers.filter((x) => x !== v);
+        this.emit("villager:left", v);
+        this.toast(`${v.name} est reparti, faute d'avoir trouvé sa place ici`);
+      }
+    }
     if (this.clock.day >= this.nextStrangerDay && this.clock.hour >= 7 && this.clock.hour < 17) {
       this.nextStrangerDay = this.clock.day + 3;
       if (this.villagers.filter((v) => !v.recruited).length < 3 && this.spawnStranger()) {
@@ -111,6 +122,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       if (!this.world.isWalkable(p)) continue;
       const v = new Villager(this, this.nextId++, p, free[Math.floor(Math.random() * free.length)]);
       v.recruited = false;
+      v.arrivedDay = this.clock.day;
       v.traits = rollTraits();
       v.trust = 10 + Math.floor(Math.random() * 15);
       v.tint = [0x9ad0ff, 0xffd27a, 0xc8a2ff, 0x9dffb0, 0xffa3c8][Math.floor(Math.random() * 5)];
@@ -145,6 +157,8 @@ export class Colony extends Phaser.Events.EventEmitter {
     }
     if (npc.trust < TRUST_TO_RECRUIT) return this.toast(`${npc.name} ne te fait pas encore assez confiance (${TRUST_TO_RECRUIT} % requis)`);
     npc.recruited = true;
+    npc.occupation = "free";
+    if (npc.sprite) npc.sprite.angle = 0;
     npc.hunger = 70;
     npc.energy = 80;
     npc.health = 100;
@@ -265,11 +279,27 @@ export class Colony extends Phaser.Events.EventEmitter {
     return true;
   }
 
-  completeBuilding(b: Building) {
+  completeBuilding(b: Building, thrifty = false) {
     b.built = true;
     b.delivered = {};
     this.emit("building:changed", b);
-    this.toast(`${BLUEPRINTS[b.type].name} terminé !`);
+    let refund = "";
+    if (thrifty) {
+      const back: Bag = {};
+      for (const [i, n] of Object.entries(BLUEPRINTS[b.type].cost)) back[i as keyof Bag] = Math.floor((n ?? 0) * 0.2);
+      this.stock.add(back);
+      refund = " (matériaux en partie récupérés)";
+    }
+    this.toast(`${BLUEPRINTS[b.type].name} terminé !${refund}`);
+  }
+
+  /** Éléments déjà visés par un ordre de récolte (pour que deux personnages ne se disputent pas le même arbre). */
+  claimedTargets() {
+    const out = new Set<string>();
+    for (const v of this.villagers) {
+      for (const o of [v.current, ...v.queue]) if (o?.kind === "harvest") out.add(key(o.at));
+    }
+    return out;
   }
 
   building(id: number) {

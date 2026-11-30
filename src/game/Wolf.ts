@@ -131,8 +131,10 @@ export class Wolf {
     this.sprite?.scene.time.delayedCall(120, () => this.sprite?.clearTint());
     if (this.hp <= 0) {
       this.dead = true;
-      const left = by.inv.add("food", MEAT);
-      this.colony.toast(`Loup abattu${left < MEAT ? ` : +${MEAT - left} viande` : ""}`);
+      const meat = MEAT + (by.has("hunter") ? 2 : 0);
+      const left = by.inv.add("food", meat);
+      by.gainXp("combat", 20);
+      this.colony.toast(`Loup abattu${left < meat ? ` : +${meat - left} viande` : ""}`);
       this.colony.removeWolf(this);
     }
   }

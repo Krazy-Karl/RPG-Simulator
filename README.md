@@ -29,6 +29,8 @@ Ouvre l'adresse affichée (sur téléphone : même Wi-Fi, utilise l'adresse « N
 - **Toucher un loup** : l'attaquer
 - **Toucher un inconnu** (nom en jaune) : discuter, offrir un cadeau, recruter
 - **Toucher un membre du village** ou son onglet : le sélectionner (c'est lui qui reçoit les ordres)
+- **Métier** : ce que fait le personnage sans ordre (travail autonome)
+- **Talents** : compétences gagnées en pratiquant et arbre de talents
 - **Construire** : choisir un plan, toucher le sol, valider
 - **❚❚ ▶ ▶▶ ▶▶▶** : pause et vitesses · **⚙** : nouvelle partie
 - `?seed=1234` dans l'adresse : rejouer un monde précis
@@ -49,6 +51,7 @@ src/
     Villager.ts        personnage : ordres, besoins, combat
     Wolf.ts            loup : chasse nocturne
     traits.ts          personnalités des PNJ, confiance
+    skills.ts          compétences, arbre de talents, métiers
     pathfinding.ts     recherche de chemin
   scenes/
     BootScene.ts       textures provisoires générées en code

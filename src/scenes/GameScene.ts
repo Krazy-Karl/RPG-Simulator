@@ -5,6 +5,7 @@ import { Colony, type ColonySave } from "../game/colony";
 import { bagToString } from "../game/items";
 import type { Point } from "../game/pathfinding";
 import type { Order, Villager } from "../game/Villager";
+import { type Occupation, occupationName, type PerkId } from "../game/skills";
 import type { Wolf } from "../game/Wolf";
 import { isHarvestable, key, type WorldObject } from "../game/world";
 
@@ -218,6 +219,12 @@ export class GameScene extends Phaser.Scene {
     c.on("toast", (msg: string) => this.game.events.emit("toast", msg));
     c.on("wolf:added", (w: Wolf) => w.attach(this));
     c.on("villager:added", (v: Villager) => this.addVillager(v));
+    c.on("villager:left", (v: Villager) => {
+      v.sprite?.destroy();
+      this.labels.get(v.id)?.destroy();
+      this.labels.delete(v.id);
+      this.game.events.emit("npc:close", v.id);
+    });
     c.on("villager:recruited", (v: Villager) => this.game.events.emit("npc:close", v.id));
     c.on("wolf:removed", (w: Wolf) => {
       if (!w.sprite) return;
@@ -258,6 +265,11 @@ export class GameScene extends Phaser.Scene {
         if (v) this.select(v);
       }],
       ["npc:do", (id: number, what: "chat" | "gift" | "recruit") => this.sel.enqueue({ kind: "talk", npc: id, what })],
+      ["hero:occupation", (occ: Occupation) => {
+        this.sel.occupation = occ;
+        this.game.events.emit("toast", `${this.sel.name} : ${occupationName(occ)}`);
+      }],
+      ["hero:perk", (perk: PerkId) => this.game.events.emit("toast", this.sel.buyPerk(perk))],
       ["game:new", () => this.newGame()],
     ];
     for (const [name, fn] of handlers) ev.on(name, fn);

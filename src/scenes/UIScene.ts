@@ -3,6 +3,7 @@ import { TILE } from "../config";
 import { BLUEPRINTS, BUILD_ORDER, type BuildingType } from "../game/buildings";
 import type { Colony } from "../game/colony";
 import { bagToString, ITEM_LIST, ITEMS, type Item } from "../game/items";
+import { BRANCHES, levelOf, MAX_LEVEL, OCCUPATIONS, occupationName, PERK_LIST, PERKS, type PerkId, SKILL_LIST, SKILLS, XP_PER_LEVEL } from "../game/skills";
 import { TRAITS, TRUST_TO_RECRUIT } from "../game/traits";
 import { HUNGRY, TIRED, type Villager } from "../game/Villager";
 import type { GameScene } from "./GameScene";
@@ -78,6 +79,15 @@ export class UIScene extends Phaser.Scene {
   private npcTrustText!: Text;
   private npcRecruit!: Text;
 
+  private occBtn!: Text;
+  private talentBtn!: Text;
+  private occMenu!: Phaser.GameObjects.Container;
+  private talents!: Phaser.GameObjects.Container;
+  private talentTitle!: Text;
+  private talentPoints!: Text;
+  private skillRows: { lvl: Text; fill: Rect }[] = [];
+  private perkCells: { id: PerkId; bg: Rect; name: Text; cost: Text }[] = [];
+
   private toastText!: Text;
   private toastTimer?: Phaser.Time.TimerEvent;
   private hint!: Text;
@@ -98,6 +108,8 @@ export class UIScene extends Phaser.Scene {
     this.menuRows = [];
     this.tabs = [];
     this.tabKey = "";
+    this.skillRows = [];
+    this.perkCells = [];
     this.npcId = null;
     this.confirmNew = false;
 
@@ -111,6 +123,8 @@ export class UIScene extends Phaser.Scene {
     this.createPlaceBar();
     this.createGearPanel();
     this.createNpcPanel();
+    this.createOccupationMenu();
+    this.createTalents();
 
     this.toastText = this.text(0, 0, "", 14).setOrigin(0.5, 0).setDepth(40).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
     this.hint = this.text(0, 0, "Touche un arbre, un rocher ou un buisson : il va le récolter\nAppui long + glisser : toute une zone · Glisser : déplacer la vue", 13)
@@ -151,8 +165,8 @@ export class UIScene extends Phaser.Scene {
     return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color }).setDepth(21);
   }
 
-  private panel(w: number, h: number): Rect {
-    return this.add.rectangle(0, 0, w, h, COL.panel, 0.85).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(15).setInteractive();
+  private panel(w: number, h: number, alpha = 0.85): Rect {
+    return this.add.rectangle(0, 0, w, h, COL.panel, alpha).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(15).setInteractive();
   }
 
   private button(label: string, onTap: () => void, size = 15): Text {
@@ -189,7 +203,7 @@ export class UIScene extends Phaser.Scene {
         fill: this.add.rectangle(0, 0, 74, 7, COL.good).setOrigin(0).setDepth(21),
       });
     }
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 11; i++) {
       this.slots.push({
         bg: this.add.rectangle(0, 0, SLOT, SLOT, 0x000000, 0.45).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(20),
         icon: this.add.image(0, 0, "icon-wood").setDepth(21).setVisible(false),
@@ -201,6 +215,8 @@ export class UIScene extends Phaser.Scene {
       this.button("Dormir", () => this.game.events.emit("hero:sleep"), 13),
       this.button("Annuler", () => this.game.events.emit("hero:cancel"), 13),
     ];
+    this.talentBtn = this.button("Talents", () => this.openTalents(), 13);
+    this.occBtn = this.button("Métier : Libre", () => this.toggleOccMenu(), 13);
   }
 
   private createActions() {
@@ -284,6 +300,101 @@ export class UIScene extends Phaser.Scene {
       .setDepth(50)
       .setVisible(false)
       .setSize(w, h);
+  }
+
+  private createOccupationMenu() {
+    const w = 300;
+    const rowH = 30;
+    const h = 44 + OCCUPATIONS.length * rowH + 6;
+    const bg = this.panel(w, h, 0.97);
+    const title = this.text(14, 12, "Sans ordre, il…", 15).setFontStyle("bold");
+    const close = this.button("✕", () => this.occMenu.setVisible(false), 13).setPosition(w - 38, 8);
+    const items: Phaser.GameObjects.GameObject[] = [bg, title, close];
+    OCCUPATIONS.forEach((o, i) => {
+      const y = 42 + i * rowH;
+      const row = this.add.rectangle(8, y, w - 16, rowH - 3, 0x1c2a21, 1).setOrigin(0).setInteractive({ useHandCursor: true });
+      row.on("pointerdown", () => {
+        this.occMenu.setVisible(false);
+        this.game.events.emit("hero:occupation", o.id);
+      });
+      items.push(row, this.text(16, y + 6, o.name, 13).setFontStyle("bold"), this.text(100, y + 7, o.desc, 11, COL.muted));
+    });
+    this.occMenu = this.add.container(0, 0, items).setDepth(55).setVisible(false).setSize(w, h);
+  }
+
+  private toggleOccMenu() {
+    this.occMenu.setVisible(!this.occMenu.visible);
+  }
+
+  /** Panneau des compétences (niveaux) et de l'arbre de talents. */
+  private createTalents() {
+    const left = 170;
+    const cellW = 104;
+    const cellH = 62;
+    const gx = 14 + left + 10;
+    const w = gx + BRANCHES.length * (cellW + 6) + 8;
+    const h = 46 + 22 + 3 * (cellH + 8) + 26;
+    const bg = this.panel(w, h, 0.97);
+    this.talentTitle = this.text(14, 12, "", 16).setFontStyle("bold");
+    this.talentPoints = this.text(0, 14, "", 13).setOrigin(1, 0);
+    const close = this.button("✕", () => this.talents.setVisible(false), 13).setPosition(w - 38, 8);
+    this.talentPoints.setPosition(w - 48, 15);
+    const items: Phaser.GameObjects.GameObject[] = [bg, this.talentTitle, this.talentPoints, close];
+
+    items.push(this.text(14, 48, "Compétences", 12, COL.muted));
+    SKILL_LIST.forEach((sk, i) => {
+      const y = 70 + i * 38;
+      const name = this.text(14, y, SKILLS[sk].name, 12);
+      const lvl = this.text(14 + left, y, "", 12).setOrigin(1, 0);
+      const barBg = this.add.rectangle(14, y + 19, left, 6, 0x000000, 0.6).setOrigin(0);
+      const fill = this.add.rectangle(14, y + 19, 0, 6, COL.good).setOrigin(0);
+      this.skillRows.push({ lvl, fill });
+      items.push(name, lvl, barBg, fill);
+    });
+    items.push(this.text(14, h - 22, "Progressent en pratiquant · 1 point de talent tous les 2 niveaux", 10, COL.muted));
+
+    BRANCHES.forEach((br, col) => {
+      const x = gx + col * (cellW + 6);
+      items.push(this.text(x + cellW / 2, 48, br.name, 12, COL.muted).setOrigin(0.5, 0));
+      for (const id of PERK_LIST.filter((p) => PERKS[p].branch === br.id)) {
+        const perk = PERKS[id];
+        const y = 70 + (perk.tier - 1) * (cellH + 8);
+        const cell = this.add.rectangle(x, y, cellW, cellH, 0x1c2a21, 1).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
+        cell.on("pointerdown", () => this.game.events.emit("hero:perk", id));
+        const name = this.text(x + 6, y + 5, perk.name, 11).setFontStyle("bold");
+        const desc = this.text(x + 6, y + 21, perk.desc, 10, COL.muted).setWordWrapWidth(cellW - 12).setLineSpacing(1);
+        const cost = this.text(x + cellW - 5, y + 5, `${perk.cost}`, 11).setOrigin(1, 0);
+        this.perkCells.push({ id, bg: cell, name, cost });
+        items.push(cell, name, desc, cost);
+        if (perk.tier > 1) items.push(this.add.rectangle(x + cellW / 2, y - 8, 2, 8, COL.edge).setOrigin(0.5, 0));
+      }
+    });
+    this.talents = this.add.container(0, 0, items).setDepth(60).setVisible(false).setSize(w, h);
+  }
+
+  private openTalents() {
+    this.occMenu.setVisible(false);
+    this.talents.setVisible(true);
+    this.layout();
+  }
+
+  private refreshTalents() {
+    const v = this.gs.sel;
+    this.talentTitle.setText(`Talents de ${v.name}`);
+    const pts = v.skillPoints;
+    this.talentPoints.setText(pts > 0 ? `${pts} point${pts > 1 ? "s" : ""} à dépenser` : "Aucun point").setColor(pts > 0 ? "#a8e39a" : COL.muted);
+    SKILL_LIST.forEach((sk, i) => {
+      const lvl = levelOf(v.xp[sk]);
+      const into = lvl >= MAX_LEVEL ? 1 : (v.xp[sk] % XP_PER_LEVEL) / XP_PER_LEVEL;
+      this.skillRows[i].lvl.setText(lvl >= MAX_LEVEL ? "niv. max" : `niv. ${lvl}`);
+      this.skillRows[i].fill.setSize(170 * into, 6);
+    });
+    for (const c of this.perkCells) {
+      const st = v.perkState(c.id);
+      c.bg.setFillStyle(st === "owned" ? 0x2f5d2c : st === "available" ? 0x2a3a26 : 0x151c17, 1).setStrokeStyle(st === "available" ? 2 : 1, st === "available" ? 0xe9c46a : COL.edge);
+      c.name.setColor(st === "locked" ? COL.muted : COL.text);
+      c.cost.setText(st === "owned" ? "✓" : `${PERKS[c.id].cost}`);
+    }
   }
 
   private openNpc(id: number) {
@@ -377,18 +488,18 @@ export class UIScene extends Phaser.Scene {
       b.bg.setPosition(x, cy + 58);
       b.fill.setPosition(x, cy + 58);
     });
-    this.slots.forEach((s, i) => {
-      const x = cx + 10 + i * (SLOT + 4);
-      const y = cy + 74;
-      s.bg.setPosition(x, y);
-      s.icon.setPosition(x + SLOT / 2, y + SLOT / 2 - 2);
-      s.n.setPosition(x + SLOT - 2, y + SLOT);
-    });
-    let by = cy;
-    for (const b of this.heroBtns) {
-      b.setPosition(cx + CARD_W + 6, by);
-      by += b.height + 6;
-    }
+    this.layoutSlots(this.gs.sel.inv.slots.length);
+    const bx = cx + CARD_W + 6;
+    const [eat, sleep, cancel] = this.heroBtns;
+    const rowH = eat.height + 6;
+    eat.setPosition(bx, cy);
+    sleep.setPosition(bx + eat.width + 4, cy);
+    cancel.setPosition(bx, cy + rowH);
+    this.talentBtn.setPosition(bx + cancel.width + 4, cy + rowH);
+    this.occBtn.setPosition(bx, cy + rowH * 2);
+    this.occMenu.setPosition(Math.min(bx, W - this.occMenu.width - 8), Math.max(8, H - this.occMenu.height - 8));
+    const sc = Math.min(1, (W - 16) / this.talents.width, (H - 16) / this.talents.height);
+    this.talents.setScale(sc).setPosition((W - this.talents.width * sc) / 2, (H - this.talents.height * sc) / 2);
 
     this.followBtn.setPosition(W - 8 - this.followBtn.width, H - 8 - this.followBtn.height);
     this.buildBtn.setPosition(this.followBtn.x - 6 - this.buildBtn.width, H - 8 - this.buildBtn.height);
@@ -399,6 +510,24 @@ export class UIScene extends Phaser.Scene {
     this.placeBar.setPosition((W - 360) / 2, 50);
     this.toastText.setPosition(W / 2, 50);
     this.hint.setPosition(W / 2, H * 0.36);
+  }
+
+  /** Emplacements d'inventaire : 8 normalement, 11 avec le talent Sac à dos (plus petits). */
+  private slotCount = 8;
+  private layoutSlots(n: number) {
+    this.slotCount = n;
+    const size = Math.min(SLOT, Math.floor((CARD_W - 20) / n) - 4);
+    const cx = this.cardBg.x;
+    const cy = this.cardBg.y;
+    this.slots.forEach((s, i) => {
+      const x = cx + 10 + i * (size + 4);
+      const y = cy + 74 + (SLOT - size);
+      const show = i < n;
+      s.bg.setPosition(x, y).setSize(size, size).setVisible(show);
+      s.icon.setPosition(x + size / 2, y + size / 2 - 2).setScale(size / SLOT);
+      s.n.setPosition(x + size - 1, y + size).setVisible(show);
+      if (!show) s.icon.setVisible(false);
+    });
   }
 
   // ---------- Rafraîchissement ----------
@@ -434,8 +563,10 @@ export class UIScene extends Phaser.Scene {
       const v = vals[i];
       b.fill.setSize(Math.max(0, 74 * (v / 100)), 7).setFillStyle(v < lows[i] * 0.6 ? COL.bad : v < lows[i] ? COL.warn : COL.good);
     });
+    if (hero.inv.slots.length !== this.slotCount) this.layoutSlots(hero.inv.slots.length);
     hero.inv.slots.forEach((sl, i) => {
       const s = this.slots[i];
+      if (!s) return;
       if (sl) {
         s.icon.setTexture(ITEMS[sl.item].icon).setVisible(true);
         s.n.setText(String(sl.n));
@@ -446,6 +577,11 @@ export class UIScene extends Phaser.Scene {
     });
     const n = hero.orderCount;
     this.ordersText.setText(n > 0 ? `${n} ordre${n > 1 ? "s" : ""} en file` : "");
+
+    this.occBtn.setText(`Métier : ${occupationName(hero.occupation)}`);
+    const pts = hero.skillPoints;
+    this.talentBtn.setText(pts > 0 ? `Talents (${pts})` : "Talents").setBackgroundColor(pts > 0 ? COL.btnOn : COL.btn);
+    if (this.talents.visible) this.refreshTalents();
 
     if (this.npcId !== null) {
       const v = c.villagerById(this.npcId);

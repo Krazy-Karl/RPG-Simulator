@@ -78,6 +78,7 @@ Décisions :
 4. ✅ **Besoins** : faim, énergie, santé ; malus (−30 % vitesse et travail) ; repas et sommeil automatiques ; mort et réapparition
 5. ✅ **Nuit dangereuse (première version)** : loups la nuit, combat automatique, le feu les tient à distance, la cabane protège, ils partent à l'aube
 6. ✅ **PNJ (première version)** : un inconnu au départ puis un tous les 3 jours (max 3), 2 traits chacun dont certains négatifs, confiance (discuter +8 une fois par jour, cadeau de 3 nourriture +15), recrutement à 60 %, plusieurs personnages contrôlables (onglets)
+6b. ✅ **Vie autonome et progression** : métiers (Libre, Bûcheron, Mineur, Cueilleur, Bâtisseur, Garde, Attente), compétences qui progressent en pratiquant, arbre de talents (4 branches × 3), inconnus qui dorment la nuit et repartent s'ils sont ignorés
 7. ✅ **Sauvegarde automatique** (toutes les 20 s et à la fermeture) · ⏳ vrais graphismes et sons
 8. Plus tard : blessures par membre, tower defense, biomes, factions, cuisine, agriculture
 
@@ -95,6 +96,11 @@ Décisions :
 | Loups | La nuit, 1 au début puis +1 tous les 2 jours (max 5). 30 PV, morsure 8, lâchent 2 viandes |
 | Combat | Automatique au contact (10 dégâts / 0,9 s). Toucher un loup = ordre d'attaque |
 | Traits | Travailleur / Paresseux · Sobre / Glouton · Costaud / Peureux · Vif / Lent (2 par PNJ, jamais opposés) |
+| Métiers | Sans ordre, chaque recrue travaille seule selon son métier (Libre = nourriture < 10, puis bois < 30, puis pierre < 15, et les chantiers). La nuit, seulement à la lumière d'un feu, sinon elle reste près du feu. Le héros est en « Attente » par défaut |
+| Paresseux | 35 % de chances de faire une pause de 15 s après un travail autonome |
+| Compétences | Bûcheronnage, Minage, Cueillette, Construction, Combat. +10 XP par récolte, +30 par chantier, +2 par coup, +20 par loup. 60 XP par niveau (max 10), +6 % d'efficacité par niveau |
+| Talents | 1 point au départ + 1 tous les 2 niveaux de compétence. Récolte : Gestes sûrs → Abondance → Sac à dos · Survie : Estomac solide → Bon dormeur → Increvable · Combat : Bagarreur → Peau dure → Chasseur · Construction : Habile → Porteur → Économe |
+| Inconnus | Dorment la nuit à leur campement, repartent après 7 jours sans recrutement |
 | Confiance | Départ 10-25 %. Discuter +8 (1×/jour), cadeau +15 (Glouton +24), recrutement à 60 % |
 
 ## Questions ouvertes

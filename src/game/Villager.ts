@@ -5,18 +5,19 @@ import { GAME_MIN_PER_REAL_SEC } from "./clock";
 import type { Colony } from "./colony";
 import { bagIsEmpty, bagToString, Inventory, ITEM_LIST, type Slot } from "./items";
 import { adjacentTo, findPath, type Point } from "./pathfinding";
+import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS } from "./skills";
 import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
-import { HARVEST, isHarvestable } from "./world";
+import { HARVEST, isHarvestable, key, type ObjType } from "./world";
 
 /** Ordres possibles. Le joueur en donne certains ; le personnage s'en donne d'autres (manger, dormir, déposer). */
 export type Order =
-  | { kind: "move"; to: Point }
-  | { kind: "harvest"; at: Point }
+  | { kind: "move"; to: Point; auto?: boolean }
+  | { kind: "harvest"; at: Point; auto?: boolean }
   | { kind: "deposit" }
-  | { kind: "build"; site: number }
+  | { kind: "build"; site: number; auto?: boolean }
   | { kind: "eat"; auto?: boolean }
   | { kind: "sleep"; auto?: boolean }
-  | { kind: "attack"; wolf: number }
+  | { kind: "attack"; wolf: number; auto?: boolean }
   | { kind: "talk"; npc: number; what: "chat" | "gift" | "recruit" };
 
 export interface VillagerSave {
@@ -35,6 +36,10 @@ export interface VillagerSave {
   home?: Point;
   lastChatDay?: number;
   tint?: number;
+  xp?: Partial<Record<SkillId, number>>;
+  perks?: PerkId[];
+  occupation?: Occupation;
+  arrivedDay?: number;
 }
 
 interface Action {
@@ -98,7 +103,17 @@ export class Villager {
   home: Point;
   lastChatDay = -1;
   tint = 0xffffff;
+  /** Expérience par compétence. */
+  xp: Record<SkillId, number> = { wood: 0, stone: 0, food: 0, build: 0, combat: 0 };
+  perks: PerkId[] = [];
+  occupation: Occupation = "free";
+  /** Jour d'arrivée (inconnus : ils repartent s'ils sont ignorés). */
+  arrivedDay = 0;
   private wanderCd = 0;
+  private autoCd = 0;
+  private restLeft = 0;
+  private elapsed = 0;
+  private badTargets = new Map<string, number>();
 
   constructor(
     readonly colony: Colony,
@@ -115,6 +130,61 @@ export class Villager {
     return this.traits.reduce((m, t) => m * (TRAITS[t][k] ?? 1), 1);
   }
 
+  has(p: PerkId) {
+    return this.perks.includes(p);
+  }
+
+  level(s: SkillId) {
+    return levelOf(this.xp[s]);
+  }
+
+  /** Bonus de vitesse/efficacité dû au niveau d'une compétence. */
+  skillMul(s: SkillId) {
+    return 1 + BONUS_PER_LEVEL * this.level(s);
+  }
+
+  get skillPoints() {
+    const earned = 1 + Math.floor(SKILL_LIST.reduce((n, s) => n + this.level(s), 0) / 2);
+    const spent = this.perks.reduce((n, p) => n + PERKS[p].cost, 0);
+    return earned - spent;
+  }
+
+  perkState(p: PerkId): "owned" | "available" | "locked" {
+    if (this.has(p)) return "owned";
+    const perk = PERKS[p];
+    if (perk.requires && !this.has(perk.requires)) return "locked";
+    return this.skillPoints >= perk.cost ? "available" : "locked";
+  }
+
+  /** Acheter un talent. Renvoie un message pour le joueur. */
+  buyPerk(p: PerkId): string {
+    const perk = PERKS[p];
+    if (this.has(p)) return `${this.name} a déjà ${perk.name}`;
+    if (perk.requires && !this.has(perk.requires)) return `Il faut d'abord ${PERKS[perk.requires].name}`;
+    if (this.skillPoints < perk.cost) return `Pas assez de points (${perk.cost} requis)`;
+    this.perks.push(p);
+    this.applyPerks();
+    return `${this.name} apprend ${perk.name} !`;
+  }
+
+  /** Effets permanents des talents sur l'inventaire. */
+  applyPerks() {
+    while (this.has("backpack") && this.inv.slots.length < 11) this.inv.slots.push(null);
+    this.inv.stackMul = this.has("carrier") ? 1.5 : 1;
+  }
+
+  gainXp(s: SkillId, n: number) {
+    if (!this.recruited) return;
+    const before = this.level(s);
+    const ptsBefore = this.skillPoints;
+    this.xp[s] += n;
+    const after = this.level(s);
+    if (after > before) {
+      const pts = this.skillPoints > ptsBefore ? " · +1 point de talent" : "";
+      this.colony.toast(`${this.name} : ${SKILLS[s].name} niveau ${after}${pts}`);
+    }
+  }
+
   get canRecruit() {
     return !this.recruited && this.trust >= TRUST_TO_RECRUIT;
   }
@@ -129,6 +199,11 @@ export class Villager {
     v.home = s.home ?? { x: s.x, y: s.y };
     v.lastChatDay = s.lastChatDay ?? -1;
     v.tint = s.tint ?? 0xffffff;
+    Object.assign(v.xp, s.xp ?? {});
+    v.perks = s.perks ?? [];
+    v.occupation = s.occupation ?? "free";
+    v.arrivedDay = s.arrivedDay ?? 0;
+    v.applyPerks();
     return v;
   }
 
@@ -149,6 +224,10 @@ export class Villager {
       home: this.home,
       lastChatDay: this.lastChatDay,
       tint: this.tint,
+      xp: { ...this.xp },
+      perks: [...this.perks],
+      occupation: this.occupation,
+      arrivedDay: this.arrivedDay,
     };
   }
 
@@ -188,7 +267,16 @@ export class Villager {
     }
     if (this.sleeping) return this.bed !== null ? "Dort dans la cabane" : "Dort à la belle étoile";
     const o = this.current;
-    if (!o) return "Attend des ordres";
+    if (!o) {
+      if (this.restLeft > 0) return "Fait une pause (paresseux)";
+      return this.occupation === "wait" ? "Attend des ordres" : `${occupationName(this.occupation)} · cherche du travail`;
+    }
+    const auto = "auto" in o && o.auto;
+    if (o.kind === "move" && auto) return this.colony.clock.isNight() ? "Reste près du feu" : "Flâne au camp";
+    return this.orderLabel(o) + (auto ? " (de lui-même)" : "");
+  }
+
+  private orderLabel(o: Order): string {
     switch (o.kind) {
       case "move":
         return "Se déplace";
@@ -217,6 +305,15 @@ export class Villager {
 
   enqueue(order: Order) {
     if (this.dead) return;
+    // Un ordre du joueur passe avant le travail que le personnage s'était donné
+    if (this.current && "auto" in this.current && this.current.auto) {
+      const o = this.current;
+      this.current = null;
+      this.resetMotion();
+      this.colony.emit("order:end", this, o);
+    }
+    this.queue = this.queue.filter((q) => !("auto" in q && q.auto));
+    this.restLeft = 0;
     this.queue.push(order);
   }
 
@@ -263,6 +360,7 @@ export class Villager {
 
   update(dt: number) {
     if (dt <= 0) return;
+    this.elapsed += dt;
     if (!this.recruited) return this.wander(dt);
     if (this.dead) {
       this.respawnLeft -= dt;
@@ -289,7 +387,9 @@ export class Villager {
       }
       if (this.fightCd <= 0) {
         this.fightCd = PUNCH_MS;
-        foe.hurt(Math.round(PUNCH * this.mul("damage")), this);
+        const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1);
+        this.gainXp("combat", 2);
+        foe.hurt(Math.round(dmg), this);
       }
       return;
     }
@@ -304,6 +404,7 @@ export class Villager {
     if (!this.current && !this.inv.isEmpty() && this.colony.stock.free() > 0 && this.colony.nearestStorage(this.tile)) {
       this.begin({ kind: "deposit" });
     }
+    if (!this.current) this.think(dt);
     if (!this.current) return;
 
     if (this.path.length > 0) return this.walk(dt);
@@ -321,9 +422,129 @@ export class Villager {
     }
   }
 
+  // ---------- Vie autonome (sans ordre) ----------
+
+  /** Sans ordre, le personnage se trouve du travail selon son métier, ou flâne au camp. */
+  private think(dt: number) {
+    if (this.restLeft > 0) {
+      this.restLeft -= dt;
+      return;
+    }
+    this.autoCd -= dt;
+    if (this.autoCd > 0 || this.occupation === "wait") return;
+    this.autoCd = 1500;
+    const job = this.pickJob();
+    if (job) {
+      if (this.begin(job)) return;
+      if (job.kind === "harvest") this.badTargets.set(key(job.at), this.elapsed + 60000);
+      if (job.kind === "build") this.badTargets.set(`b${job.site}`, this.elapsed + 30000);
+    }
+    this.idle();
+  }
+
+  private campCenter(): Point {
+    const s = this.colony.nearestStorage(this.tile);
+    return s ? { x: s.x, y: s.y } : this.colony.world.spawn;
+  }
+
+  private pickJob(): Order | null {
+    const c = this.colony;
+    const camp = this.campCenter();
+    const night = c.clock.isNight();
+    const occ = this.occupation;
+
+    if (occ === "guard") {
+      const wolf = c.wolves.find((w) => !w.dead && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 12);
+      if (wolf) return { kind: "attack", wolf: wolf.id, auto: true };
+    }
+    if (occ === "build" || occ === "free" || occ === "guard") {
+      const site = this.pickSite();
+      if (site) return { kind: "build", site: site.id, auto: true };
+    }
+    if (c.stock.free() <= 0 && !night) return null; // entrepôts pleins : rien à récolter
+
+    let type: ObjType | null = null;
+    if (occ === "wood") type = "tree";
+    else if (occ === "stone") type = "rock";
+    else if (occ === "food") type = "bush";
+    else if (occ === "free" || occ === "guard") {
+      const s = c.stock.items;
+      type = s.food < 10 ? "bush" : s.wood < 30 ? "tree" : s.stone < 15 ? "rock" : null;
+    }
+    if (!type) return null;
+    const target = this.findTarget(type, camp, night);
+    if (!target && type === "bush" && (occ === "free" || occ === "guard")) {
+      // Plus de baies : on se rabat sur le bois
+      const t2 = this.findTarget("tree", camp, night);
+      return t2 ? { kind: "harvest", at: t2, auto: true } : null;
+    }
+    return target ? { kind: "harvest", at: target, auto: true } : null;
+  }
+
+  /** Un chantier qu'on peut faire avancer (matériaux au stock ou déjà livrés), que personne d'autre ne fait. */
+  private pickSite() {
+    const c = this.colony;
+    const taken = new Set(c.villagers.filter((v) => v !== this && v.current?.kind === "build").map((v) => (v.current as { site: number }).site));
+    return c.buildings.find((b) => {
+      if (b.built || taken.has(b.id) || (this.badTargets.get(`b${b.id}`) ?? 0) > this.elapsed) return false;
+      const need = remaining(b);
+      return bagIsEmpty(need) || !bagIsEmpty(c.stock.subset(need));
+    });
+  }
+
+  /** Élément récoltable le plus proche (≤ 18 cases du camp), pas déjà visé ; la nuit, seulement à la lumière. */
+  private findTarget(type: ObjType, camp: Point, night: boolean): Point | null {
+    const c = this.colony;
+    const claimed = c.claimedTargets();
+    let best: Point | null = null;
+    let bd = Infinity;
+    for (const o of c.world.objects.values()) {
+      if (o.type !== type || !isHarvestable(o)) continue;
+      if (Math.abs(o.x - camp.x) + Math.abs(o.y - camp.y) > 18) continue;
+      const k = key(o);
+      if (claimed.has(k) || (this.badTargets.get(k) ?? 0) > this.elapsed) continue;
+      if (night && !c.inLight(o)) continue;
+      const d = Math.abs(o.x - this.tile.x) + Math.abs(o.y - this.tile.y);
+      if (d < bd) {
+        bd = d;
+        best = { x: o.x, y: o.y };
+      }
+    }
+    return best;
+  }
+
+  /** Rien à faire : flâner près du camp le jour, rester près du feu la nuit. */
+  private idle() {
+    const c = this.colony;
+    const w = c.world;
+    const fire = c.clock.isNight() ? c.lights()[0] : undefined;
+    const center = fire ? { x: fire.x, y: fire.y } : this.campCenter();
+    const dist = Math.abs(center.x - this.tile.x) + Math.abs(center.y - this.tile.y);
+    if (fire && dist <= 2) return;
+    if (!fire && dist <= 4 && Math.random() < 0.7) return;
+    for (let i = 0; i < 10; i++) {
+      const goal = { x: center.x + Math.round((Math.random() - 0.5) * (fire ? 4 : 6)), y: center.y + Math.round((Math.random() - 0.5) * (fire ? 4 : 6)) };
+      if (w.isWalkable(goal) && this.begin({ kind: "move", to: goal, auto: true })) {
+        this.autoCd = 4000 + Math.random() * 4000;
+        return;
+      }
+    }
+  }
+
   /** Un inconnu flâne autour de son campement. */
   private wander(dt: number) {
+    const night = this.colony.clock.isNight();
+    if (night && this.tile.x === this.home.x && this.tile.y === this.home.y && this.path.length === 0) {
+      if (this.sprite) this.sprite.angle = 90; // il dort à son campement
+      return;
+    }
+    if (this.sprite) this.sprite.angle = 0;
     if (this.path.length > 0) return this.walk(dt);
+    if (night) {
+      const w = this.colony.world;
+      this.path = findPath(this.tile, (p) => p.x === this.home.x && p.y === this.home.y, (q) => w.isWalkable(q)) ?? [];
+      return;
+    }
     this.wanderCd -= dt;
     if (this.wanderCd > 0) return;
     this.wanderCd = 4000 + Math.random() * 5000;
@@ -365,14 +586,14 @@ export class Villager {
 
   private tickNeeds(dt: number) {
     const sleepFactor = this.sleeping ? 0.5 : 1;
-    this.hunger = clamp(this.hunger - dt * HUNGER_PER_MS * sleepFactor * this.mul("hunger"));
+    this.hunger = clamp(this.hunger - dt * HUNGER_PER_MS * sleepFactor * this.mul("hunger") * (this.has("stomach") ? 0.8 : 1));
     if (this.sleeping) {
-      this.energy = clamp(this.energy + dt * (this.bed !== null ? SLEEP_BED_PER_MS : SLEEP_GROUND_PER_MS));
+      this.energy = clamp(this.energy + dt * (this.bed !== null ? SLEEP_BED_PER_MS : SLEEP_GROUND_PER_MS) * (this.has("sleeper") ? 1.3 : 1));
     } else {
-      this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy"));
+      this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy") * (this.has("tireless") ? 0.75 : 1));
     }
     if (this.hunger <= 0) this.health = clamp(this.health - dt * HEALTH_DRAIN_PER_MS);
-    else if (this.hunger > 50) this.health = clamp(this.health + dt * HEALTH_REGEN_PER_MS);
+    else if (this.hunger > 50) this.health = clamp(this.health + dt * HEALTH_REGEN_PER_MS * (this.has("tireless") ? 2 : 1));
 
     if (this.health <= 0) return this.die();
     if (this.energy <= 0 && !this.sleeping) {
@@ -428,7 +649,9 @@ export class Villager {
       case "harvest": {
         const obj = w.objectAt(o.at);
         if (!isHarvestable(obj)) return fail();
-        const h = HARVEST[obj!.type];
+        const base = HARVEST[obj!.type];
+        const skill = base.item as SkillId;
+        const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0), ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1)) };
         if (!this.inv.canAdd(h.item, h.n)) {
           // Inventaire plein : d'abord déposer, puis revenir
           if (!c.nearestStorage(this.tile) || c.stock.free() <= 0) {
@@ -447,6 +670,7 @@ export class Villager {
             if (isHarvestable(w.objectAt(o.at)) && this.inv.canAdd(h.item, h.n)) {
               this.inv.add(h.item, h.n);
               c.harvest(o.at);
+              this.gainXp(skill, 10);
             }
           },
         };
@@ -476,8 +700,17 @@ export class Villager {
         if (bagIsEmpty(need)) {
           this.phase = "work";
           if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return fail();
-          const ms = BLUEPRINTS[b.type].workMs;
-          this.action = { ms, left: ms, wobble: true, run: () => c.completeBuilding(b) };
+          const ms = BLUEPRINTS[b.type].workMs / (this.skillMul("build") * (this.has("handy") ? 1.3 : 1));
+          this.action = {
+            ms,
+            left: ms,
+            wobble: true,
+            run: () => {
+              if (b.built) return;
+              c.completeBuilding(b, this.has("thrifty"));
+              this.gainXp("build", 30);
+            },
+          };
           return true;
         }
         const carried = this.inv.subset(need);
@@ -610,6 +843,9 @@ export class Villager {
 
   private finish() {
     const done = this.current;
+    if (done && "auto" in done && done.auto && done.kind !== "move" && this.traits.includes("lazy") && Math.random() < 0.35) {
+      this.restLeft = 15000;
+    }
     this.current = null;
     this.releaseBed();
     this.resetMotion();
@@ -619,7 +855,7 @@ export class Villager {
   /** Dégâts (morsure…). Réveille un dormeur à la belle étoile. */
   hurt(n: number, cause: "faim" | "loup") {
     if (this.dead) return;
-    this.health = clamp(this.health - n);
+    this.health = clamp(this.health - n * (this.has("thickskin") ? 0.7 : 1));
     if (this.sleeping && this.bed === null) this.wake();
     if (this.sprite) {
       this.sprite.setTint(0xff7070);
