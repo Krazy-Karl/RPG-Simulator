@@ -13,7 +13,7 @@ const LONG_PRESS_MS = 350;
 const TAP_MAX_MOVE = 12;
 const SAVE_KEY = "rpg-simulator-save-v1";
 const SAVE_EVERY_MS = 20000;
-const SEASON_TINT = [0xffffff, 0xfff8e0, 0xf2d9a6, 0xdfe9f4];
+const SEASON_TINT = [0xffffff, 0xfff6dc, 0xf4e2b8, 0xe2ecf6];
 
 type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan"; start: Point; lastX: number; lastY: number };
 
@@ -138,10 +138,14 @@ export class GameScene extends Phaser.Scene {
 
   private buildMap() {
     const w = this.colony.world;
-    const idx = { grass: 0, sand: 2, water: 3, rocky: 4 } as const;
-    const data = w.terrain.map((row, y) =>
-      row.map((t, x) => (t === "grass" ? (((x * 7 + y * 13) % 5 === 0) ? 1 : 0) : idx[t])),
-    );
+    const idx = { grass: 0, sand: 3, water: 4, rocky: 5 } as const;
+    // Herbe : surtout unie, parfois touffue ou fleurie (répartition pseudo-aléatoire)
+    const grass = (x: number, y: number) => {
+      const h = Math.imul(x * 73856093 ^ y * 19349663, 2654435761) >>> 0;
+      const r = (h % 1000) / 1000;
+      return r < 0.06 ? 2 : r < 0.2 ? 1 : 0;
+    };
+    const data = w.terrain.map((row, y) => row.map((t, x) => (t === "grass" ? grass(x, y) : idx[t])));
     const map = this.make.tilemap({ data, tileWidth: TILE, tileHeight: TILE });
     const ts = map.addTilesetImage("tiles", "tiles", TILE, TILE, 0, 0)!;
     this.layer = map.createLayer(0, ts, 0, 0)!;
@@ -157,8 +161,15 @@ export class GameScene extends Phaser.Scene {
     this.labels.set(v.id, label);
   }
 
+  /** Texture d'un objet : 3 variantes d'arbres, orange en automne. */
+  private objTexture(o: WorldObject) {
+    if (o.type === "bush") return o.berries ? "bush" : "bush-empty";
+    if (o.type === "tree") return `${this.colony.clock.season === 2 ? "treeA" : "tree"}${(o.x * 7 + o.y * 3) % 3}`;
+    return o.type;
+  }
+
   private addObjectSprite(o: WorldObject) {
-    const tex = o.type === "bush" ? (o.berries ? "bush" : "bush-empty") : o.type;
+    const tex = this.objTexture(o);
     const img = this.add.image(o.x * TILE, (o.y + 1) * TILE, tex).setOrigin(0, 1).setDepth(o.y + 0.9);
     this.objSprites.set(key(o), img);
   }
@@ -206,7 +217,7 @@ export class GameScene extends Phaser.Scene {
       this.objSprites.delete(k);
     });
     c.on("object:changed", (o: WorldObject) => {
-      this.objSprites.get(key(o))?.setTexture(o.type === "bush" ? (o.berries ? "bush" : "bush-empty") : o.type);
+      this.objSprites.get(key(o))?.setTexture(this.objTexture(o));
     });
     c.on("building:added", (b: Building) => this.addBuildingSprite(b));
     c.on("building:changed", (b: Building) => this.refreshBuilding(b));
@@ -464,6 +475,11 @@ export class GameScene extends Phaser.Scene {
     if (season !== this.season) {
       this.season = season;
       this.layer.setTint(SEASON_TINT[season]);
+      for (const [k, img] of this.objSprites) {
+        const o = this.colony.world.objects.get(k);
+        if (o?.type !== "tree") continue;
+        img.setTexture(this.objTexture(o)).setTint(season === 3 ? 0xe4eefa : 0xffffff);
+      }
     }
 
     this.saveTimer += delta;

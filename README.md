@@ -54,8 +54,14 @@ src/
     skills.ts          compétences, arbre de talents, métiers
     pathfinding.ts     recherche de chemin
   scenes/
-    BootScene.ts       textures provisoires générées en code
+    BootScene.ts       graphismes : tuiles Kenney (16 px affichées en 32 px) + éléments dessinés en code
     GameScene.ts       carte, caméra, touches, placement des bâtiments
     UIScene.ts         interface : stocks, heure, personnage, menus, nuit
+src/assets/kenney/     planches de tuiles Kenney et licences
 docs/GAME_DESIGN.md    vision, décisions, règles et feuille de route
 ```
+
+## Crédits
+
+Graphismes : packs **Tiny Town** et **Tiny Dungeon** de [Kenney](https://kenney.nl) (licence CC0, domaine public), récupérés sur [OpenGameArt](https://opengameart.org/users/kenney).
+Licences dans `src/assets/kenney/`. L'eau, le feu de camp, les rochers et les baies sont dessinés en code dans le même style.

@@ -36,6 +36,7 @@ export interface VillagerSave {
   home?: Point;
   lastChatDay?: number;
   tint?: number;
+  skin?: number;
   xp?: Partial<Record<SkillId, number>>;
   perks?: PerkId[];
   occupation?: Occupation;
@@ -103,6 +104,8 @@ export class Villager {
   home: Point;
   lastChatDay = -1;
   tint = 0xffffff;
+  /** Apparence (numéro de personnage dans Tiny Dungeon) ; 0 = héros. */
+  skin = 0;
   /** Expérience par compétence. */
   xp: Record<SkillId, number> = { wood: 0, stone: 0, food: 0, build: 0, combat: 0 };
   perks: PerkId[] = [];
@@ -199,6 +202,8 @@ export class Villager {
     v.home = s.home ?? { x: s.x, y: s.y };
     v.lastChatDay = s.lastChatDay ?? -1;
     v.tint = s.tint ?? 0xffffff;
+    v.skin = s.skin ?? 0;
+    if (v.skin) v.tint = 0xffffff;
     Object.assign(v.xp, s.xp ?? {});
     v.perks = s.perks ?? [];
     v.occupation = s.occupation ?? "free";
@@ -224,6 +229,7 @@ export class Villager {
       home: this.home,
       lastChatDay: this.lastChatDay,
       tint: this.tint,
+      skin: this.skin,
       xp: { ...this.xp },
       perks: [...this.perks],
       occupation: this.occupation,
@@ -232,8 +238,12 @@ export class Villager {
   }
 
   attach(scene: Phaser.Scene) {
-    this.sprite = scene.add.sprite(px(this.tile.x), px(this.tile.y), this.dead ? "tomb" : "villager");
+    this.sprite = scene.add.sprite(px(this.tile.x), px(this.tile.y), this.dead ? "tomb" : this.texture);
     if (this.tint !== 0xffffff) this.sprite.setTint(this.tint);
+  }
+
+  get texture() {
+    return this.skin ? `char-${this.skin}` : "villager";
   }
 
   /** Malus : faim, fatigue et blessures ralentissent le personnage et son travail. */
@@ -886,7 +896,7 @@ export class Villager {
     this.energy = 70;
     this.health = 60;
     this.warnedNoFood = false;
-    this.sprite?.setTexture("villager").setPosition(px(this.tile.x), px(this.tile.y));
+    this.sprite?.setTexture(this.texture).setPosition(px(this.tile.x), px(this.tile.y));
     c.toast(`${this.name} est de retour au camp`);
   }
 }

@@ -5,6 +5,7 @@ import { type Bag, Stock } from "./items";
 import type { Point } from "./pathfinding";
 import { Villager, type VillagerSave } from "./Villager";
 import { Wolf } from "./Wolf";
+import { SKINS } from "./appearance";
 import { NAMES, rollTraits, TRAITS, TRUST_TO_RECRUIT } from "./traits";
 import { key, World, type WorldObject } from "./world";
 
@@ -125,7 +126,9 @@ export class Colony extends Phaser.Events.EventEmitter {
       v.arrivedDay = this.clock.day;
       v.traits = rollTraits();
       v.trust = 10 + Math.floor(Math.random() * 15);
-      v.tint = [0x9ad0ff, 0xffd27a, 0xc8a2ff, 0x9dffb0, 0xffa3c8][Math.floor(Math.random() * 5)];
+      const usedSkins = new Set(this.villagers.map((x) => x.skin));
+      const skins = SKINS.slice(1).filter((k) => !usedSkins.has(k));
+      v.skin = skins.length ? skins[Math.floor(Math.random() * skins.length)] : SKINS[1];
       this.villagers.push(v);
       this.emit("villager:added", v);
       return v;

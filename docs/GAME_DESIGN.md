@@ -79,7 +79,7 @@ Décisions :
 5. ✅ **Nuit dangereuse (première version)** : loups la nuit, combat automatique, le feu les tient à distance, la cabane protège, ils partent à l'aube
 6. ✅ **PNJ (première version)** : un inconnu au départ puis un tous les 3 jours (max 3), 2 traits chacun dont certains négatifs, confiance (discuter +8 une fois par jour, cadeau de 3 nourriture +15), recrutement à 60 %, plusieurs personnages contrôlables (onglets)
 6b. ✅ **Vie autonome et progression** : métiers (Libre, Bûcheron, Mineur, Cueilleur, Bâtisseur, Garde, Attente), compétences qui progressent en pratiquant, arbre de talents (4 branches × 3), inconnus qui dorment la nuit et repartent s'ils sont ignorés
-7. ✅ **Sauvegarde automatique** (toutes les 20 s et à la fermeture) · ⏳ vrais graphismes et sons
+7. ✅ **Sauvegarde automatique** (toutes les 20 s et à la fermeture) · ✅ graphismes Kenney (Tiny Town + Tiny Dungeon, CC0), arbres d'automne · ⏳ sons
 8. Plus tard : blessures par membre, tower defense, biomes, factions, cuisine, agriculture
 
 ## Règles actuelles (chiffres)
