@@ -16,6 +16,10 @@ const LONG_PRESS_MS = 350;
 const TAP_MAX_MOVE = 12;
 const SAVE_KEY = "rpg-simulator-save-v1";
 const SAVE_EVERY_MS = 20000;
+/** Limites du zoom (1 = une tuile de 32 px à l'écran). */
+export const ZOOM_MIN = 0.5;
+export const ZOOM_MAX = 3;
+const ZOOM_KEY = "rpg-zoom";
 const SEASON_TINT = [0xffffff, 0xfff6dc, 0xf4e2b8, 0xe2ecf6];
 
 type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan" | "ghost"; start: Point; lastX: number; lastY: number; grab?: Point };
@@ -34,6 +38,9 @@ export class GameScene extends Phaser.Scene {
   private ghost!: Phaser.GameObjects.Image;
   private ghostBox!: Phaser.GameObjects.Rectangle;
   private press: Press | null = null;
+  /** Zoom choisi par le joueur (pincer, molette, boutons), mémorisé. */
+  zoom = 0;
+  private pinchDist = 0;
   /** Personnage sélectionné : c'est lui qui reçoit les ordres. */
   selectedId = 0;
   private labels = new Map<number, Phaser.GameObjects.Text>();
@@ -326,9 +333,45 @@ export class GameScene extends Phaser.Scene {
     this.events.once("shutdown", () => this.scale.off("resize", this.fitZoom, this));
   }
 
-  /** Paysage : ~10 tuiles visibles en hauteur, zoom entier (pixel art net). */
+  /** Zoom minimal effectif : jamais plus petit que ce qu'il faut pour que la carte remplisse l'écran. */
+  zoomMin() {
+    return Math.max(ZOOM_MIN, this.scale.width / (MAP_W * TILE), this.scale.height / (MAP_H * TILE));
+  }
+
+  /** Zoom de départ : ~10 tuiles en hauteur, ou le dernier zoom choisi. */
   private fitZoom() {
-    this.cameras.main.setZoom(Math.max(1, Math.round(this.scale.height / (TILE * 10))));
+    if (!this.zoom) {
+      let saved = 0;
+      try {
+        saved = Number(localStorage.getItem(ZOOM_KEY)) || 0;
+      } catch {
+        /* rien */
+      }
+      this.zoom = saved || Math.max(1, Math.round(this.scale.height / (TILE * 10)));
+    }
+    this.setZoom(this.zoom, false);
+  }
+
+  /** Applique un zoom, borné entre le minimum et le maximum. */
+  setZoom(z: number, remember = true) {
+    const min = this.zoomMin();
+    const clamped = Phaser.Math.Clamp(z, min, ZOOM_MAX);
+    this.zoom = clamped;
+    this.cameras.main.setZoom(clamped);
+    if (remember) {
+      try {
+        localStorage.setItem(ZOOM_KEY, String(clamped));
+      } catch {
+        /* rien */
+      }
+    }
+    return clamped;
+  }
+
+  zoomBy(factor: number) {
+    const before = this.zoom;
+    const after = this.setZoom(before * factor);
+    if (after === before) this.game.events.emit("toast", factor > 1 ? "Zoom maximum" : "Zoom minimum");
   }
 
   // ---------- Commandes venant de l'interface ----------
@@ -356,6 +399,7 @@ export class GameScene extends Phaser.Scene {
       ["build:confirm", () => this.confirmPlacing()],
       ["build:cancel", () => this.stopPlacing()],
       ["cam:follow", () => this.select(this.sel)],
+      ["cam:zoom", (factor: number) => this.zoomBy(factor)],
       ["hero:eat", () => this.sel.interrupt({ kind: "eat" })],
       ["hero:sleep", () => this.sel.interrupt({ kind: "sleep" })],
       ["hero:cancel", () => this.sel.clear()],
@@ -449,6 +493,10 @@ export class GameScene extends Phaser.Scene {
           this.press.grab = { x: tile.x - pl.x, y: tile.y - pl.y };
         }
       }
+    });
+    this.input.on("wheel", (p: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
+      if (this.overUI(p) || dy === 0) return;
+      this.setZoom(this.zoom * (dy > 0 ? 1 / 1.12 : 1.12));
     });
     this.input.on("pointerup", (p: Phaser.Input.Pointer) => {
       const press = this.press;
@@ -558,6 +606,19 @@ export class GameScene extends Phaser.Scene {
     const speed = this.registry.get("speed") as number; // 0 = pause
     const dt = Math.min(delta, 100) * speed;
 
+    // Pincer à deux doigts : zoom (annule le toucher en cours)
+    const p1 = this.input.pointer1;
+    const p2 = this.input.pointer2;
+    if (p1?.isDown && p2?.isDown) {
+      const d = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
+      if (this.pinchDist > 0 && d > 0) this.setZoom(this.zoom * (d / this.pinchDist));
+      this.pinchDist = d;
+      this.press = null;
+      this.zoneBox.setVisible(false);
+    } else {
+      this.pinchDist = 0;
+    }
+
     const press = this.press;
     if (press) {
       const p = this.input.activePointer;
@@ -601,6 +662,8 @@ export class GameScene extends Phaser.Scene {
       const label = this.labels.get(v.id);
       label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(`${v.klass.symbol} ${v.recruited ? v.name : `${v.name} · ${v.trust} %`}`);
       label?.setColor(v.recruited ? "#ffffff" : "#ffe08a");
+      // Les noms gardent la même taille à l'écran, quel que soit le zoom
+      label?.setScale(1 / this.cameras.main.zoom).setY(sp.y - 15 - 2 / this.cameras.main.zoom);
     }
     const selSprite = this.sel.sprite;
     this.ring.setVisible(!!selSprite?.visible && this.colony.villagers.filter((v) => v.recruited).length > 1);

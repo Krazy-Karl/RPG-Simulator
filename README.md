@@ -25,7 +25,8 @@ Au lancement : **choisis la classe de ton héros** (Guerrier, Rôdeur, Mage, Dru
 
 - **Toucher un arbre, un rocher ou un buisson** : il est ajouté à la file d'ordres
 - **Appui long + glisser** : tout ce qui est récoltable dans la zone
-- **Glisser** : déplacer la vue (◎ pour recentrer, ou toucher la carte du personnage)
+- **Glisser** : déplacer la vue (◎ pour recentrer)
+- **Zoom** : pincer à deux doigts, molette de la souris, ou boutons − / + (de 0,5× à 3×, mémorisé)
 - **Toucher le sol** : aller là (annule la file)
 - **Toucher un bâtiment** : chantier → construire ; entrepôt → déposer ; cabane → dormir
 - **Toucher un loup** : l'attaquer

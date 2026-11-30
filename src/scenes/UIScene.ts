@@ -69,6 +69,8 @@ export class UIScene extends Phaser.Scene {
   private buildBtn!: Text;
   private villageBtn!: Text;
   private followBtn!: Text;
+  private zoomOut!: Text;
+  private zoomIn!: Text;
   private ordersText!: Text;
 
   // Fenêtres
@@ -143,7 +145,7 @@ export class UIScene extends Phaser.Scene {
     this.createTalents();
 
     this.toastText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setDepth(90).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
-    this.hint = this.text(0, 0, "Touche un arbre, un rocher, un buisson : il le récolte · Appui long + glisser : une zone\nGlisser : déplacer la vue · Touche ton personnage : sa fiche · 👁 : masquer l'interface", 12)
+    this.hint = this.text(0, 0, "Touche un arbre, un rocher, un buisson : il le récolte · Appui long + glisser : une zone\nGlisser : déplacer la vue · Pincer ou − / + : zoom · Touche ton personnage : sa fiche · 👁 : masquer l'interface", 12)
       .setOrigin(0.5)
       .setAlign("center")
       .setBackgroundColor("#000000aa")
@@ -248,12 +250,14 @@ export class UIScene extends Phaser.Scene {
     this.buildBtn = this.button("Construire", () => this.openMenu(), 14);
     this.villageBtn = this.button("Village", () => this.openModal(this.village), 14);
     this.followBtn = this.button("◎", () => this.game.events.emit("cam:follow"), 14);
+    this.zoomOut = this.button("−", () => this.game.events.emit("cam:zoom", 1 / 1.25), 14);
+    this.zoomIn = this.button("+", () => this.game.events.emit("cam:zoom", 1.25), 14);
     this.ordersText = this.text(0, 0, "", 11, COL.muted).setOrigin(1, 1);
 
     this.hud = [
       this.stockBg, ...this.stockIcons, ...this.stockTexts, this.capText, this.clockText, this.gearBtn,
       this.chipBg, this.chipFace, this.chipName, this.chipStatus, ...this.chipBars.flatMap((b) => [b.bg, b.fill]),
-      this.buildBtn, this.villageBtn, this.followBtn, this.ordersText,
+      this.buildBtn, this.villageBtn, this.followBtn, this.zoomOut, this.zoomIn, this.ordersText,
     ];
   }
 
@@ -789,7 +793,9 @@ export class UIScene extends Phaser.Scene {
     });
 
     this.followBtn.setPosition(W - 8 - this.followBtn.width, H - 8 - this.followBtn.height);
-    this.villageBtn.setPosition(this.followBtn.x - 5 - this.villageBtn.width, this.followBtn.y);
+    this.zoomIn.setPosition(this.followBtn.x - 3 - this.zoomIn.width, this.followBtn.y);
+    this.zoomOut.setPosition(this.zoomIn.x - 3 - this.zoomOut.width, this.followBtn.y);
+    this.villageBtn.setPosition(this.zoomOut.x - 5 - this.villageBtn.width, this.followBtn.y);
     this.buildBtn.setPosition(this.villageBtn.x - 5 - this.buildBtn.width, this.followBtn.y);
     this.ordersText.setPosition(W - 10, this.followBtn.y - 5);
 
@@ -853,7 +859,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Les boutons du bas à droite changent de largeur (texte du village) : on les recale. */
   private layoutRight() {
-    this.villageBtn.setPosition(this.followBtn.x - 5 - this.villageBtn.width, this.followBtn.y);
+    this.villageBtn.setPosition(this.zoomOut.x - 5 - this.villageBtn.width, this.followBtn.y);
     this.buildBtn.setPosition(this.villageBtn.x - 5 - this.buildBtn.width, this.followBtn.y);
   }
 

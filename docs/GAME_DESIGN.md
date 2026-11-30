@@ -81,7 +81,7 @@ Décisions :
 6b. ✅ **Vie autonome et progression** : métiers (Libre, Bûcheron, Mineur, Cueilleur, Bâtisseur, Garde, Attente), compétences qui progressent en pratiquant, arbre de talents (4 branches × 3), inconnus qui dorment la nuit et repartent s'ils sont ignorés
 6c. ✅ **Monde vivant et classes** : écran de création (classe du héros, vitesse d'évolution), hameaux indépendants, tanières de loups, repousse des forêts, 6 classes fantastiques
 6d. ✅ **Village et technologies** : rangs (Campement → Village → Bourg → Ville) avec conditions et taille d'équipe maximale, hôtel de ville, 8 technologies, nouveaux bâtiments (champ, palissade, grand entrepôt, tour de guet, maison en pierre), plans glissés-déposés, chantiers et bâtiments déplaçables, villages voisins qui progressent (rangs, habitants qui gagnent de l'expérience)
-6e. ✅ **Interface** : HUD compact masquable (👁), portraits de l'équipe, fiche de personnage complète, panneau du village, panneau contextuel des bâtiments
+6e. ✅ **Interface** : zoom borné (0,5× à 3×, jamais plus loin que la carte entière) au pincement, à la molette et aux boutons, HUD compact masquable (👁), portraits de l'équipe, fiche de personnage complète, panneau du village, panneau contextuel des bâtiments
 7. ✅ **Sauvegarde automatique** (toutes les 20 s et à la fermeture) · ✅ graphismes Kenney (Tiny Town + Tiny Dungeon, CC0), arbres d'automne · ⏳ sons
 8. Plus tard : blessures par membre, tower defense, biomes, factions, cuisine, agriculture
 
