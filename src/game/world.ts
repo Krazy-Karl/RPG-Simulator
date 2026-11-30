@@ -3,7 +3,7 @@ import type { Item } from "./items";
 import { fbm, mulberry32 } from "./noise";
 import { findPath, type Point } from "./pathfinding";
 
-export type Terrain = "grass" | "sand" | "water" | "rocky";
+export type Terrain = "grass" | "sand" | "water" | "rocky" | "mountain";
 export type ObjType = "tree" | "rock" | "bush";
 
 export interface WorldObject {
@@ -34,6 +34,10 @@ export class World {
   terrain: Terrain[][] = [];
   objects = new Map<string, WorldObject>();
   private blocked = new Uint8Array(MAP_W * MAP_H);
+  /** Hauteur de chaque case : 0 plaine, 1 plateau. On ne change de hauteur que par une rampe. */
+  height = new Uint8Array(MAP_W * MAP_H);
+  /** Rampes et escaliers : relient deux hauteurs. */
+  ramps = new Uint8Array(MAP_W * MAP_H);
   spawn: Point = { x: 0, y: 0 };
 
   constructor(readonly seed: number) {
@@ -47,7 +51,9 @@ export class World {
       for (let x = 0; x < MAP_W; x++) {
         const e = fbm(x / 16, y / 16, seed);
         mrow.push(fbm(x / 11 + 50, y / 11 + 50, seed + 7));
-        row.push(e < 0.34 ? "water" : e < 0.38 ? "sand" : e > 0.67 ? "rocky" : "grass");
+        // Plaine (eau, sable, herbe), plateau (herbe haute, rocaille), montagne (roche pleine, à creuser)
+        row.push(e < 0.34 ? "water" : e < 0.38 ? "sand" : e < 0.62 ? "grass" : e < 0.7 ? "rocky" : "mountain");
+        this.height[y * MAP_W + x] = e >= 0.55 ? 1 : 0;
       }
       this.terrain.push(row);
       moist.push(mrow);
@@ -70,6 +76,74 @@ export class World {
 
     this.spawn = this.findSpawn();
     this.prepareCamp(rand);
+    this.addRamps(rand);
+  }
+
+  // ---------- Relief ----------
+
+  heightAt(p: Point) {
+    return this.height[p.y * MAP_W + p.x];
+  }
+
+  isRamp(p: Point) {
+    return this.ramps[p.y * MAP_W + p.x] === 1;
+  }
+
+  setRamp(p: Point, v = true) {
+    this.ramps[p.y * MAP_W + p.x] = v ? 1 : 0;
+  }
+
+  /** Peut-on passer de a à b (cases voisines) ? Même hauteur, ou une rampe d'un côté. */
+  canStep = (a: Point, b: Point) => this.heightAt(a) === this.heightAt(b) || this.isRamp(a) || this.isRamp(b);
+
+  /** Différence de hauteur avec une case voisine (pour dessiner les falaises). Montagne = 2. */
+  level(p: Point) {
+    if (!this.inBounds(p)) return 0;
+    return this.terrain[p.y][p.x] === "mountain" ? 2 : this.heightAt(p);
+  }
+
+  /** Creuse la montagne : la case devient un sol de rocaille, à la hauteur de celui qui creuse. */
+  dig(p: Point, h: number) {
+    if (this.terrain[p.y][p.x] !== "mountain") return false;
+    this.terrain[p.y][p.x] = "rocky";
+    this.height[p.y * MAP_W + p.x] = h;
+    return true;
+  }
+
+  /** Rampes naturelles : chaque plateau est relié à la plaine par quelques passages. */
+  private addRamps(rand: () => number) {
+    const seen = new Uint8Array(MAP_W * MAP_H);
+    const walk = (p: Point) => this.inBounds(p) && this.terrain[p.y][p.x] !== "water" && this.terrain[p.y][p.x] !== "mountain";
+    for (let y = 0; y < MAP_H; y++) {
+      for (let x = 0; x < MAP_W; x++) {
+        const i = y * MAP_W + x;
+        if (seen[i] || this.height[i] !== 1 || !walk({ x, y })) continue;
+        // Une zone de plateau : on cherche ses bords qui touchent la plaine
+        const edges: Point[] = [];
+        const stack = [{ x, y }];
+        seen[i] = 1;
+        while (stack.length) {
+          const c = stack.pop()!;
+          let edge = false;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const n = { x: c.x + dx, y: c.y + dy };
+            if (!walk(n)) continue;
+            const ni = n.y * MAP_W + n.x;
+            if (this.height[ni] === 0) edge = true;
+            else if (!seen[ni]) {
+              seen[ni] = 1;
+              stack.push(n);
+            }
+          }
+          if (edge) edges.push(c);
+        }
+        const count = Math.max(1, Math.floor(edges.length / 22));
+        for (let k = 0; k < count && edges.length; k++) {
+          const e = edges.splice(Math.floor(rand() * edges.length), 1)[0];
+          this.setRamp(e);
+        }
+      }
+    }
   }
 
   private put(type: ObjType, x: number, y: number) {
@@ -84,7 +158,7 @@ export class World {
     let id = 0;
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
-        if (this.terrain[y][x] === "water" || comp[y * MAP_W + x] !== -1) continue;
+        if (this.terrain[y][x] === "water" || this.terrain[y][x] === "mountain" || comp[y * MAP_W + x] !== -1) continue;
         let size = 0;
         const stack = [y * MAP_W + x];
         comp[y * MAP_W + x] = id;
@@ -98,7 +172,7 @@ export class World {
             const ny = cy + dy;
             if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H) continue;
             const n = ny * MAP_W + nx;
-            if (comp[n] === -1 && this.terrain[ny][nx] !== "water") {
+            if (comp[n] === -1 && this.terrain[ny][nx] !== "water" && this.terrain[ny][nx] !== "mountain") {
               comp[n] = id;
               stack.push(n);
             }
@@ -115,7 +189,7 @@ export class World {
     let bestD = Infinity;
     for (let y = 4; y < MAP_H - 4; y++) {
       for (let x = 4; x < MAP_W - 4; x++) {
-        if (comp[y * MAP_W + x] !== best || this.terrain[y][x] !== "grass") continue;
+        if (comp[y * MAP_W + x] !== best || this.terrain[y][x] !== "grass" || this.height[y * MAP_W + x] !== 0) continue;
         // On évite de camper au bord de l'eau : pénalité si de l'eau est à moins de 5 cases
         let water = 0;
         for (let j = -5; j <= 5; j++) for (let i = -5; i <= 5; i++) if (this.terrain[y + j]?.[x + i] === "water") water++;
@@ -135,6 +209,10 @@ export class World {
     for (let y = s.y - 3; y <= s.y + 3; y++) {
       for (let x = s.x - 3; x <= s.x + 3; x++) {
         this.objects.delete(`${x},${y}`);
+        if (!this.inBounds({ x, y })) continue;
+        // Le camp est plat et dégagé
+        this.height[y * MAP_W + x] = 0;
+        if (this.terrain[y][x] === "mountain" || this.terrain[y][x] === "rocky") this.terrain[y][x] = "grass";
       }
     }
     const near = (type: ObjType) =>
@@ -146,7 +224,7 @@ export class World {
         const x = s.x + Math.round((rand() - 0.5) * 20);
         const y = s.y + Math.round((rand() - 0.5) * 20);
         if (Math.abs(x - s.x) <= 3 && Math.abs(y - s.y) <= 3) continue;
-        if (!this.inBounds({ x, y }) || this.terrain[y][x] === "water" || this.objects.has(`${x},${y}`)) continue;
+        if (!this.inBounds({ x, y }) || this.terrain[y][x] === "water" || this.terrain[y][x] === "mountain" || this.objects.has(`${x},${y}`)) continue;
         this.put(type, x, y);
         missing--;
       }
@@ -170,7 +248,9 @@ export class World {
   }
 
   isWalkable(p: Point) {
-    return this.inBounds(p) && this.terrain[p.y][p.x] !== "water" && !this.objects.has(key(p)) && !this.isBlocked(p);
+    if (!this.inBounds(p)) return false;
+    const t = this.terrain[p.y][p.x];
+    return t !== "water" && t !== "mountain" && !this.objects.has(key(p)) && !this.isBlocked(p);
   }
 
   /** La case praticable la plus proche de p (p compris). */

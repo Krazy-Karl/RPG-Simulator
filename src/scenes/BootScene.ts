@@ -54,9 +54,23 @@ export class BootScene extends Phaser.Scene {
     tex.refresh();
   }
 
-  /** Tuiles de terrain : 0 herbe, 1 herbe touffue, 2 herbe fleurie, 3 sable, 4 eau, 5 rocaille. */
+  /**
+   * Tuiles de terrain : 0-2 herbe (unie, touffue, fleurie), 3 sable, 4 eau, 5 rocaille, 6 montagne,
+   * 7-9 herbe de plateau, 10 rocaille de plateau (versions plus claires).
+   */
   private makeTiles() {
-    this.fromSheet("tiles", "town", [[0, 1, 2, 40, -1, 43]], TILE, (ctx, k) => {
+    this.fromSheet("tiles", "town", [[0, 1, 2, 40, -1, 43, -1, 0, 1, 2, 43]], TILE, (ctx, k) => {
+      // Plateau : même herbe, éclaircie
+      ctx.fillStyle = "rgba(255,255,230,0.16)";
+      ctx.fillRect(7 * TILE, 0, 4 * TILE, TILE);
+      // Montagne : roche pleine (pixel art)
+      const m = 6 * TILE;
+      ctx.fillStyle = "#6f7784";
+      ctx.fillRect(m, 0, TILE, TILE);
+      ctx.fillStyle = "#8b94a1";
+      for (const [x, y, w] of [[1, 1, 6], [9, 3, 5], [3, 8, 4], [11, 10, 4], [2, 13, 5]]) ctx.fillRect(m + x * k, y * k, w * k, k);
+      ctx.fillStyle = "#535a66";
+      for (const [x, y, w] of [[6, 5, 4], [1, 6, 2], [8, 12, 5], [13, 6, 2], [4, 15, 6]]) ctx.fillRect(m + x * k, y * k, w * k, k);
       // Eau (absente du pack) : dessinée en pixel art, même palette
       const x0 = 4 * TILE;
       ctx.fillStyle = "#4f8fd8";
@@ -87,6 +101,22 @@ export class BootScene extends Phaser.Scene {
     draw(g);
     g.generateTexture(key, w, h);
     g.destroy();
+  }
+
+  /** Dessin en pixel art 16×16 (une lettre = une couleur), agrandi à 32 px. */
+  private pixelArt(key: string, rows: string[], col: Record<string, string>, alpha = 1, size = TILE) {
+    const tex = this.textures.createCanvas(key, size, size)!;
+    const ctx = tex.getContext();
+    const k = size / 16;
+    ctx.globalAlpha = alpha;
+    rows.forEach((row, y) =>
+      [...row].forEach((c, x) => {
+        if (!col[c]) return;
+        ctx.fillStyle = col[c];
+        ctx.fillRect(x * k, y * k, k, k);
+      }),
+    );
+    tex.refresh();
   }
 
   /** Rocher en pixel art 16×16 (le pack n'en a pas), contour sombre comme les tuiles Kenney. */
@@ -142,7 +172,42 @@ export class BootScene extends Phaser.Scene {
     });
     for (const f of SKINS) this.fromSheet(`char-${f}`, "dungeon", [[f]]);
     this.fromSheet("villager", "dungeon", [[HERO_SKIN]]);
-    this.fromSheet("wolf", "dungeon", [[124]]);
+    this.pixelArt("wolf", [
+      "................",
+      "................",
+      "............o.o.",
+      "...........oGoGo",
+      "..........oGGGGo",
+      "..o......oGGGRGo",
+      ".oGo.....oGGGGGWo",
+      "..oGooooooGGGGoo.",
+      "...oGGGGGGGGGGo..",
+      "...oGGLLLLLLGGo..",
+      "...oGGGGGGGGGo...",
+      "...oGo.oGo.oGo...",
+      "...oGo.oGo.oGo...",
+      "...oo..oo..oo....",
+      "................",
+      "................",
+    ], { o: "#3e2d3c", G: "#7d828c", L: "#b9bdc4", R: "#e84a3c", W: "#e8e4dc" });
+    this.pixelArt("ramp", [
+      "................",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".osssssssssssso.",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".osssssssssssso.",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".osssssssssssso.",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".osssssssssssso.",
+      ".oooooooooooooo.",
+      "................",
+      "................",
+    ], { o: "#5a4636", H: "#c9a77c", s: "#9c7a55" }, 0.85);
     this.fromSheet("tomb", "dungeon", [[65]]);
     // Tanière (pixel art) : butte de terre, entrée sombre, ossements
     this.tex("den", 32, 32, (g) => {
@@ -168,6 +233,24 @@ export class BootScene extends Phaser.Scene {
       ctx.fillRect(47 * k, 63 * k, 2 * k, 7 * k);
     });
     this.fromSheet("b-stonehouse", "town", [[48, 50], [60, 62], [77, 89]]);
+    this.pixelArt("b-stairs", [
+      "................",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".ossssssssssss o",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".osssssssssssso.",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".osssssssssssso.",
+      ".oooooooooooooo.",
+      ".oHHHHHHHHHHHHo.",
+      ".osssssssssssso.",
+      ".oooooooooooooo.",
+      "................",
+      "................",
+    ], { o: "#3e2d3c", H: "#c3cbd4", s: "#8d97a3" });
     this.fromSheet("b-palisade", "town", [[81]]);
     this.fromSheet("b-bigstock", "dungeon", [[90]]);
     this.fromSheet("b-tower", "dungeon", [[6], [18]], TILE, (ctx, k) => {

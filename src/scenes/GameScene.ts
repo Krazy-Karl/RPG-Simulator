@@ -29,6 +29,8 @@ export class GameScene extends Phaser.Scene {
   /** Placement d'un bâtiment en cours (choisi dans le menu Construire). */
   placing: { type: BuildingType; x: number; y: number; valid: boolean; set: boolean; moveId?: number } | null = null;
   private layer!: Phaser.Tilemaps.TilemapLayer;
+  private relief!: Phaser.GameObjects.Graphics;
+  private rampSprites: Phaser.GameObjects.Image[] = [];
   private objSprites = new Map<string, Phaser.GameObjects.Image>();
   private bSprites = new Map<number, { img: Phaser.GameObjects.Image; bar: Phaser.GameObjects.Graphics; glow?: Phaser.GameObjects.Image }>();
   /** Cadres jaunes sur les éléments à récolter (ordres en file). */
@@ -84,6 +86,7 @@ export class GameScene extends Phaser.Scene {
     this.marks.clear();
     this.labels.clear();
     this.denSprites.clear();
+    this.rampSprites = [];
     this.placing = null;
     this.selectedId = this.colony.villagers[0].id;
     this.season = -1;
@@ -157,19 +160,68 @@ export class GameScene extends Phaser.Scene {
 
   // ---------- Affichage ----------
 
+  /** Index de tuile selon le terrain et la hauteur (plateau = version plus claire). */
+  private tileIndex(x: number, y: number) {
+    const w = this.colony.world;
+    const t = w.terrain[y][x];
+    const high = w.heightAt({ x, y }) === 1;
+    if (t === "grass") {
+      // Herbe : surtout unie, parfois touffue ou fleurie (répartition pseudo-aléatoire)
+      const h = Math.imul((x * 73856093) ^ (y * 19349663), 2654435761) >>> 0;
+      const r = (h % 1000) / 1000;
+      const v = r < 0.06 ? 2 : r < 0.2 ? 1 : 0;
+      return high ? 7 + v : v;
+    }
+    if (t === "rocky") return high ? 10 : 5;
+    return { sand: 3, water: 4, mountain: 6 }[t];
+  }
+
   private buildMap() {
     const w = this.colony.world;
-    const idx = { grass: 0, sand: 3, water: 4, rocky: 5 } as const;
-    // Herbe : surtout unie, parfois touffue ou fleurie (répartition pseudo-aléatoire)
-    const grass = (x: number, y: number) => {
-      const h = Math.imul(x * 73856093 ^ y * 19349663, 2654435761) >>> 0;
-      const r = (h % 1000) / 1000;
-      return r < 0.06 ? 2 : r < 0.2 ? 1 : 0;
-    };
-    const data = w.terrain.map((row, y) => row.map((t, x) => (t === "grass" ? grass(x, y) : idx[t])));
+    const data = w.terrain.map((row, y) => row.map((_t, x) => this.tileIndex(x, y)));
     const map = this.make.tilemap({ data, tileWidth: TILE, tileHeight: TILE });
     const ts = map.addTilesetImage("tiles", "tiles", TILE, TILE, 0, 0)!;
     this.layer = map.createLayer(0, ts, 0, 0)!;
+    this.relief = this.add.graphics().setDepth(0.5);
+    this.drawRelief();
+  }
+
+  /** Falaises (face sombre sous un plateau ou une montagne), ombres latérales, rampes. */
+  private drawRelief() {
+    const w = this.colony.world;
+    const g = this.relief;
+    g.clear();
+    for (const img of this.rampSprites) img.destroy();
+    this.rampSprites = [];
+    for (let y = 0; y < MAP_H; y++) {
+      for (let x = 0; x < MAP_W; x++) {
+        const p = { x, y };
+        const lv = w.level(p);
+        if (w.isRamp(p) && !this.colony.buildingAt(p)) {
+          this.rampSprites.push(this.add.image(x * TILE, y * TILE, "ramp").setOrigin(0).setDepth(0.6));
+        }
+        if (lv === 0) continue;
+        const ramp = w.isRamp(p);
+        const below = { x, y: y + 1 };
+        if (y + 1 < MAP_H && w.level(below) < lv && !(ramp || w.isRamp(below))) {
+          // Face de falaise en haut de la case du dessous
+          const hgt = lv - w.level(below) >= 2 ? 14 : 11;
+          const top = (y + 1) * TILE;
+          g.fillStyle(lv === 2 ? 0x5d6470 : 0x7a5f45, 1).fillRect(x * TILE, top, TILE, hgt);
+          g.fillStyle(lv === 2 ? 0x777f8c : 0x977a5a, 1).fillRect(x * TILE, top, TILE, 2);
+          g.fillStyle(0x3e2d3c, 1).fillRect(x * TILE, top + hgt - 2, TILE, 2);
+          g.fillStyle(0x3e2d3c, 0.35);
+          for (let i = 4; i < TILE; i += 9) g.fillRect(x * TILE + i, top + 3, 2, hgt - 5);
+        }
+        for (const dx of [-1, 1]) {
+          const side = { x: x + dx, y };
+          if (x + dx < 0 || x + dx >= MAP_W || w.level(side) >= lv || ramp || w.isRamp(side)) continue;
+          g.fillStyle(0x000000, 0.22).fillRect(dx < 0 ? x * TILE - 4 : (x + 1) * TILE, y * TILE, 4, TILE);
+        }
+        const above = { x, y: y - 1 };
+        if (y > 0 && w.level(above) < lv && !ramp) g.fillStyle(0xffffff, 0.18).fillRect(x * TILE, y * TILE, TILE, 2);
+      }
+    }
   }
 
   private addVillager(v: Villager) {
@@ -280,6 +332,12 @@ export class GameScene extends Phaser.Scene {
     });
     c.on("building:added", (b: Building) => this.addBuildingSprite(b));
     c.on("object:added", (o: WorldObject) => this.addObjectSprite(o));
+    c.on("terrain:changed", (p: Point) => {
+      this.layer.putTileAt(this.tileIndex(p.x, p.y), p.x, p.y);
+      this.marks.get(key(p))?.destroy();
+      this.marks.delete(key(p));
+      this.drawRelief();
+    });
     c.on("den:added", (d: Den) => this.addDenSprite(d));
     c.on("den:changed", (d: Den) => this.refreshDen(d));
     c.on("den:removed", (d: Den) => {
@@ -301,7 +359,7 @@ export class GameScene extends Phaser.Scene {
     });
     c.on("building:removed", (b: Building) => dropSprite(b));
     c.on("order:end", (_v: Villager, o: Order) => {
-      if (o.kind === "harvest") {
+      if (o.kind === "harvest" || o.kind === "dig") {
         this.marks.get(key(o.at))?.destroy();
         this.marks.delete(key(o.at));
       }
@@ -563,6 +621,7 @@ export class GameScene extends Phaser.Scene {
     }
     if (b) return this.game.events.emit("bld:open", b.id);
     if (isHarvestable(c.world.objectAt(tile))) return this.queueHarvest(tile);
+    if (c.world.terrain[tile.y][tile.x] === "mountain") return this.queueDig(tile);
     if (c.world.isWalkable(tile)) {
       sel.clear(); // aller quelque part annule la file
       sel.enqueue({ kind: "move", to: tile });
@@ -577,13 +636,20 @@ export class GameScene extends Phaser.Scene {
     this.marks.set(k, this.add.rectangle(p.x * TILE, p.y * TILE, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffe066, 1).setDepth(450));
   }
 
+  private queueDig(p: Point) {
+    const k = key(p);
+    if (this.marks.has(k)) return;
+    this.sel.enqueue({ kind: "dig", at: p });
+    this.marks.set(k, this.add.rectangle(p.x * TILE, p.y * TILE, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xff9f43, 1).setDepth(450));
+  }
+
   /** Ramassage rapide : tout ce qui est récoltable dans la zone, dans un ordre de parcours efficace. */
   private applyZone(a: Point, b: Point) {
     const w = this.colony.world;
     const todo: Point[] = [];
     for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) {
       for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) {
-        if (isHarvestable(w.objectAt({ x, y })) && !this.marks.has(`${x},${y}`)) todo.push({ x, y });
+        if ((isHarvestable(w.objectAt({ x, y })) || w.terrain[y][x] === "mountain") && !this.marks.has(`${x},${y}`)) todo.push({ x, y });
       }
     }
     let from = this.sel.tile;
@@ -598,7 +664,8 @@ export class GameScene extends Phaser.Scene {
         }
       });
       from = todo.splice(bi, 1)[0];
-      this.queueHarvest(from);
+      if (w.terrain[from.y][from.x] === "mountain") this.queueDig(from);
+      else this.queueHarvest(from);
     }
   }
 

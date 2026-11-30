@@ -21,7 +21,9 @@ export type Order =
   | { kind: "attack"; wolf: number; auto?: boolean }
   | { kind: "talk"; npc: number; what: "chat" | "gift" | "recruit" }
   /** Détruire une tanière : réservé aux ordres du joueur. */
-  | { kind: "raid"; den: number };
+  | { kind: "raid"; den: number }
+  /** Creuser une case de montagne (pierre). */
+  | { kind: "dig"; at: Point; auto?: boolean };
 
 export interface VillagerSave {
   name: string;
@@ -327,6 +329,8 @@ export class Villager {
         return "Attaque un loup";
       case "raid":
         return "Détruit une tanière";
+      case "dig":
+        return "Creuse la montagne";
       case "talk":
         return o.what === "gift" ? "Va offrir un cadeau" : o.what === "recruit" ? "Va proposer de rejoindre le village" : "Va discuter";
     }
@@ -411,7 +415,9 @@ export class Villager {
 
     // Un loup au contact : il se défend (combat automatique, l'ordre en cours attend)
     this.useAbility(dt);
-    const foe = this.colony.wolfNear(this.tile, this.klass.range ?? 1);
+    // Sur un plateau, les tireurs voient et tirent plus loin
+    const range = (this.klass.range ?? 1) + ((this.klass.range ?? 1) > 1 ? this.colony.world.heightAt(this.tile) : 0);
+    const foe = this.colony.wolfNear(this.tile, range);
     this.fighting = !!foe;
     if (foe) {
       this.fightCd -= dt * this.efficiency;
@@ -509,7 +515,7 @@ export class Villager {
     const job = this.pickJob();
     if (job) {
       if (this.begin(job)) return;
-      if (job.kind === "harvest") this.badTargets.set(key(job.at), this.elapsed + 60000);
+      if (job.kind === "harvest" || job.kind === "dig") this.badTargets.set(key(job.at), this.elapsed + 60000);
       if (job.kind === "build") this.badTargets.set(`b${job.site}`, this.elapsed + 30000);
     }
     this.idle();
@@ -546,12 +552,38 @@ export class Villager {
     }
     if (!type) return null;
     const target = this.findTarget(type, camp, night);
+    if (!target && type === "rock" && !night) {
+      const m = this.findMountain(camp);
+      return m ? { kind: "dig", at: m, auto: true } : null;
+    }
     if (!target && type === "bush" && (occ === "free" || occ === "guard")) {
       // Plus de baies : on se rabat sur le bois
       const t2 = this.findTarget("tree", camp, night);
       return t2 ? { kind: "harvest", at: t2, auto: true } : null;
     }
     return target ? { kind: "harvest", at: target, auto: true } : null;
+  }
+
+  /** Case de montagne à creuser près du camp, accessible depuis un sol praticable. */
+  private findMountain(camp: Point): Point | null {
+    const c = this.colony;
+    const w = c.world;
+    const claimed = c.claimedTargets();
+    let best: Point | null = null;
+    let bd = Infinity;
+    for (let y = Math.max(0, camp.y - 18); y <= Math.min(w.terrain.length - 1, camp.y + 18); y++) {
+      for (let x = Math.max(0, camp.x - 18); x <= Math.min(w.terrain[0].length - 1, camp.x + 18); x++) {
+        if (w.terrain[y][x] !== "mountain" || claimed.has(`${x},${y}`) || (this.badTargets.get(`${x},${y}`) ?? 0) > this.elapsed) continue;
+        const open = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.isWalkable({ x: x + dx, y: y + dy }));
+        if (!open) continue;
+        const d = Math.abs(x - this.tile.x) + Math.abs(y - this.tile.y);
+        if (d < bd) {
+          bd = d;
+          best = { x, y };
+        }
+      }
+    }
+    return best;
   }
 
   /** Un chantier qu'on peut faire avancer (matériaux au stock ou déjà livrés), que personne d'autre ne fait. */
@@ -616,7 +648,7 @@ export class Villager {
     if (this.path.length > 0) return this.walk(dt);
     if (night) {
       const w = this.colony.world;
-      this.path = findPath(this.tile, (p) => p.x === this.home.x && p.y === this.home.y, (q) => w.isWalkable(q)) ?? [];
+      this.path = findPath(this.tile, (p) => p.x === this.home.x && p.y === this.home.y, (q) => w.isWalkable(q), w.canStep) ?? [];
       return;
     }
     this.wanderCd -= dt;
@@ -624,12 +656,13 @@ export class Villager {
     this.wanderCd = 4000 + Math.random() * 5000;
     const w = this.colony.world;
     const goal = { x: this.home.x + Math.round((Math.random() - 0.5) * 6), y: this.home.y + Math.round((Math.random() - 0.5) * 6) };
-    if (w.isWalkable(goal)) this.path = findPath(this.tile, (p) => p.x === goal.x && p.y === goal.y, (q) => w.isWalkable(q))?.slice(0, 6) ?? [];
+    if (w.isWalkable(goal)) this.path = findPath(this.tile, (p) => p.x === goal.x && p.y === goal.y, (q) => w.isWalkable(q), w.canStep)?.slice(0, 6) ?? [];
   }
 
   private walk(dt: number) {
     const next = this.path[0];
-    if (!this.colony.world.isWalkable(next)) {
+    const w = this.colony.world;
+    if (!w.isWalkable(next) || !w.canStep(this.tile, next)) {
       // Le chemin est coupé (bâtiment posé…) : on recalcule
       const o = this.current!;
       this.current = null;
@@ -710,7 +743,7 @@ export class Villager {
       return false;
     };
     const go = (goal: (p: Point) => boolean) => {
-      const p = findPath(this.tile, goal, (q) => w.isWalkable(q));
+      const p = findPath(this.tile, goal, (q) => w.isWalkable(q), w.canStep);
       if (!p) return false;
       this.path = p;
       return true;
@@ -867,6 +900,29 @@ export class Villager {
           left: 100,
           run: () => {
             if (c.wolf(o.wolf)) this.queue.unshift(o);
+          },
+        };
+        return true;
+      }
+
+      case "dig": {
+        if (w.terrain[o.at.y]?.[o.at.x] !== "mountain") return fail();
+        if (!this.inv.canAdd("stone", 3)) {
+          if (!c.nearestStorage(this.tile) || c.stock.free() <= 0) return fail();
+          this.queue.unshift(o);
+          return this.begin({ kind: "deposit" });
+        }
+        if (!go(adjacentTo(o.at.x, o.at.y))) return fail();
+        const ms = 3200 / (this.skillMul("stone") * (this.cls === "artisan" ? 1.3 : 1) * (c.has("iron_tools") ? 1.2 : 1));
+        this.action = {
+          ms,
+          left: ms,
+          wobble: true,
+          run: () => {
+            if (c.dig(o.at, w.heightAt(this.tile))) {
+              this.inv.add("stone", 3);
+              this.gainXp("stone", 12);
+            }
           },
         };
         return true;

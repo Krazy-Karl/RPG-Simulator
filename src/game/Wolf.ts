@@ -74,14 +74,14 @@ export class Wolf {
       this.repath -= dt;
       if (this.repath <= 0 || this.path.length === 0) {
         this.repath = 500;
-        this.path = findPath(this.tile, adjacentTo(target.tile.x, target.tile.y), this.walkable) ?? [];
+        this.path = findPath(this.tile, adjacentTo(target.tile.x, target.tile.y), this.walkable, this.colony.world.canStep) ?? [];
       }
     } else {
       this.wanderCd -= dt;
       if (this.wanderCd <= 0 && this.path.length === 0) {
         this.wanderCd = 2500 + Math.random() * 3000;
         const goal = { x: this.tile.x + Math.round((Math.random() - 0.5) * 8), y: this.tile.y + Math.round((Math.random() - 0.5) * 8) };
-        if (this.walkable(goal)) this.path = findPath(this.tile, (p) => p.x === goal.x && p.y === goal.y, this.walkable)?.slice(0, 8) ?? [];
+        if (this.walkable(goal)) this.path = findPath(this.tile, (p) => p.x === goal.x && p.y === goal.y, this.walkable, this.colony.world.canStep)?.slice(0, 8) ?? [];
       }
     }
     this.walk(dt);
@@ -91,7 +91,7 @@ export class Wolf {
   private walk(dt: number) {
     const next = this.path[0];
     if (!next) return;
-    if (!this.walkable(next)) {
+    if (!this.walkable(next) || !this.colony.world.canStep(this.tile, next)) {
       this.path = [];
       return;
     }

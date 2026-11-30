@@ -21,6 +21,8 @@ export function findPath(
   start: Point,
   isGoal: (p: Point) => boolean,
   isWalkable: (p: Point) => boolean,
+  /** Passage autorisé entre deux cases voisines (relief : falaises, rampes). */
+  canStep?: (a: Point, b: Point) => boolean,
 ): Point[] | null {
   const W = MAP_W;
   const prev = new Int32Array(W * MAP_H).fill(-2);
@@ -46,6 +48,7 @@ export function findPath(
       if (nx < 0 || ny < 0 || nx >= W || ny >= MAP_H) continue;
       const n = ny * W + nx;
       if (prev[n] !== -2 || !isWalkable({ x: nx, y: ny })) continue;
+      if (canStep && !canStep({ x: cx, y: cy }, { x: nx, y: ny })) continue;
       prev[n] = c;
       queue[tail++] = n;
     }

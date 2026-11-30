@@ -31,6 +31,7 @@ export interface ColonySave {
   techs?: TechId[];
   research?: { id: TechId; left: number } | null;
   tier?: number;
+  dug?: { x: number; y: number; h: number }[];
 }
 
 export interface NewGameOptions {
@@ -64,6 +65,8 @@ export class Colony extends Phaser.Events.EventEmitter {
   techs: TechId[] = [];
   research: { id: TechId; left: number } | null = null;
   private fieldTimer = 0;
+  /** Cases de montagne creusées (le terrain est régénéré depuis la graine au chargement). */
+  dug: { x: number; y: number; h: number }[] = [];
   private towerCd = new Map<number, number>();
   /** Jour auquel le prochain inconnu apparaîtra. */
   nextStrangerDay = 0;
@@ -80,7 +83,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       for (const o of save.objects) if (o.type === "bush" && !o.berries) this.emptyBushes.add(key(o));
       for (const b of save.buildings) {
         this.buildings.push(b);
-        this.world.setBlocked(b.x, b.y, b.w, b.h, true);
+        if (!BLUEPRINTS[b.type].walkable) this.world.setBlocked(b.x, b.y, b.w, b.h, true);
+        if (b.type === "stairs" && b.built) this.world.setRamp(b);
         b.occupant = null;
         this.nextId = Math.max(this.nextId, b.id + 1);
       }
@@ -96,6 +100,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.techs = save.techs ?? [];
       this.research = save.research ?? null;
       this.tier = save.tier ?? 0;
+      this.dug = save.dug ?? [];
+      for (const d of this.dug) this.world.dig(d, d.h);
       for (const d of this.dens) {
         this.world.setBlocked(d.x, d.y, 1, 1, true);
         this.nextId = Math.max(this.nextId, d.id + 1);
@@ -426,17 +432,20 @@ export class Colony extends Phaser.Events.EventEmitter {
     const bp = BLUEPRINTS[type];
     const b: Building = { id: this.nextId++, type, x, y, w: bp.w, h: bp.h, built, delivered: {}, storage: bp.storage ?? 0, occupant: null };
     this.buildings.push(b);
-    this.world.setBlocked(x, y, b.w, b.h, true);
+    if (!bp.walkable) this.world.setBlocked(x, y, b.w, b.h, true);
+    if (built && type === "stairs") this.world.setRamp(b);
     this.emit("building:added", b);
     return b;
   }
 
   canPlace(type: BuildingType, x: number, y: number) {
     const { w, h } = BLUEPRINTS[type];
+    if (type === "stairs" && (!this.world.inBounds({ x, y }) || !this.stairsOk(x, y))) return false;
     for (let j = y; j < y + h; j++) {
       for (let i = x; i < x + w; i++) {
         const p = { x: i, y: j };
-        if (!this.world.inBounds(p) || this.world.terrain[j][i] === "water") return false;
+        if (!this.world.inBounds(p) || this.world.terrain[j][i] === "water" || this.world.terrain[j][i] === "mountain") return false;
+        if (this.world.heightAt(p) !== this.world.heightAt({ x, y })) return false; // tout le bâtiment sur la même hauteur
         if (this.world.objects.has(key(p)) || this.world.isBlocked(p)) return false;
         if (this.villagers.some((v) => !v.dead && v.tile.x === i && v.tile.y === j)) return false;
         if (this.wolves.some((w) => !w.dead && w.tile.x === i && w.tile.y === j)) return false;
@@ -447,6 +456,10 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   completeBuilding(b: Building, thrifty = false) {
     b.built = true;
+    if (b.type === "stairs") {
+      this.world.setRamp(b);
+      this.emit("terrain:changed", { x: b.x, y: b.y });
+    }
     if (b.type === "hall" && b.owner === undefined && this.tier < 1) {
       this.tier = 1;
       this.toast("Ton campement devient un village ! Technologies débloquées à l'hôtel de ville");
@@ -501,6 +514,24 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   /** Peut-on poser ce plan ? (technologie, conditions de l'hôtel de ville) */
+  /** Un escalier se pose au bord d'une falaise (une case voisine d'une autre hauteur). */
+  stairsOk(x: number, y: number) {
+    const w = this.world;
+    const h = w.heightAt({ x, y });
+    return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+      const n = { x: x + dx, y: y + dy };
+      return w.inBounds(n) && w.terrain[n.y][n.x] !== "water" && w.terrain[n.y][n.x] !== "mountain" && w.heightAt(n) !== h;
+    });
+  }
+
+  /** Creuser une case de montagne. */
+  dig(p: Point, h: number) {
+    if (!this.world.dig(p, h)) return false;
+    this.dug.push({ x: p.x, y: p.y, h });
+    this.emit("terrain:changed", p);
+    return true;
+  }
+
   canBuild(type: BuildingType): { ok: boolean; reason?: string } {
     const bp = BLUEPRINTS[type];
     if (bp.tech && !this.has(bp.tech)) return { ok: false, reason: `Technologie : ${TECHS[bp.tech].name}` };
@@ -573,7 +604,7 @@ export class Colony extends Phaser.Events.EventEmitter {
         this.towerCd.set(b.id, cd);
         continue;
       }
-      const wolf = this.wolfNear({ x: b.x, y: b.y }, 5);
+      const wolf = this.wolfNear({ x: b.x, y: b.y }, 5 + this.world.heightAt(b));
       if (!wolf) {
         this.towerCd.set(b.id, 300);
         continue;
@@ -588,9 +619,10 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   /** Déplace un chantier, ou un bâtiment déplaçable (il redevient un chantier, matériaux déjà sur place). */
   relocate(b: Building, x: number, y: number): boolean {
+    const blocks = !BLUEPRINTS[b.type].walkable;
     this.world.setBlocked(b.x, b.y, b.w, b.h, false);
     if (!this.canPlace(b.type, x, y)) {
-      this.world.setBlocked(b.x, b.y, b.w, b.h, true);
+      if (blocks) this.world.setBlocked(b.x, b.y, b.w, b.h, true);
       return false;
     }
     if (b.built) {
@@ -601,7 +633,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     }
     b.x = x;
     b.y = y;
-    this.world.setBlocked(x, y, b.w, b.h, true);
+    if (blocks) this.world.setBlocked(x, y, b.w, b.h, true);
     this.emit("building:moved", b);
     return true;
   }
@@ -637,7 +669,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   claimedTargets() {
     const out = new Set<string>();
     for (const v of this.villagers) {
-      for (const o of [v.current, ...v.queue]) if (o?.kind === "harvest") out.add(key(o.at));
+      for (const o of [v.current, ...v.queue]) if (o?.kind === "harvest" || o?.kind === "dig") out.add(key(o.at));
     }
     return out;
   }
@@ -699,6 +731,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       techs: [...this.techs],
       research: this.research ? { ...this.research } : null,
       tier: this.tier,
+      dug: [...this.dug],
     };
   }
 }
