@@ -1,6 +1,6 @@
 # RPG Simulator
 
-Jeu de simulation de village en vue du dessus (style Stardew Valley), pensé pour le **mobile**.
+Jeu de simulation de village en vue du dessus (style Stardew Valley), pensé pour le **mobile**, en **mode paysage**.
 
 Tu incarnes un personnage que tu **contrôles indirectement** : tu lui donnes des ordres (couper du bois, construire…),
 et il les exécute seul. En rencontrant d'autres personnages, tu gagneras leur confiance pour pouvoir leur donner des ordres aussi.

@@ -45,8 +45,9 @@ export class GameScene extends Phaser.Scene {
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, MAP_W * TILE, MAP_H * TILE);
-    cam.setZoom(2);
     cam.startFollow(this.hero.sprite, true, 0.1, 0.1);
+    this.fitZoom();
+    this.scale.on("resize", () => this.fitZoom());
 
     // Un "tap" = appui + relâchement sans trop bouger (compatible tactile et souris).
     this.input.on("pointerup", (p: Phaser.Input.Pointer) => {
@@ -56,6 +57,11 @@ export class GameScene extends Phaser.Scene {
         y: Math.floor(p.worldY / TILE),
       });
     });
+  }
+
+  /** Paysage : on vise ~10 tuiles visibles en hauteur, avec un zoom entier (pixel art net). */
+  private fitZoom() {
+    this.cameras.main.setZoom(Math.max(1, Math.round(this.scale.height / (TILE * 10))));
   }
 
   private onTap(tile: Point) {

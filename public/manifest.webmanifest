@@ -3,7 +3,7 @@
   "short_name": "RPG Sim",
   "start_url": "./",
   "display": "fullscreen",
-  "orientation": "portrait",
+  "orientation": "landscape",
   "background_color": "#1b2b1d",
   "theme_color": "#2e5d34",
   "icons": [
