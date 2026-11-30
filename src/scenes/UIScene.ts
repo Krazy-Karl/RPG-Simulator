@@ -1,84 +1,383 @@
 import Phaser from "phaser";
+import { TILE } from "../config";
+import { BLUEPRINTS, BUILD_ORDER, type BuildingType } from "../game/buildings";
+import type { Colony } from "../game/colony";
+import { bagToString, ITEM_LIST, ITEMS, type Item } from "../game/items";
+import { HUNGRY, TIRED } from "../game/Villager";
+import type { GameScene } from "./GameScene";
 
-const SPEEDS: { label: string; value: number }[] = [
-  { label: "⏸", value: 0 },
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const COL = {
+  panel: 0x101813,
+  edge: 0x34463a,
+  text: "#f1ede2",
+  muted: "#aab5a6",
+  good: 0x7cc36b,
+  warn: 0xe9a93c,
+  bad: 0xe0604c,
+  btn: "#243329",
+  btnOn: "#3f7f3a",
+};
+const SPEEDS = [
+  { label: "❚❚", value: 0 },
   { label: "▶", value: 1 },
   { label: "▶▶", value: 2 },
   { label: "▶▶▶", value: 3 },
 ];
+const CARD_W = 262;
+const CARD_H = 112;
+const SLOT = 26;
 
-/** Interface par-dessus le jeu : ressources, heure, vitesse, aide, et voile de nuit. */
+type Text = Phaser.GameObjects.Text;
+type Rect = Phaser.GameObjects.Rectangle;
+
+/** Interface par-dessus le jeu. Lit l'état de la partie à chaque image, envoie des commandes via game.events. */
 export class UIScene extends Phaser.Scene {
-  private night!: Phaser.GameObjects.Rectangle;
-  private wood!: Phaser.GameObjects.Text;
-  private queue!: Phaser.GameObjects.Text;
-  private time_!: Phaser.GameObjects.Text;
-  private hint!: Phaser.GameObjects.Text;
-  private buttons: Phaser.GameObjects.Text[] = [];
-  private game_!: Phaser.Scene;
+  private gs!: GameScene;
+  private colony!: Colony;
+  private night!: Phaser.GameObjects.RenderTexture;
+  private brush!: Phaser.GameObjects.Image;
+
+  private stockBg!: Rect;
+  private stockIcons: Phaser.GameObjects.Image[] = [];
+  private stockTexts: Text[] = [];
+  private capText!: Text;
+  private clockText!: Text;
+  private speedBtns: Text[] = [];
+  private gearBtn!: Text;
+
+  private cardBg!: Rect;
+  private nameText!: Text;
+  private statusText!: Text;
+  private bars: { label: Text; bg: Rect; fill: Rect }[] = [];
+  private slots: { bg: Rect; icon: Phaser.GameObjects.Image; n: Text }[] = [];
+  private heroBtns: Text[] = [];
+
+  private buildBtn!: Text;
+  private followBtn!: Text;
+  private ordersText!: Text;
+
+  private menu!: Phaser.GameObjects.Container;
+  private menuRows: { bg: Rect; cost: Text; type: BuildingType }[] = [];
+  private placeBar!: Phaser.GameObjects.Container;
+  private placeText!: Text;
+  private placeOk!: Text;
+  private gearPanel!: Phaser.GameObjects.Container;
+  private newGameBtn!: Text;
+  private confirmNew = false;
+
+  private toastText!: Text;
+  private toastTimer?: Phaser.Time.TimerEvent;
+  private hint!: Text;
 
   constructor() {
     super("ui");
   }
 
   create() {
-    this.game_ = this.scene.get("game");
-    const base = { fontFamily: "sans-serif", color: "#ffffff", backgroundColor: "#000000aa", padding: { x: 10, y: 6 } };
+    this.gs = this.scene.get("game") as GameScene;
+    this.colony = this.gs.colony;
+    this.stockIcons = [];
+    this.stockTexts = [];
+    this.speedBtns = [];
+    this.bars = [];
+    this.slots = [];
+    this.heroBtns = [];
+    this.menuRows = [];
+    this.confirmNew = false;
 
-    // Voile sombre : plus la nuit est noire, plus il est opaque (sous l'interface)
-    this.night = this.add.rectangle(0, 0, 10, 10, 0x0a1230, 0).setOrigin(0).setDepth(0);
+    this.night = this.add.renderTexture(0, 0, this.scale.width, this.scale.height).setOrigin(0).setDepth(0);
+    this.brush = this.make.image({ key: "light", add: false });
 
-    this.wood = this.add.text(12, 12, "", { ...base, fontSize: "18px" }).setDepth(10);
-    this.queue = this.add.text(12, 52, "", { ...base, fontSize: "14px" }).setDepth(10);
-    this.time_ = this.add.text(0, 12, "", { ...base, fontSize: "16px" }).setOrigin(0.5, 0).setDepth(10);
-    this.hint = this.add
-      .text(
-        0,
-        0,
-        "Touche le sol : aller là · touche un arbre : l'ajouter à la file\nAppui long + glisser : ramasser toute une zone",
-        { ...base, fontSize: "13px", align: "center" },
-      )
-      .setOrigin(0.5, 1)
-      .setDepth(10);
+    this.createTopBar();
+    this.createCard();
+    this.createActions();
+    this.createBuildMenu();
+    this.createPlaceBar();
+    this.createGearPanel();
 
-    this.buttons = SPEEDS.map((s) =>
-      this.add
-        .text(0, 12, s.label, { ...base, fontSize: "18px" })
-        .setOrigin(1, 0)
-        .setDepth(10)
-        .setInteractive({ useHandCursor: true })
-        .on("pointerdown", () => this.game_.registry.set("speed", s.value)),
-    );
+    this.toastText = this.text(0, 0, "", 14).setOrigin(0.5, 0).setDepth(40).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
+    this.hint = this.text(0, 0, "Touche un arbre, un rocher ou un buisson : il va le récolter\nAppui long + glisser : toute une zone · Glisser : déplacer la vue", 13)
+      .setOrigin(0.5)
+      .setAlign("center")
+      .setBackgroundColor("#000000aa")
+      .setPadding(10, 6, 10, 6)
+      .setDepth(30);
+    this.time.delayedCall(12000, () => this.tweens.add({ targets: this.hint, alpha: 0, duration: 800 }));
+
+    const ev = this.game.events;
+    const onToast = (m: string) => this.toast(m);
+    const onPlace = (s: { type: BuildingType; valid: boolean; set: boolean }) => this.showPlaceBar(s);
+    const onPlaceEnd = () => this.placeBar.setVisible(false);
+    ev.on("toast", onToast);
+    ev.on("place:update", onPlace);
+    ev.on("place:end", onPlaceEnd);
+    this.events.once("shutdown", () => {
+      ev.off("toast", onToast);
+      ev.off("place:update", onPlace);
+      ev.off("place:end", onPlaceEnd);
+      this.scale.off("resize", this.layout, this);
+    });
 
     this.layout();
-    this.scale.on("resize", () => this.layout());
-    this.time.delayedCall(10000, () => this.tweens.add({ targets: this.hint, alpha: 0, duration: 800 }));
+    this.scale.on("resize", this.layout, this);
   }
+
+  // ---------- Fabrication des éléments ----------
+
+  private text(x: number, y: number, s: string, size = 14, color = COL.text): Text {
+    return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color }).setDepth(21);
+  }
+
+  private panel(w: number, h: number): Rect {
+    return this.add.rectangle(0, 0, w, h, COL.panel, 0.85).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(15).setInteractive();
+  }
+
+  private button(label: string, onTap: () => void, size = 15): Text {
+    const t = this.add
+      .text(0, 0, label, { fontFamily: FONT, fontSize: `${size}px`, color: COL.text, backgroundColor: COL.btn, padding: { x: 10, y: 6 } })
+      .setDepth(22)
+      .setInteractive({ useHandCursor: true });
+    t.on("pointerdown", onTap);
+    return t;
+  }
+
+  private createTopBar() {
+    this.stockBg = this.panel(10, 30);
+    for (const i of ITEM_LIST) {
+      this.stockIcons.push(this.add.image(0, 0, ITEMS[i].icon).setDepth(21).setScale(1.1));
+      this.stockTexts.push(this.text(0, 0, "0", 15));
+    }
+    this.capText = this.text(0, 0, "", 12, COL.muted);
+    this.clockText = this.text(0, 0, "", 15).setOrigin(0.5, 0).setBackgroundColor("#101813d9").setPadding(10, 6, 10, 6).setInteractive();
+    this.speedBtns = SPEEDS.map((s) => this.button(s.label, () => this.gs.registry.set("speed", s.value), 14));
+    this.gearBtn = this.button("⚙", () => this.toggleGear(), 14);
+  }
+
+  private createCard() {
+    this.cardBg = this.panel(CARD_W, CARD_H);
+    this.cardBg.on("pointerdown", () => this.game.events.emit("cam:follow"));
+    this.nameText = this.text(0, 0, "", 15).setFontStyle("bold");
+    this.statusText = this.text(0, 0, "", 12, COL.muted);
+    for (const label of ["Faim", "Énergie", "Santé"]) {
+      this.bars.push({
+        label: this.text(0, 0, label, 11, COL.muted),
+        bg: this.add.rectangle(0, 0, 74, 7, 0x000000, 0.6).setOrigin(0).setDepth(20),
+        fill: this.add.rectangle(0, 0, 74, 7, COL.good).setOrigin(0).setDepth(21),
+      });
+    }
+    for (let i = 0; i < 8; i++) {
+      this.slots.push({
+        bg: this.add.rectangle(0, 0, SLOT, SLOT, 0x000000, 0.45).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(20),
+        icon: this.add.image(0, 0, "icon-wood").setDepth(21).setVisible(false),
+        n: this.text(0, 0, "", 10).setOrigin(1, 1).setDepth(22),
+      });
+    }
+    this.heroBtns = [
+      this.button("Manger", () => this.game.events.emit("hero:eat"), 13),
+      this.button("Dormir", () => this.game.events.emit("hero:sleep"), 13),
+      this.button("Annuler", () => this.game.events.emit("hero:cancel"), 13),
+    ];
+  }
+
+  private createActions() {
+    this.buildBtn = this.button("Construire", () => this.openMenu(), 15);
+    this.followBtn = this.button("◎", () => this.game.events.emit("cam:follow"), 15);
+    this.ordersText = this.text(0, 0, "", 12, COL.muted).setOrigin(1, 1);
+  }
+
+  private createBuildMenu() {
+    const rowH = 52;
+    const w = 330;
+    const h = 46 + BUILD_ORDER.length * (rowH + 6);
+    const bg = this.panel(w, h);
+    const title = this.text(14, 12, "Construire", 16).setFontStyle("bold");
+    const close = this.button("✕", () => this.menu.setVisible(false), 14).setPosition(w - 40, 8);
+    const items: Phaser.GameObjects.GameObject[] = [bg, title, close];
+    BUILD_ORDER.forEach((type, i) => {
+      const bp = BLUEPRINTS[type];
+      const y = 44 + i * (rowH + 6);
+      const row = this.add.rectangle(10, y, w - 20, rowH, 0x1c2a21, 1).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
+      row.on("pointerdown", () => {
+        this.menu.setVisible(false);
+        this.game.events.emit("build:choose", type);
+      });
+      const icon = this.add.image(36, y + rowH / 2, bp.texture).setScale(bp.w > 1 ? 0.55 : 0.9);
+      const name = this.text(62, y + 7, `${bp.name}${bp.w > 1 ? "  (2×2)" : ""}`, 14).setFontStyle("bold");
+      const desc = this.text(62, y + 28, bp.desc, 12, COL.muted);
+      const cost = this.text(w - 22, y + 8, "", 12).setOrigin(1, 0);
+      this.menuRows.push({ bg: row, cost, type });
+      items.push(row, icon, name, desc, cost);
+    });
+    this.menu = this.add.container(0, 0, items).setDepth(50).setVisible(false).setSize(w, h);
+  }
+
+  private createPlaceBar() {
+    const bg = this.panel(360, 44);
+    this.placeText = this.text(12, 13, "", 13);
+    this.placeOk = this.button("✓ Construire", () => this.game.events.emit("build:confirm"), 13).setPosition(196, 7);
+    const cancel = this.button("✕", () => this.game.events.emit("build:cancel"), 13).setPosition(318, 7);
+    this.placeBar = this.add.container(0, 0, [bg, this.placeText, this.placeOk, cancel]).setDepth(50).setVisible(false).setSize(360, 44);
+  }
+
+  private createGearPanel() {
+    const bg = this.panel(230, 96);
+    const seed = this.text(12, 10, `Monde n° ${this.colony.seed}`, 12, COL.muted);
+    this.newGameBtn = this.button("Nouvelle partie", () => {
+      if (!this.confirmNew) {
+        this.confirmNew = true;
+        this.newGameBtn.setText("Sûr ? Toucher encore");
+        return;
+      }
+      this.game.events.emit("game:new");
+    }, 13).setPosition(12, 32);
+    const saved = this.text(12, 72, "Sauvegarde automatique", 11, COL.muted);
+    this.gearPanel = this.add.container(0, 0, [bg, seed, this.newGameBtn, saved]).setDepth(50).setVisible(false).setSize(230, 96);
+  }
+
+  // ---------- Actions ----------
+
+  private toggleGear() {
+    this.confirmNew = false;
+    this.newGameBtn.setText("Nouvelle partie");
+    this.gearPanel.setVisible(!this.gearPanel.visible);
+  }
+
+  private openMenu() {
+    if (this.gs.placing) return;
+    const stock = this.colony.stock;
+    for (const r of this.menuRows) {
+      const cost = BLUEPRINTS[r.type].cost;
+      const ok = stock.has(cost);
+      r.cost.setText(bagToString(cost)).setColor(ok ? "#a8e39a" : "#f08a7a");
+    }
+    this.menu.setVisible(true);
+  }
+
+  private showPlaceBar(s: { type: BuildingType; valid: boolean; set: boolean }) {
+    const name = BLUEPRINTS[s.type].name;
+    this.placeText.setText(!s.set ? `${name} : touche le sol` : s.valid ? `${name} : ici ?` : "Emplacement occupé");
+    this.placeOk.setAlpha(s.valid ? 1 : 0.4);
+    this.placeBar.setVisible(true);
+  }
+
+  toast(msg: string) {
+    this.toastText.setText(msg).setVisible(true).setAlpha(1);
+    this.toastTimer?.remove();
+    this.toastTimer = this.time.delayedCall(3200, () => this.tweens.add({ targets: this.toastText, alpha: 0, duration: 400 }));
+  }
+
+  // ---------- Mise en page ----------
 
   private layout() {
-    const { width, height } = this.scale;
-    this.night.setSize(width, height);
-    this.time_.setPosition(width / 2, 12);
-    this.hint.setPosition(width / 2, height - 10);
-    let right = width - 12;
-    const rects: { x: number; y: number; w: number; h: number }[] = [];
-    for (const b of [...this.buttons].reverse()) {
-      b.setPosition(right, 12);
-      right -= b.width + 8;
+    const { width: W, height: H } = this.scale;
+    this.night.resize(W, H);
+
+    this.clockText.setPosition(W / 2, 8);
+    let right = W - 8;
+    for (const b of [...this.speedBtns].reverse()) {
+      right -= b.width;
+      b.setPosition(right, 8);
+      right -= 4;
     }
-    for (const b of this.buttons) rects.push({ x: b.x - b.width, y: b.y, w: b.width, h: b.height });
-    this.game_.registry.set("uiRects", rects);
+    right -= 6 + this.gearBtn.width;
+    this.gearBtn.setPosition(right, 8);
+    this.gearPanel.setPosition(Math.max(8, W - 8 - 230), 46);
+
+    const cx = 8;
+    const cy = H - CARD_H - 8;
+    this.cardBg.setPosition(cx, cy);
+    this.nameText.setPosition(cx + 10, cy + 7);
+    this.statusText.setPosition(cx + 10, cy + 27);
+    this.bars.forEach((b, i) => {
+      const x = cx + 10 + i * 84;
+      b.label.setPosition(x, cy + 43);
+      b.bg.setPosition(x, cy + 58);
+      b.fill.setPosition(x, cy + 58);
+    });
+    this.slots.forEach((s, i) => {
+      const x = cx + 10 + i * (SLOT + 4);
+      const y = cy + 74;
+      s.bg.setPosition(x, y);
+      s.icon.setPosition(x + SLOT / 2, y + SLOT / 2 - 2);
+      s.n.setPosition(x + SLOT - 2, y + SLOT);
+    });
+    let by = cy;
+    for (const b of this.heroBtns) {
+      b.setPosition(cx + CARD_W + 6, by);
+      by += b.height + 6;
+    }
+
+    this.followBtn.setPosition(W - 8 - this.followBtn.width, H - 8 - this.followBtn.height);
+    this.buildBtn.setPosition(this.followBtn.x - 6 - this.buildBtn.width, H - 8 - this.buildBtn.height);
+    this.ordersText.setPosition(W - 10, this.buildBtn.y - 6);
+
+    this.menu.setPosition((W - this.menu.width) / 2, Math.max(8, (H - this.menu.height) / 2));
+    this.placeBar.setPosition((W - 360) / 2, 50);
+    this.toastText.setPosition(W / 2, 50);
+    this.hint.setPosition(W / 2, H * 0.36);
   }
 
-  update() {
-    const r = this.game_.registry;
-    this.wood.setText(`🪵 Bois : ${r.get("wood") ?? 0}`);
-    const q = (r.get("queueLength") as number) ?? 0;
-    this.queue.setText(q > 0 ? `Ordres en cours : ${q}` : "Aucun ordre");
-    this.time_.setText((r.get("timeLabel") as string) ?? "");
-    this.night.setFillStyle(0x0a1230, ((r.get("darkness") as number) ?? 0) * 0.62);
+  // ---------- Rafraîchissement ----------
 
-    const speed = r.get("speed") as number;
-    this.buttons.forEach((b, i) => b.setBackgroundColor(SPEEDS[i].value === speed ? "#2e7d3aff" : "#000000aa"));
+  update() {
+    const c = this.colony;
+    const hero = this.gs.hero;
+
+    // Stocks
+    let x = 16;
+    ITEM_LIST.forEach((i: Item, k) => {
+      this.stockIcons[k].setPosition(x + 8, 23);
+      this.stockTexts[k].setText(String(c.stock.items[i])).setPosition(x + 19, 14);
+      x += 19 + this.stockTexts[k].width + 12;
+    });
+    this.capText.setText(`${c.stock.total()}/${c.stock.cap()}`).setPosition(x, 16);
+    this.capText.setColor(c.stock.free() === 0 ? "#f08a7a" : COL.muted);
+    this.stockBg.setPosition(8, 8).setSize(x + this.capText.width + 10 - 8, 30);
+
+    this.clockText.setText(c.clock.label());
+    const speed = this.gs.registry.get("speed") as number;
+    this.speedBtns.forEach((b, i) => b.setBackgroundColor(SPEEDS[i].value === speed ? COL.btnOn : COL.btn));
+
+    // Carte du personnage
+    const mal = hero.maluses;
+    this.nameText.setText(hero.name);
+    this.statusText.setText(hero.status + (mal.length && !hero.dead ? ` · ${mal.join(", ")}` : ""));
+    const vals = [hero.hunger, hero.energy, hero.health];
+    const lows = [HUNGRY, TIRED, 30];
+    this.bars.forEach((b, i) => {
+      const v = vals[i];
+      b.fill.setSize(Math.max(0, 74 * (v / 100)), 7).setFillStyle(v < lows[i] * 0.6 ? COL.bad : v < lows[i] ? COL.warn : COL.good);
+    });
+    hero.inv.slots.forEach((sl, i) => {
+      const s = this.slots[i];
+      if (sl) {
+        s.icon.setTexture(ITEMS[sl.item].icon).setVisible(true);
+        s.n.setText(String(sl.n));
+      } else {
+        s.icon.setVisible(false);
+        s.n.setText("");
+      }
+    });
+    const n = hero.orderCount;
+    this.ordersText.setText(n > 0 ? `${n} ordre${n > 1 ? "s" : ""} en file` : "");
+
+    this.drawNight();
+  }
+
+  /** Voile de nuit, percé par la lumière des feux de camp. */
+  private drawNight() {
+    const dark = this.colony.clock.darkness();
+    this.night.clear();
+    if (dark <= 0) return;
+    this.night.fill(0x0a1230, dark * 0.66);
+    const cam = this.gs.cameras.main;
+    for (const b of this.colony.lights()) {
+      const r = (BLUEPRINTS[b.type].light ?? 0) * TILE * cam.zoom;
+      const sx = ((b.x + 0.5) * TILE - cam.worldView.x) * cam.zoom;
+      const sy = ((b.y + 0.5) * TILE - cam.worldView.y) * cam.zoom;
+      this.brush.setScale((r * 2) / 256);
+      this.night.erase(this.brush, sx, sy);
+    }
   }
 }

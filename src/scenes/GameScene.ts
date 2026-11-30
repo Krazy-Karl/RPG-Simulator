@@ -1,96 +1,294 @@
 import Phaser from "phaser";
 import { MAP_H, MAP_W, TILE } from "../config";
-import { GameClock } from "../game/clock";
+import { BLUEPRINTS, type Building, type BuildingType, remaining } from "../game/buildings";
+import { Colony, type ColonySave } from "../game/colony";
+import { bagToString } from "../game/items";
 import type { Point } from "../game/pathfinding";
-import { type Order, Villager } from "../game/Villager";
-import { World } from "../game/world";
+import type { Order, Villager } from "../game/Villager";
+import type { Wolf } from "../game/Wolf";
+import { isHarvestable, key, type WorldObject } from "../game/world";
 
 const LONG_PRESS_MS = 350;
 const TAP_MAX_MOVE = 12;
+const SAVE_KEY = "rpg-simulator-save-v1";
+const SAVE_EVERY_MS = 20000;
+const SEASON_TINT = [0xffffff, 0xfff8e0, 0xf2d9a6, 0xdfe9f4];
+
+type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan"; start: Point; lastX: number; lastY: number };
 
 export class GameScene extends Phaser.Scene {
-  private world!: World;
-  private hero!: Villager;
-  private clock = new GameClock();
-  private treeSprites = new Map<string, Phaser.GameObjects.Image>();
-  /** Cadres jaunes sur les arbres dont la coupe est dans la file d'ordres. */
-  private queuedMarks = new Map<string, Phaser.GameObjects.Rectangle>();
+  colony!: Colony;
+  /** Placement d'un bâtiment en cours (choisi dans le menu Construire). */
+  placing: { type: BuildingType; x: number; y: number; valid: boolean; set: boolean } | null = null;
+  private layer!: Phaser.Tilemaps.TilemapLayer;
+  private objSprites = new Map<string, Phaser.GameObjects.Image>();
+  private bSprites = new Map<number, { img: Phaser.GameObjects.Image; bar: Phaser.GameObjects.Graphics; glow?: Phaser.GameObjects.Image }>();
+  /** Cadres jaunes sur les éléments à récolter (ordres en file). */
+  private marks = new Map<string, Phaser.GameObjects.Rectangle>();
   private moveMarker!: Phaser.GameObjects.Rectangle;
   private zoneBox!: Phaser.GameObjects.Rectangle;
-  private press: { x: number; y: number; since: number; zone: boolean; start: Point } | null = null;
+  private ghost!: Phaser.GameObjects.Image;
+  private ghostBox!: Phaser.GameObjects.Rectangle;
+  private press: Press | null = null;
+  private season = -1;
+  private saveTimer = 0;
+  private freshStart = false;
 
   constructor() {
     super("game");
   }
 
-  create() {
-    this.world = new World();
-    this.clock = new GameClock();
-    this.registry.set("wood", 0);
-    this.registry.set("speed", 1);
-    this.registry.set("uiRects", []);
+  get hero(): Villager {
+    return this.colony.villagers[0];
+  }
 
-    for (let y = 0; y < MAP_H; y++) {
-      for (let x = 0; x < MAP_W; x++) {
-        this.add.image(x * TILE, y * TILE, this.world.terrain[y][x]).setOrigin(0);
+  init(data: { fresh?: boolean }) {
+    this.freshStart = !!data?.fresh;
+  }
+
+  create() {
+    this.colony = this.loadOrCreate();
+    this.objSprites.clear();
+    this.bSprites.clear();
+    this.marks.clear();
+    this.placing = null;
+    this.season = -1;
+    if (this.registry.get("speed") === undefined) this.registry.set("speed", 1);
+
+    this.buildMap();
+    for (const o of this.colony.world.objects.values()) this.addObjectSprite(o);
+    for (const b of this.colony.buildings) this.addBuildingSprite(b);
+    for (const v of this.colony.villagers) v.attach(this);
+
+    this.moveMarker = this.add.rectangle(0, 0, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffffff, 0.9).setDepth(500).setVisible(false);
+    this.zoneBox = this.add.rectangle(0, 0, TILE, TILE, 0xffe066, 0.22).setOrigin(0).setStrokeStyle(2, 0xffe066, 1).setDepth(600).setVisible(false);
+    this.ghost = this.add.image(0, 0, "b-stock").setOrigin(0, 1).setAlpha(0.7).setDepth(550).setVisible(false);
+    this.ghostBox = this.add.rectangle(0, 0, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffffff).setDepth(551).setVisible(false);
+
+    this.listenColony();
+    this.setupCamera();
+    this.setupInput();
+    this.listenUI();
+
+    const onHide = () => document.visibilityState === "hidden" && this.save();
+    document.addEventListener("visibilitychange", onHide);
+    this.events.once("shutdown", () => document.removeEventListener("visibilitychange", onHide));
+
+    if (this.scene.isActive("ui")) this.scene.stop("ui");
+    this.scene.launch("ui");
+    (window as unknown as { __colony: Colony }).__colony = this.colony;
+  }
+
+  // ---------- Partie : chargement / sauvegarde ----------
+
+  private loadOrCreate(): Colony {
+    const urlSeed = Number(new URLSearchParams(location.search).get("seed"));
+    if (!this.freshStart && !urlSeed) {
+      try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (raw) {
+          const save = JSON.parse(raw) as ColonySave;
+          if (save.v === 1) return new Colony(save.seed, save);
+        }
+      } catch {
+        /* sauvegarde illisible ou stockage indisponible : nouvelle partie */
       }
     }
-    for (const k of this.world.trees) {
-      const [x, y] = k.split(",").map(Number);
-      this.treeSprites.set(k, this.add.image(x * TILE, y * TILE, "tree").setOrigin(0).setDepth(y + 1));
+    const seed = urlSeed || Math.floor(Math.random() * 1e9);
+    return new Colony(seed);
+  }
+
+  save() {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(this.colony.toSave()));
+    } catch {
+      /* stockage indisponible (navigation privée…) : on continue sans sauvegarde */
     }
+  }
 
-    this.moveMarker = this.add
-      .rectangle(0, 0, TILE, TILE)
-      .setOrigin(0)
-      .setStrokeStyle(2, 0xffffff, 0.9)
-      .setDepth(50)
-      .setVisible(false);
-    this.zoneBox = this.add
-      .rectangle(0, 0, TILE, TILE, 0xffe066, 0.25)
-      .setOrigin(0)
-      .setStrokeStyle(2, 0xffe066, 1)
-      .setDepth(60)
-      .setVisible(false);
+  newGame() {
+    try {
+      localStorage.removeItem(SAVE_KEY);
+    } catch {
+      /* rien */
+    }
+    this.scene.restart({ fresh: true });
+  }
 
-    this.hero = new Villager(
-      this,
-      this.world,
-      this.world.spawn(),
-      (tree, wood) => {
-        this.treeSprites.get(`${tree.x},${tree.y}`)?.destroy();
-        this.treeSprites.delete(`${tree.x},${tree.y}`);
-        this.registry.set("wood", (this.registry.get("wood") as number) + wood);
-      },
-      (order) => this.onOrderEnd(order),
+  // ---------- Affichage ----------
+
+  private buildMap() {
+    const w = this.colony.world;
+    const idx = { grass: 0, sand: 2, water: 3, rocky: 4 } as const;
+    const data = w.terrain.map((row, y) =>
+      row.map((t, x) => (t === "grass" ? (((x * 7 + y * 13) % 5 === 0) ? 1 : 0) : idx[t])),
     );
+    const map = this.make.tilemap({ data, tileWidth: TILE, tileHeight: TILE });
+    const ts = map.addTilesetImage("tiles", "tiles", TILE, TILE, 0, 0)!;
+    this.layer = map.createLayer(0, ts, 0, 0)!;
+  }
 
+  private addObjectSprite(o: WorldObject) {
+    const tex = o.type === "bush" ? (o.berries ? "bush" : "bush-empty") : o.type;
+    const img = this.add.image(o.x * TILE, (o.y + 1) * TILE, tex).setOrigin(0, 1).setDepth(o.y + 0.9);
+    this.objSprites.set(key(o), img);
+  }
+
+  private addBuildingSprite(b: Building) {
+    const bp = BLUEPRINTS[b.type];
+    const img = this.add.image(b.x * TILE, (b.y + b.h) * TILE, bp.texture).setOrigin(0, 1).setDepth(b.y + b.h - 0.1);
+    const bar = this.add.graphics().setDepth(400);
+    this.bSprites.set(b.id, { img, bar });
+    this.refreshBuilding(b);
+  }
+
+  private refreshBuilding(b: Building) {
+    const s = this.bSprites.get(b.id);
+    if (!s) return;
+    const bp = BLUEPRINTS[b.type];
+    s.img.setAlpha(b.built ? 1 : 0.45).setTint(b.built ? 0xffffff : 0xb8d8ff);
+    s.bar.clear();
+    if (!b.built) {
+      const cost = Object.values(bp.cost).reduce((a, n) => a + (n ?? 0), 0);
+      const left = Object.values(remaining(b)).reduce((a, n) => a + (n ?? 0), 0);
+      const ratio = cost ? 1 - left / cost : 1;
+      const x = b.x * TILE + 2;
+      const y = b.y * TILE - 8;
+      const w = b.w * TILE - 4;
+      s.bar.fillStyle(0x000000, 0.6).fillRect(x, y, w, 5);
+      s.bar.fillStyle(0x8fd17a, 1).fillRect(x, y, w * ratio, 5);
+    }
+    if (b.built && bp.light && !s.glow) {
+      s.glow = this.add
+        .image((b.x + 0.5) * TILE, (b.y + 0.5) * TILE, "light")
+        .setScale(0.35)
+        .setTint(0xffa040)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(b.y + 1)
+        .setAlpha(0.5);
+      this.tweens.add({ targets: s.glow, alpha: 0.25, scale: 0.32, duration: 260, yoyo: true, repeat: -1, ease: "Sine.inOut" });
+    }
+  }
+
+  private listenColony() {
+    const c = this.colony;
+    c.on("object:removed", (k: string) => {
+      this.objSprites.get(k)?.destroy();
+      this.objSprites.delete(k);
+    });
+    c.on("object:changed", (o: WorldObject) => {
+      this.objSprites.get(key(o))?.setTexture(o.type === "bush" ? (o.berries ? "bush" : "bush-empty") : o.type);
+    });
+    c.on("building:added", (b: Building) => this.addBuildingSprite(b));
+    c.on("building:changed", (b: Building) => this.refreshBuilding(b));
+    c.on("order:end", (_v: Villager, o: Order) => {
+      if (o.kind === "harvest") {
+        this.marks.get(key(o.at))?.destroy();
+        this.marks.delete(key(o.at));
+      }
+    });
+    c.on("toast", (msg: string) => this.game.events.emit("toast", msg));
+    c.on("wolf:added", (w: Wolf) => w.attach(this));
+    c.on("wolf:removed", (w: Wolf) => {
+      if (!w.sprite) return;
+      const { sprite, hpBar } = w;
+      this.tweens.add({ targets: sprite, alpha: 0, duration: 400, onComplete: () => w.detach() });
+      hpBar?.clear();
+    });
+  }
+
+  private setupCamera() {
     const cam = this.cameras.main;
     cam.setBounds(0, 0, MAP_W * TILE, MAP_H * TILE);
-    cam.startFollow(this.hero.sprite, true, 0.1, 0.1);
+    cam.startFollow(this.hero.sprite!, true, 0.1, 0.1);
     this.fitZoom();
-    this.scale.on("resize", () => this.fitZoom());
+    this.scale.on("resize", this.fitZoom, this);
+    this.events.once("shutdown", () => this.scale.off("resize", this.fitZoom, this));
+  }
 
+  /** Paysage : ~10 tuiles visibles en hauteur, zoom entier (pixel art net). */
+  private fitZoom() {
+    this.cameras.main.setZoom(Math.max(1, Math.round(this.scale.height / (TILE * 10))));
+  }
+
+  // ---------- Commandes venant de l'interface ----------
+
+  private listenUI() {
+    const ev = this.game.events;
+    const handlers: [string, (...a: never[]) => void][] = [
+      ["build:choose", (type: BuildingType) => this.startPlacing(type)],
+      ["build:confirm", () => this.confirmPlacing()],
+      ["build:cancel", () => this.stopPlacing()],
+      ["cam:follow", () => this.cameras.main.startFollow(this.hero.sprite!, true, 0.1, 0.1)],
+      ["hero:eat", () => this.hero.interrupt({ kind: "eat" })],
+      ["hero:sleep", () => this.hero.interrupt({ kind: "sleep" })],
+      ["hero:cancel", () => this.hero.clear()],
+      ["game:new", () => this.newGame()],
+    ];
+    for (const [name, fn] of handlers) ev.on(name, fn);
+    this.events.once("shutdown", () => handlers.forEach(([name, fn]) => ev.off(name, fn)));
+  }
+
+  private startPlacing(type: BuildingType) {
+    const t = this.hero.tile;
+    this.placing = { type, x: t.x + 1, y: t.y + 1, valid: false, set: false };
+    this.ghost.setTexture(BLUEPRINTS[type].texture);
+    this.updateGhost();
+  }
+
+  private stopPlacing() {
+    this.placing = null;
+    this.ghost.setVisible(false);
+    this.ghostBox.setVisible(false);
+    this.game.events.emit("place:end");
+  }
+
+  private updateGhost() {
+    const p = this.placing;
+    if (!p) return;
+    const bp = BLUEPRINTS[p.type];
+    p.valid = p.set && this.colony.canPlace(p.type, p.x, p.y);
+    this.ghost.setPosition(p.x * TILE, (p.y + bp.h) * TILE).setVisible(p.set).setTint(p.valid ? 0xc8ffc8 : 0xff8080);
+    this.ghostBox.setPosition(p.x * TILE, p.y * TILE).setSize(bp.w * TILE, bp.h * TILE).setVisible(p.set).setStrokeStyle(2, p.valid ? 0x8fd17a : 0xff5050);
+    this.game.events.emit("place:update", { type: p.type, valid: p.valid, set: p.set });
+  }
+
+  private confirmPlacing() {
+    const p = this.placing;
+    if (!p || !p.valid) return;
+    const cost = BLUEPRINTS[p.type].cost;
+    if (!this.colony.stock.has(cost)) {
+      this.game.events.emit("toast", `Il manque ${bagToString(this.colony.stock.missing(cost))} dans le stock`);
+      return;
+    }
+    const b = this.colony.addBuilding(p.type, p.x, p.y);
+    this.hero.enqueue({ kind: "build", site: b.id });
+    this.stopPlacing();
+  }
+
+  // ---------- Touches ----------
+
+  private setupInput() {
     this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
       if (this.overUI(p)) return;
-      this.press = { x: p.x, y: p.y, since: this.time.now, zone: false, start: this.worldTile(p) };
+      this.press = { x: p.x, y: p.y, since: this.time.now, mode: "tap", start: this.worldTile(p), lastX: p.x, lastY: p.y };
     });
     this.input.on("pointerup", (p: Phaser.Input.Pointer) => {
       const press = this.press;
       this.press = null;
       if (!press) return;
-      if (press.zone) {
+      if (press.mode === "zone") {
         this.zoneBox.setVisible(false);
         this.applyZone(press.start, this.worldTile(p));
-      } else if (p.getDistance() <= TAP_MAX_MOVE) {
+      } else if (press.mode === "tap" && p.getDistance() <= TAP_MAX_MOVE) {
         this.onTap(this.worldTile(p));
       }
     });
   }
 
-  /** Paysage : on vise ~10 tuiles visibles en hauteur, avec un zoom entier (pixel art net). */
-  private fitZoom() {
-    this.cameras.main.setZoom(Math.max(1, Math.round(this.scale.height / (TILE * 10))));
+  private overUI(p: Phaser.Input.Pointer) {
+    const ui = this.scene.get("ui");
+    return !!ui && ui.scene.isActive() && ui.input.hitTestPointer(p).length > 0;
   }
 
   private worldTile(p: Phaser.Input.Pointer): Point {
@@ -101,87 +299,111 @@ export class GameScene extends Phaser.Scene {
     };
   }
 
-  /** Les boutons de l'interface déclarent leur zone : on ignore les touches dessus. */
-  private overUI(p: Phaser.Input.Pointer) {
-    const rects = this.registry.get("uiRects") as { x: number; y: number; w: number; h: number }[];
-    return rects.some((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h);
-  }
-
   private onTap(tile: Point) {
-    if (this.world.hasTree(tile)) {
-      this.queueChop(tile); // s'ajoute à la file
-    } else if (this.world.isWalkable(tile)) {
+    const c = this.colony;
+    if (this.placing) {
+      Object.assign(this.placing, { x: tile.x, y: tile.y, set: true });
+      return this.updateGhost();
+    }
+    if (this.hero.dead) return this.game.events.emit("toast", `${this.hero.name} est mort, il reviendra bientôt`);
+
+    const wolf = c.wolfNear(tile, 1);
+    if (wolf) return this.hero.interrupt({ kind: "attack", wolf: wolf.id });
+
+    const b = c.buildingAt(tile);
+    if (b) {
+      if (!b.built) this.hero.enqueue({ kind: "build", site: b.id });
+      else if (b.storage > 0) this.hero.enqueue({ kind: "deposit" });
+      else if (b.type === "hut") this.hero.interrupt({ kind: "sleep" });
+      return;
+    }
+    if (isHarvestable(c.world.objectAt(tile))) return this.queueHarvest(tile);
+    if (c.world.isWalkable(tile)) {
       this.hero.clear(); // aller quelque part annule la file
       this.hero.enqueue({ kind: "move", to: tile });
-      this.moveMarker.setPosition(tile.x * TILE, tile.y * TILE).setVisible(true);
+      this.moveMarker.setPosition(tile.x * TILE, tile.y * TILE);
     }
   }
 
-  private queueChop(tree: Point) {
-    const key = `${tree.x},${tree.y}`;
-    if (this.queuedMarks.has(key)) return;
-    this.hero.enqueue({ kind: "chop", tree });
-    this.queuedMarks.set(
-      key,
-      this.add
-        .rectangle(tree.x * TILE, tree.y * TILE, TILE, TILE)
-        .setOrigin(0)
-        .setStrokeStyle(2, 0xffe066, 1)
-        .setDepth(40),
-    );
+  private queueHarvest(p: Point) {
+    const k = key(p);
+    if (this.marks.has(k)) return;
+    this.hero.enqueue({ kind: "harvest", at: p });
+    this.marks.set(k, this.add.rectangle(p.x * TILE, p.y * TILE, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffe066, 1).setDepth(450));
   }
 
-  /** Ramassage rapide : tous les arbres de la zone sont ajoutés à la file, les plus proches d'abord. */
+  /** Ramassage rapide : tout ce qui est récoltable dans la zone, dans un ordre de parcours efficace. */
   private applyZone(a: Point, b: Point) {
-    const [x0, x1] = [Math.min(a.x, b.x), Math.max(a.x, b.x)];
-    const [y0, y1] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
-    const from = this.hero.tile;
-    const trees: Point[] = [];
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) if (this.world.hasTree({ x, y })) trees.push({ x, y });
+    const w = this.colony.world;
+    const todo: Point[] = [];
+    for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) {
+      for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) {
+        if (isHarvestable(w.objectAt({ x, y })) && !this.marks.has(`${x},${y}`)) todo.push({ x, y });
+      }
     }
-    const d = (p: Point) => Math.abs(p.x - from.x) + Math.abs(p.y - from.y);
-    trees.sort((p, q) => d(p) - d(q));
-    trees.forEach((t) => this.queueChop(t));
+    let from = this.hero.tile;
+    while (todo.length) {
+      let bi = 0;
+      let bd = Infinity;
+      todo.forEach((p, i) => {
+        const d = Math.abs(p.x - from.x) + Math.abs(p.y - from.y);
+        if (d < bd) {
+          bd = d;
+          bi = i;
+        }
+      });
+      from = todo.splice(bi, 1)[0];
+      this.queueHarvest(from);
+    }
   }
 
-  private onOrderEnd(order: Order) {
-    if (order.kind === "chop") {
-      const key = `${order.tree.x},${order.tree.y}`;
-      this.queuedMarks.get(key)?.destroy();
-      this.queuedMarks.delete(key);
-    }
-  }
+  // ---------- Boucle ----------
 
   update(_time: number, delta: number) {
-    const speed = this.registry.get("speed") as number; // 0 = pause, 1, 2 ou 3
-    const dt = delta * speed;
+    const speed = this.registry.get("speed") as number; // 0 = pause
+    const dt = Math.min(delta, 100) * speed;
 
-    // Appui long : on passe en mode "zone"
     const press = this.press;
     if (press) {
       const p = this.input.activePointer;
-      if (!press.zone && this.time.now - press.since > LONG_PRESS_MS && p.getDistance() <= TAP_MAX_MOVE * 2) {
-        press.zone = true;
+      const moved = Math.hypot(p.x - press.x, p.y - press.y);
+      if (press.mode === "tap" && moved > TAP_MAX_MOVE) {
+        press.mode = "pan";
+        this.cameras.main.stopFollow();
+      } else if (press.mode === "tap" && !this.placing && this.time.now - press.since > LONG_PRESS_MS) {
+        press.mode = "zone";
       }
-      if (press.zone) {
+      if (press.mode === "pan") {
+        const cam = this.cameras.main;
+        cam.scrollX -= (p.x - press.lastX) / cam.zoom;
+        cam.scrollY -= (p.y - press.lastY) / cam.zoom;
+      } else if (press.mode === "zone") {
         const cur = this.worldTile(p);
-        const x0 = Math.min(press.start.x, cur.x);
-        const y0 = Math.min(press.start.y, cur.y);
         this.zoneBox
-          .setPosition(x0 * TILE, y0 * TILE)
+          .setPosition(Math.min(press.start.x, cur.x) * TILE, Math.min(press.start.y, cur.y) * TILE)
           .setSize((Math.abs(cur.x - press.start.x) + 1) * TILE, (Math.abs(cur.y - press.start.y) + 1) * TILE)
           .setVisible(true);
       }
+      press.lastX = p.x;
+      press.lastY = p.y;
     }
 
-    this.clock.advance(dt);
-    this.hero.update(dt);
-    this.hero.sprite.setDepth(this.hero.sprite.y / TILE + 1);
-    this.moveMarker.setVisible(this.hero.current?.kind === "move");
+    this.colony.update(dt);
 
-    this.registry.set("timeLabel", this.clock.label());
-    this.registry.set("darkness", this.clock.darkness());
-    this.registry.set("queueLength", this.hero.queue.length + (this.hero.current ? 1 : 0));
+    for (const v of this.colony.villagers) v.sprite?.setDepth(v.sprite.y / TILE + 0.5);
+    const cur = this.hero.current;
+    this.moveMarker.setVisible(cur?.kind === "move");
+
+    const season = this.colony.clock.season;
+    if (season !== this.season) {
+      this.season = season;
+      this.layer.setTint(SEASON_TINT[season]);
+    }
+
+    this.saveTimer += delta;
+    if (this.saveTimer > SAVE_EVERY_MS) {
+      this.saveTimer = 0;
+      this.save();
+    }
   }
 }

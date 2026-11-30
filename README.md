@@ -19,30 +19,37 @@ npm run dev
 
 Ouvre l'adresse affichée (sur téléphone : même Wi-Fi, utilise l'adresse « Network »).
 
+## Comment jouer
+
+- **Toucher un arbre, un rocher ou un buisson** : il est ajouté à la file d'ordres
+- **Appui long + glisser** : tout ce qui est récoltable dans la zone
+- **Glisser** : déplacer la vue (◎ pour recentrer, ou toucher la carte du personnage)
+- **Toucher le sol** : aller là (annule la file)
+- **Toucher un bâtiment** : chantier → construire ; entrepôt → déposer ; cabane → dormir
+- **Toucher un loup** : l'attaquer
+- **Construire** : choisir un plan, toucher le sol, valider
+- **❚❚ ▶ ▶▶ ▶▶▶** : pause et vitesses · **⚙** : nouvelle partie
+- `?seed=1234` dans l'adresse : rejouer un monde précis
+
 ## Structure
 
 ```
 src/
-  main.ts            point d'entrée, configuration de Phaser
-  config.ts          constantes (taille des tuiles, de la carte)
-  game/
-    world.ts         données du monde (terrain, arbres) — sans affichage
-    pathfinding.ts   recherche de chemin (BFS)
-    Villager.ts      personnage + exécution des ordres
+  main.ts              point d'entrée, configuration de Phaser
+  config.ts            constantes (taille des tuiles, de la carte)
+  game/                logique du jeu (sans affichage, ou presque)
+    colony.ts          état de la partie : monde, stock, bâtiments, personnages, loups, sauvegarde
+    world.ts           génération du monde, terrain, objets récoltables
+    noise.ts           bruit et aléatoire déterministes (graine)
+    clock.ts           temps, saisons, jour/nuit
+    items.ts           ressources, inventaire, stock
+    buildings.ts       plans de construction
+    Villager.ts        personnage : ordres, besoins, combat
+    Wolf.ts            loup : chasse nocturne
+    pathfinding.ts     recherche de chemin
   scenes/
-    BootScene.ts     génère les textures provisoires
-    GameScene.ts     carte, caméra, gestion des touches
-    UIScene.ts       interface (ressources, aide)
-public/              manifest PWA et icônes
+    BootScene.ts       textures provisoires générées en code
+    GameScene.ts       carte, caméra, touches, placement des bâtiments
+    UIScene.ts         interface : stocks, heure, personnage, menus, nuit
+docs/GAME_DESIGN.md    vision, décisions, règles et feuille de route
 ```
-
-## Prototype actuel
-
-- Carte 40×40 générée, avec lac et forêt
-- Toucher le sol : le personnage s'y rend (pathfinding)
-- Toucher un arbre : le personnage va le couper et récolte 3 bois
-
-## Idées pour la suite
-
-Construction de bâtiments, besoins des personnages (faim, énergie), PNJ et système de confiance,
-cycle jour/nuit, sauvegarde automatique, vrais graphismes (packs gratuits Kenney.nl).

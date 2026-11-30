@@ -70,21 +70,34 @@ Décisions :
 - **Monde généré** à chaque partie : lacs, forêts, relief, ressources et points d'intérêt placés par graine.
 - Pistes pour plus tard : factions et réputation, PNJ qui voyagent, caravanes, raids nocturnes, stockage par catégorie.
 
-## Feuille de route proposée
+## Feuille de route
 
 1. ✅ **Fondations** : pause/vitesses, cycle jour/nuit saisonnier, file d'ordres, ramassage rapide par zone
-2. **Inventaire** : slots par personnage, stock visible à l'écran, dépôt au stock
-3. **Construction** : menu de plans, première cabane, stockage
-4. **Besoins** : faim, énergie, malus, mort ; nourriture (baies, chasse)
-5. **Nuit dangereuse** : premiers ennemis, feu de camp, défense simple
-6. **PNJ** : apparition, personnalités, confiance, recrutement
-7. **Sauvegarde**, puis **vrais graphismes** (Kenney, CC0) et sons
-8. Plus tard : tower defense, génération de carte plus riche, factions
+2. ✅ **Inventaire** : 8 emplacements (piles de 20), stock du village visible, dépôt automatique, entrepôts pleins
+3. ✅ **Construction** : entrepôt (+150), feu de camp (lumière), cabane 2×2 (lit). Le personnage va chercher les matériaux au stock, les livre, puis construit
+4. ✅ **Besoins** : faim, énergie, santé ; malus (−30 % vitesse et travail) ; repas et sommeil automatiques ; mort et réapparition
+5. ✅ **Nuit dangereuse (première version)** : loups la nuit, combat automatique, le feu les tient à distance, la cabane protège, ils partent à l'aube
+6. ⏳ **PNJ** : apparition, personnalités, confiance, recrutement
+7. ✅ **Sauvegarde automatique** (toutes les 20 s et à la fermeture) · ⏳ vrais graphismes et sons
+8. Plus tard : blessures par membre, tower defense, biomes, factions, cuisine, agriculture
+
+## Règles actuelles (chiffres)
+
+| Élément | Valeur |
+|---|---|
+| Monde | 80×60 tuiles, généré par graine (eau, sable, herbe, rocaille), camp loin de l'eau |
+| Récolte | Arbre : 3 bois (1,8 s) · Rocher : 2 pierres (2,6 s) · Buisson : 3 nourriture (0,9 s), repousse en 2 jours, pas en hiver |
+| Stock | Caisse de départ : 100 places, 6 nourriture au départ |
+| Faim | 100 → 0 en 36 h de jeu ; à 0, la santé baisse (mort en 12 h) ; 1 nourriture = +20 |
+| Énergie | 100 → 0 en 18 h d'éveil ; dodo : 8 h en cabane, 12 h dehors ; à 0, il s'effondre |
+| Besoins auto | Mange sous 35 de faim ; dort sous 25 d'énergie la nuit (ou sous 10) |
+| Mort | Perte de l'inventaire, retour au camp 2 h plus tard (50 faim, 60 santé) |
+| Loups | La nuit, 1 au début puis +1 tous les 2 jours (max 5). 30 PV, morsure 8, lâchent 2 viandes |
+| Combat | Automatique au contact (10 dégâts / 0,9 s). Toucher un loup = ordre d'attaque |
 
 ## Questions ouvertes
 
-- Nombre de slots par personnage et taille des piles (proposition : 8 slots, piles de 20).
 - Types d'ennemis de la nuit.
 - Taille du monde généré et biomes (forêt, plaine, désert, montagne, neige selon la saison ?).
-- Mort d'un personnage : perte d'une partie de l'inventaire et réapparition au village (style Terraria), ou mort définitive pour les PNJ recrutés ?
+- Mort : pour l'instant, perte de l'inventaire et retour au camp (style Terraria). Mort définitive pour les PNJ recrutés ?
 - Choix de difficulté au lancement (réglages de faim, de dangers nocturnes) ?

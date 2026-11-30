@@ -1,17 +1,19 @@
+import { MAP_H, MAP_W } from "../config";
+
 export interface Point {
   x: number;
   y: number;
 }
 
-const DIRS: Point[] = [
-  { x: 1, y: 0 },
-  { x: -1, y: 0 },
-  { x: 0, y: 1 },
-  { x: 0, y: -1 },
+const DIRS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
 ];
 
 /**
- * Recherche en largeur (BFS) sur grille, 4 directions.
+ * Recherche en largeur (BFS) sur la grille, 4 directions.
  * Renvoie le chemin (sans la case de départ) vers la case la plus proche
  * qui satisfait `isGoal`, ou null si rien n'est atteignable.
  */
@@ -20,27 +22,43 @@ export function findPath(
   isGoal: (p: Point) => boolean,
   isWalkable: (p: Point) => boolean,
 ): Point[] | null {
-  const key = (p: Point) => `${p.x},${p.y}`;
-  const prev = new Map<string, Point | null>([[key(start), null]]);
-  const queue: Point[] = [start];
+  const W = MAP_W;
+  const prev = new Int32Array(W * MAP_H).fill(-2);
+  const queue = new Int32Array(W * MAP_H);
+  const s = start.y * W + start.x;
+  prev[s] = -1;
+  let head = 0;
+  let tail = 0;
+  queue[tail++] = s;
 
-  for (let i = 0; i < queue.length; i++) {
-    const cur = queue[i];
-    if (isGoal(cur)) {
+  while (head < tail) {
+    const c = queue[head++];
+    const cx = c % W;
+    const cy = (c / W) | 0;
+    if (isGoal({ x: cx, y: cy })) {
       const path: Point[] = [];
-      let p: Point | null = cur;
-      while (p && key(p) !== key(start)) {
-        path.unshift(p);
-        p = prev.get(key(p)) ?? null;
-      }
-      return path;
+      for (let k = c; k !== s; k = prev[k]) path.push({ x: k % W, y: (k / W) | 0 });
+      return path.reverse();
     }
-    for (const d of DIRS) {
-      const n = { x: cur.x + d.x, y: cur.y + d.y };
-      if (prev.has(key(n)) || !isWalkable(n)) continue;
-      prev.set(key(n), cur);
-      queue.push(n);
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= MAP_H) continue;
+      const n = ny * W + nx;
+      if (prev[n] !== -2 || !isWalkable({ x: nx, y: ny })) continue;
+      prev[n] = c;
+      queue[tail++] = n;
     }
   }
   return null;
+}
+
+/** Prédicat : la case touche (4 directions) le rectangle x,y,w,h sans être dedans. */
+export function adjacentTo(x: number, y: number, w = 1, h = 1) {
+  return (p: Point) => {
+    const inX = p.x >= x && p.x < x + w;
+    const inY = p.y >= y && p.y < y + h;
+    if (inX && inY) return false;
+    return (inY && (p.x === x - 1 || p.x === x + w)) || (inX && (p.y === y - 1 || p.y === y + h));
+  };
 }
