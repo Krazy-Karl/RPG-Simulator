@@ -77,7 +77,7 @@ Décisions :
 3. ✅ **Construction** : entrepôt (+150), feu de camp (lumière), cabane 2×2 (lit). Le personnage va chercher les matériaux au stock, les livre, puis construit
 4. ✅ **Besoins** : faim, énergie, santé ; malus (−30 % vitesse et travail) ; repas et sommeil automatiques ; mort et réapparition
 5. ✅ **Nuit dangereuse (première version)** : loups la nuit, combat automatique, le feu les tient à distance, la cabane protège, ils partent à l'aube
-6. ⏳ **PNJ** : apparition, personnalités, confiance, recrutement
+6. ✅ **PNJ (première version)** : un inconnu au départ puis un tous les 3 jours (max 3), 2 traits chacun dont certains négatifs, confiance (discuter +8 une fois par jour, cadeau de 3 nourriture +15), recrutement à 60 %, plusieurs personnages contrôlables (onglets)
 7. ✅ **Sauvegarde automatique** (toutes les 20 s et à la fermeture) · ⏳ vrais graphismes et sons
 8. Plus tard : blessures par membre, tower defense, biomes, factions, cuisine, agriculture
 
@@ -94,6 +94,8 @@ Décisions :
 | Mort | Perte de l'inventaire, retour au camp 2 h plus tard (50 faim, 60 santé) |
 | Loups | La nuit, 1 au début puis +1 tous les 2 jours (max 5). 30 PV, morsure 8, lâchent 2 viandes |
 | Combat | Automatique au contact (10 dégâts / 0,9 s). Toucher un loup = ordre d'attaque |
+| Traits | Travailleur / Paresseux · Sobre / Glouton · Costaud / Peureux · Vif / Lent (2 par PNJ, jamais opposés) |
+| Confiance | Départ 10-25 %. Discuter +8 (1×/jour), cadeau +15 (Glouton +24), recrutement à 60 % |
 
 ## Questions ouvertes
 

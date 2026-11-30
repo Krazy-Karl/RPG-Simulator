@@ -5,6 +5,7 @@ import { GAME_MIN_PER_REAL_SEC } from "./clock";
 import type { Colony } from "./colony";
 import { bagIsEmpty, bagToString, Inventory, ITEM_LIST, type Slot } from "./items";
 import { adjacentTo, findPath, type Point } from "./pathfinding";
+import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
 import { HARVEST, isHarvestable } from "./world";
 
 /** Ordres possibles. Le joueur en donne certains ; le personnage s'en donne d'autres (manger, dormir, déposer). */
@@ -15,7 +16,8 @@ export type Order =
   | { kind: "build"; site: number }
   | { kind: "eat"; auto?: boolean }
   | { kind: "sleep"; auto?: boolean }
-  | { kind: "attack"; wolf: number };
+  | { kind: "attack"; wolf: number }
+  | { kind: "talk"; npc: number; what: "chat" | "gift" | "recruit" };
 
 export interface VillagerSave {
   name: string;
@@ -27,6 +29,12 @@ export interface VillagerSave {
   slots: (Slot | null)[];
   dead: boolean;
   respawnLeft: number;
+  recruited?: boolean;
+  traits?: TraitId[];
+  trust?: number;
+  home?: Point;
+  lastChatDay?: number;
+  tint?: number;
 }
 
 interface Action {
@@ -82,6 +90,15 @@ export class Villager {
   private warnedNoFood = false;
   private fightCd = 0;
   fighting = false;
+  /** false = inconnu rencontré dans le monde (pas encore contrôlable). */
+  recruited = true;
+  traits: TraitId[] = [];
+  /** Confiance envers le joueur (0-100), pour les inconnus. */
+  trust = 0;
+  home: Point;
+  lastChatDay = -1;
+  tint = 0xffffff;
+  private wanderCd = 0;
 
   constructor(
     readonly colony: Colony,
@@ -90,12 +107,28 @@ export class Villager {
     readonly name: string,
   ) {
     this.tile = { ...start };
+    this.home = { ...start };
+  }
+
+  /** Multiplicateur combiné des traits pour une caractéristique. */
+  mul(k: "work" | "move" | "hunger" | "energy" | "damage" | "gift") {
+    return this.traits.reduce((m, t) => m * (TRAITS[t][k] ?? 1), 1);
+  }
+
+  get canRecruit() {
+    return !this.recruited && this.trust >= TRUST_TO_RECRUIT;
   }
 
   static load(colony: Colony, id: number, s: VillagerSave) {
     const v = new Villager(colony, id, { x: s.x, y: s.y }, s.name);
     Object.assign(v, { hunger: s.hunger, energy: s.energy, health: s.health, dead: s.dead, respawnLeft: s.respawnLeft });
     v.inv.slots = s.slots.map((sl) => (sl ? { ...sl } : null));
+    v.recruited = s.recruited ?? true;
+    v.traits = s.traits ?? [];
+    v.trust = s.trust ?? 0;
+    v.home = s.home ?? { x: s.x, y: s.y };
+    v.lastChatDay = s.lastChatDay ?? -1;
+    v.tint = s.tint ?? 0xffffff;
     return v;
   }
 
@@ -110,11 +143,18 @@ export class Villager {
       slots: this.inv.slots.map((s) => (s ? { ...s } : null)),
       dead: this.dead,
       respawnLeft: this.respawnLeft,
+      recruited: this.recruited,
+      traits: this.traits,
+      trust: this.trust,
+      home: this.home,
+      lastChatDay: this.lastChatDay,
+      tint: this.tint,
     };
   }
 
   attach(scene: Phaser.Scene) {
     this.sprite = scene.add.sprite(px(this.tile.x), px(this.tile.y), this.dead ? "tomb" : "villager");
+    if (this.tint !== 0xffffff) this.sprite.setTint(this.tint);
   }
 
   /** Malus : faim, fatigue et blessures ralentissent le personnage et son travail. */
@@ -123,7 +163,7 @@ export class Villager {
     if (this.hunger < 25) e -= 0.3;
     if (this.energy < 20) e -= 0.3;
     if (this.health < 30) e -= 0.2;
-    return Math.max(0.3, e);
+    return Math.max(0.3, e) * this.mul("work");
   }
 
   get maluses() {
@@ -140,6 +180,7 @@ export class Villager {
   }
 
   get status() {
+    if (!this.recruited) return "Inconnu";
     if (this.fighting) return "Se bat contre un loup !";
     if (this.dead) {
       const h = Math.ceil(this.respawnLeft / H);
@@ -165,6 +206,8 @@ export class Villager {
         return "Va dormir";
       case "attack":
         return "Attaque un loup";
+      case "talk":
+        return o.what === "gift" ? "Va offrir un cadeau" : o.what === "recruit" ? "Va proposer de rejoindre le village" : "Va discuter";
     }
   }
 
@@ -220,6 +263,7 @@ export class Villager {
 
   update(dt: number) {
     if (dt <= 0) return;
+    if (!this.recruited) return this.wander(dt);
     if (this.dead) {
       this.respawnLeft -= dt;
       if (this.respawnLeft <= 0) this.respawn();
@@ -245,7 +289,7 @@ export class Villager {
       }
       if (this.fightCd <= 0) {
         this.fightCd = PUNCH_MS;
-        foe.hurt(PUNCH, this);
+        foe.hurt(Math.round(PUNCH * this.mul("damage")), this);
       }
       return;
     }
@@ -277,6 +321,17 @@ export class Villager {
     }
   }
 
+  /** Un inconnu flâne autour de son campement. */
+  private wander(dt: number) {
+    if (this.path.length > 0) return this.walk(dt);
+    this.wanderCd -= dt;
+    if (this.wanderCd > 0) return;
+    this.wanderCd = 4000 + Math.random() * 5000;
+    const w = this.colony.world;
+    const goal = { x: this.home.x + Math.round((Math.random() - 0.5) * 6), y: this.home.y + Math.round((Math.random() - 0.5) * 6) };
+    if (w.isWalkable(goal)) this.path = findPath(this.tile, (p) => p.x === goal.x && p.y === goal.y, (q) => w.isWalkable(q))?.slice(0, 6) ?? [];
+  }
+
   private walk(dt: number) {
     const next = this.path[0];
     if (!this.colony.world.isWalkable(next)) {
@@ -295,7 +350,8 @@ export class Villager {
     const dx = tx - cx;
     const dy = ty - cy;
     const dist = Math.hypot(dx, dy);
-    const step = (SPEED * this.efficiency * dt) / 1000;
+    const eff = this.recruited ? this.efficiency / this.mul("work") : 0.6;
+    const step = (SPEED * eff * this.mul("move") * dt) / 1000;
     if (dist <= step) {
       s?.setPosition(tx, ty);
       this.tile = { ...next };
@@ -309,11 +365,11 @@ export class Villager {
 
   private tickNeeds(dt: number) {
     const sleepFactor = this.sleeping ? 0.5 : 1;
-    this.hunger = clamp(this.hunger - dt * HUNGER_PER_MS * sleepFactor);
+    this.hunger = clamp(this.hunger - dt * HUNGER_PER_MS * sleepFactor * this.mul("hunger"));
     if (this.sleeping) {
       this.energy = clamp(this.energy + dt * (this.bed !== null ? SLEEP_BED_PER_MS : SLEEP_GROUND_PER_MS));
     } else {
-      this.energy = clamp(this.energy - dt * ENERGY_PER_MS);
+      this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy"));
     }
     if (this.hunger <= 0) this.health = clamp(this.health - dt * HEALTH_DRAIN_PER_MS);
     else if (this.hunger > 50) this.health = clamp(this.health + dt * HEALTH_REGEN_PER_MS);
@@ -489,6 +545,22 @@ export class Villager {
           left: 100,
           run: () => {
             if (c.wolf(o.wolf)) this.queue.unshift(o);
+          },
+        };
+        return true;
+      }
+
+      case "talk": {
+        const npc = c.villagerById(o.npc);
+        if (!npc || npc.recruited) return fail();
+        if (!go(adjacentTo(npc.tile.x, npc.tile.y))) return fail();
+        this.action = {
+          ms: 1500,
+          left: 1500,
+          run: () => {
+            // L'inconnu a pu bouger : on se rapproche encore
+            if (Math.abs(npc.tile.x - this.tile.x) + Math.abs(npc.tile.y - this.tile.y) > 1) this.queue.unshift(o);
+            else c.interact(this, npc, o.what);
           },
         };
         return true;

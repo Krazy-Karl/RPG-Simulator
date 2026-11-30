@@ -49,7 +49,7 @@ export class Wolf {
     let best: Villager | null = null;
     let bd = SIGHT + 1;
     for (const v of this.colony.villagers) {
-      if (v.dead || v.sheltered || this.colony.inLight(v.tile)) continue;
+      if (!v.recruited || v.dead || v.sheltered || this.colony.inLight(v.tile)) continue;
       const d = Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y);
       if (d < bd) {
         bd = d;

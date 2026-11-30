@@ -3,7 +3,8 @@ import { TILE } from "../config";
 import { BLUEPRINTS, BUILD_ORDER, type BuildingType } from "../game/buildings";
 import type { Colony } from "../game/colony";
 import { bagToString, ITEM_LIST, ITEMS, type Item } from "../game/items";
-import { HUNGRY, TIRED } from "../game/Villager";
+import { TRAITS, TRUST_TO_RECRUIT } from "../game/traits";
+import { HUNGRY, TIRED, type Villager } from "../game/Villager";
 import type { GameScene } from "./GameScene";
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -66,6 +67,17 @@ export class UIScene extends Phaser.Scene {
   private newGameBtn!: Text;
   private confirmNew = false;
 
+  private traitsText!: Text;
+  private tabs: Text[] = [];
+  private tabKey = "";
+  private npcPanel!: Phaser.GameObjects.Container;
+  private npcId: number | null = null;
+  private npcName!: Text;
+  private npcTraits!: Text;
+  private npcTrustFill!: Rect;
+  private npcTrustText!: Text;
+  private npcRecruit!: Text;
+
   private toastText!: Text;
   private toastTimer?: Phaser.Time.TimerEvent;
   private hint!: Text;
@@ -84,6 +96,9 @@ export class UIScene extends Phaser.Scene {
     this.slots = [];
     this.heroBtns = [];
     this.menuRows = [];
+    this.tabs = [];
+    this.tabKey = "";
+    this.npcId = null;
     this.confirmNew = false;
 
     this.night = this.add.renderTexture(0, 0, this.scale.width, this.scale.height).setOrigin(0).setDepth(0);
@@ -95,6 +110,7 @@ export class UIScene extends Phaser.Scene {
     this.createBuildMenu();
     this.createPlaceBar();
     this.createGearPanel();
+    this.createNpcPanel();
 
     this.toastText = this.text(0, 0, "", 14).setOrigin(0.5, 0).setDepth(40).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
     this.hint = this.text(0, 0, "Touche un arbre, un rocher ou un buisson : il va le récolter\nAppui long + glisser : toute une zone · Glisser : déplacer la vue", 13)
@@ -109,13 +125,19 @@ export class UIScene extends Phaser.Scene {
     const onToast = (m: string) => this.toast(m);
     const onPlace = (s: { type: BuildingType; valid: boolean; set: boolean }) => this.showPlaceBar(s);
     const onPlaceEnd = () => this.placeBar.setVisible(false);
+    const onNpcOpen = (id: number) => this.openNpc(id);
+    const onNpcClose = () => this.closeNpc();
     ev.on("toast", onToast);
     ev.on("place:update", onPlace);
     ev.on("place:end", onPlaceEnd);
+    ev.on("npc:open", onNpcOpen);
+    ev.on("npc:close", onNpcClose);
     this.events.once("shutdown", () => {
       ev.off("toast", onToast);
       ev.off("place:update", onPlace);
       ev.off("place:end", onPlaceEnd);
+      ev.off("npc:open", onNpcOpen);
+      ev.off("npc:close", onNpcClose);
       this.scale.off("resize", this.layout, this);
     });
 
@@ -158,6 +180,7 @@ export class UIScene extends Phaser.Scene {
     this.cardBg = this.panel(CARD_W, CARD_H);
     this.cardBg.on("pointerdown", () => this.game.events.emit("cam:follow"));
     this.nameText = this.text(0, 0, "", 15).setFontStyle("bold");
+    this.traitsText = this.text(0, 0, "", 11, COL.muted);
     this.statusText = this.text(0, 0, "", 12, COL.muted);
     for (const label of ["Faim", "Énergie", "Santé"]) {
       this.bars.push({
@@ -235,6 +258,60 @@ export class UIScene extends Phaser.Scene {
     this.gearPanel = this.add.container(0, 0, [bg, seed, this.newGameBtn, saved]).setDepth(50).setVisible(false).setSize(230, 96);
   }
 
+  private createNpcPanel() {
+    const w = 330;
+    const h = 214;
+    const bg = this.panel(w, h);
+    this.npcName = this.text(14, 10, "", 16).setFontStyle("bold");
+    const close = this.button("✕", () => this.closeNpc(), 13).setPosition(w - 38, 8);
+    const sub = this.text(14, 32, "Inconnu · il faut gagner sa confiance", 11, COL.muted);
+    this.npcTraits = this.text(14, 54, "", 12).setLineSpacing(5).setWordWrapWidth(w - 28);
+    const trustLabel = this.text(14, 120, "Confiance", 11, COL.muted);
+    const trustBg = this.add.rectangle(84, 124, 180, 8, 0x000000, 0.6).setOrigin(0).setDepth(20);
+    this.npcTrustFill = this.add.rectangle(84, 124, 0, 8, COL.warn).setOrigin(0).setDepth(21);
+    const mark = this.add.rectangle(84 + 180 * (TRUST_TO_RECRUIT / 100), 121, 2, 14, 0xffffff, 0.8).setOrigin(0.5, 0).setDepth(22);
+    this.npcTrustText = this.text(272, 118, "", 12);
+    const doIt = (what: "chat" | "gift" | "recruit") => {
+      if (this.npcId !== null) this.game.events.emit("npc:do", this.npcId, what);
+    };
+    const chat = this.button("Discuter", () => doIt("chat"), 13).setPosition(14, 150);
+    const gift = this.button("Cadeau", () => doIt("gift"), 13).setPosition(chat.x + chat.width + 6, 150);
+    this.npcRecruit = this.button("Recruter", () => doIt("recruit"), 13);
+    this.npcRecruit.setPosition(w - 14 - this.npcRecruit.width, 150);
+    const help = this.text(14, 190, `1 discussion par jour · Cadeau = 3 nourriture · Recruter dès ${TRUST_TO_RECRUIT} %`, 10, COL.muted);
+    this.npcPanel = this.add
+      .container(0, 0, [bg, this.npcName, close, sub, this.npcTraits, trustLabel, trustBg, this.npcTrustFill, mark, this.npcTrustText, chat, gift, this.npcRecruit, help])
+      .setDepth(50)
+      .setVisible(false)
+      .setSize(w, h);
+  }
+
+  private openNpc(id: number) {
+    const v = this.colony.villagerById(id);
+    if (!v || v.recruited) return;
+    this.npcId = id;
+    this.npcName.setText(v.name);
+    this.npcTraits.setText(v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name} : ${TRAITS[t].desc}`).join("\n"));
+    this.npcPanel.setVisible(true);
+  }
+
+  private closeNpc() {
+    this.npcId = null;
+    this.npcPanel.setVisible(false);
+  }
+
+  /** Onglets pour passer d'un personnage du village à l'autre. */
+  private refreshTabs(recruits: Villager[], selId: number) {
+    const key = recruits.map((v) => v.id).join(",");
+    if (key !== this.tabKey) {
+      this.tabKey = key;
+      this.tabs.forEach((t) => t.destroy());
+      this.tabs = recruits.length > 1 ? recruits.map((v) => this.button(v.name, () => this.game.events.emit("select", v.id), 12)) : [];
+      this.layout();
+    }
+    this.tabs.forEach((t, i) => t.setBackgroundColor(recruits[i].id === selId ? COL.btnOn : COL.btn));
+  }
+
   // ---------- Actions ----------
 
   private toggleGear() {
@@ -288,6 +365,11 @@ export class UIScene extends Phaser.Scene {
     const cy = H - CARD_H - 8;
     this.cardBg.setPosition(cx, cy);
     this.nameText.setPosition(cx + 10, cy + 7);
+    let tx = cx;
+    for (const t of this.tabs) {
+      t.setPosition(tx, cy - t.height - 6);
+      tx += t.width + 4;
+    }
     this.statusText.setPosition(cx + 10, cy + 27);
     this.bars.forEach((b, i) => {
       const x = cx + 10 + i * 84;
@@ -313,6 +395,7 @@ export class UIScene extends Phaser.Scene {
     this.ordersText.setPosition(W - 10, this.buildBtn.y - 6);
 
     this.menu.setPosition((W - this.menu.width) / 2, Math.max(8, (H - this.menu.height) / 2));
+    this.npcPanel.setPosition(Math.max(8, W - this.npcPanel.width - 8), Math.max(46, (H - this.npcPanel.height) / 2 - 10));
     this.placeBar.setPosition((W - 360) / 2, 50);
     this.toastText.setPosition(W / 2, 50);
     this.hint.setPosition(W / 2, H * 0.36);
@@ -322,7 +405,8 @@ export class UIScene extends Phaser.Scene {
 
   update() {
     const c = this.colony;
-    const hero = this.gs.hero;
+    const hero = this.gs.sel;
+    this.refreshTabs(c.villagers.filter((v) => v.recruited), hero.id);
 
     // Stocks
     let x = 16;
@@ -342,6 +426,7 @@ export class UIScene extends Phaser.Scene {
     // Carte du personnage
     const mal = hero.maluses;
     this.nameText.setText(hero.name);
+    this.traitsText.setText(hero.traits.map((t) => TRAITS[t].name).join(" · ")).setPosition(this.nameText.x + this.nameText.width + 8, this.nameText.y + 3);
     this.statusText.setText(hero.status + (mal.length && !hero.dead ? ` · ${mal.join(", ")}` : ""));
     const vals = [hero.hunger, hero.energy, hero.health];
     const lows = [HUNGRY, TIRED, 30];
@@ -361,6 +446,16 @@ export class UIScene extends Phaser.Scene {
     });
     const n = hero.orderCount;
     this.ordersText.setText(n > 0 ? `${n} ordre${n > 1 ? "s" : ""} en file` : "");
+
+    if (this.npcId !== null) {
+      const v = c.villagerById(this.npcId);
+      if (!v || v.recruited) this.closeNpc();
+      else {
+        this.npcTrustFill.setSize(150 * (v.trust / 100), 8).setFillStyle(v.trust >= TRUST_TO_RECRUIT ? COL.good : COL.warn);
+        this.npcTrustText.setText(`${v.trust} %`);
+        this.npcRecruit.setAlpha(v.canRecruit ? 1 : 0.45);
+      }
+    }
 
     this.drawNight();
   }

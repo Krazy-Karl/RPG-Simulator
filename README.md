@@ -27,6 +27,8 @@ Ouvre l'adresse affichée (sur téléphone : même Wi-Fi, utilise l'adresse « N
 - **Toucher le sol** : aller là (annule la file)
 - **Toucher un bâtiment** : chantier → construire ; entrepôt → déposer ; cabane → dormir
 - **Toucher un loup** : l'attaquer
+- **Toucher un inconnu** (nom en jaune) : discuter, offrir un cadeau, recruter
+- **Toucher un membre du village** ou son onglet : le sélectionner (c'est lui qui reçoit les ordres)
 - **Construire** : choisir un plan, toucher le sol, valider
 - **❚❚ ▶ ▶▶ ▶▶▶** : pause et vitesses · **⚙** : nouvelle partie
 - `?seed=1234` dans l'adresse : rejouer un monde précis
@@ -46,6 +48,7 @@ src/
     buildings.ts       plans de construction
     Villager.ts        personnage : ordres, besoins, combat
     Wolf.ts            loup : chasse nocturne
+    traits.ts          personnalités des PNJ, confiance
     pathfinding.ts     recherche de chemin
   scenes/
     BootScene.ts       textures provisoires générées en code

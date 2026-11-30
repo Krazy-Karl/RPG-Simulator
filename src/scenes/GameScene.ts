@@ -30,6 +30,10 @@ export class GameScene extends Phaser.Scene {
   private ghost!: Phaser.GameObjects.Image;
   private ghostBox!: Phaser.GameObjects.Rectangle;
   private press: Press | null = null;
+  /** Personnage sélectionné : c'est lui qui reçoit les ordres. */
+  selectedId = 0;
+  private labels = new Map<number, Phaser.GameObjects.Text>();
+  private ring!: Phaser.GameObjects.Ellipse;
   private season = -1;
   private saveTimer = 0;
   private freshStart = false;
@@ -42,6 +46,17 @@ export class GameScene extends Phaser.Scene {
     return this.colony.villagers[0];
   }
 
+  /** Le personnage sélectionné (le héros par défaut). */
+  get sel(): Villager {
+    return this.colony.villagers.find((v) => v.id === this.selectedId && v.recruited) ?? this.hero;
+  }
+
+  select(v: Villager) {
+    if (!v.recruited) return;
+    this.selectedId = v.id;
+    if (v.sprite) this.cameras.main.startFollow(v.sprite, true, 0.1, 0.1);
+  }
+
   init(data: { fresh?: boolean }) {
     this.freshStart = !!data?.fresh;
   }
@@ -51,14 +66,17 @@ export class GameScene extends Phaser.Scene {
     this.objSprites.clear();
     this.bSprites.clear();
     this.marks.clear();
+    this.labels.clear();
     this.placing = null;
+    this.selectedId = this.colony.villagers[0].id;
     this.season = -1;
     if (this.registry.get("speed") === undefined) this.registry.set("speed", 1);
 
     this.buildMap();
     for (const o of this.colony.world.objects.values()) this.addObjectSprite(o);
     for (const b of this.colony.buildings) this.addBuildingSprite(b);
-    for (const v of this.colony.villagers) v.attach(this);
+    this.ring = this.add.ellipse(0, 0, 24, 9, 0xffe066, 0.55).setDepth(1);
+    for (const v of this.colony.villagers) this.addVillager(v);
 
     this.moveMarker = this.add.rectangle(0, 0, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffffff, 0.9).setDepth(500).setVisible(false);
     this.zoneBox = this.add.rectangle(0, 0, TILE, TILE, 0xffe066, 0.22).setOrigin(0).setStrokeStyle(2, 0xffe066, 1).setDepth(600).setVisible(false);
@@ -128,6 +146,16 @@ export class GameScene extends Phaser.Scene {
     this.layer = map.createLayer(0, ts, 0, 0)!;
   }
 
+  private addVillager(v: Villager) {
+    v.attach(this);
+    const label = this.add
+      .text(0, 0, v.name, { fontFamily: "system-ui, sans-serif", fontSize: "10px", color: "#ffffff", stroke: "#000000", strokeThickness: 3 })
+      .setOrigin(0.5, 1)
+      .setResolution(3)
+      .setDepth(700);
+    this.labels.set(v.id, label);
+  }
+
   private addObjectSprite(o: WorldObject) {
     const tex = o.type === "bush" ? (o.berries ? "bush" : "bush-empty") : o.type;
     const img = this.add.image(o.x * TILE, (o.y + 1) * TILE, tex).setOrigin(0, 1).setDepth(o.y + 0.9);
@@ -189,6 +217,8 @@ export class GameScene extends Phaser.Scene {
     });
     c.on("toast", (msg: string) => this.game.events.emit("toast", msg));
     c.on("wolf:added", (w: Wolf) => w.attach(this));
+    c.on("villager:added", (v: Villager) => this.addVillager(v));
+    c.on("villager:recruited", (v: Villager) => this.game.events.emit("npc:close", v.id));
     c.on("wolf:removed", (w: Wolf) => {
       if (!w.sprite) return;
       const { sprite, hpBar } = w;
@@ -219,10 +249,15 @@ export class GameScene extends Phaser.Scene {
       ["build:choose", (type: BuildingType) => this.startPlacing(type)],
       ["build:confirm", () => this.confirmPlacing()],
       ["build:cancel", () => this.stopPlacing()],
-      ["cam:follow", () => this.cameras.main.startFollow(this.hero.sprite!, true, 0.1, 0.1)],
-      ["hero:eat", () => this.hero.interrupt({ kind: "eat" })],
-      ["hero:sleep", () => this.hero.interrupt({ kind: "sleep" })],
-      ["hero:cancel", () => this.hero.clear()],
+      ["cam:follow", () => this.select(this.sel)],
+      ["hero:eat", () => this.sel.interrupt({ kind: "eat" })],
+      ["hero:sleep", () => this.sel.interrupt({ kind: "sleep" })],
+      ["hero:cancel", () => this.sel.clear()],
+      ["select", (id: number) => {
+        const v = this.colony.villagerById(id);
+        if (v) this.select(v);
+      }],
+      ["npc:do", (id: number, what: "chat" | "gift" | "recruit") => this.sel.enqueue({ kind: "talk", npc: id, what })],
       ["game:new", () => this.newGame()],
     ];
     for (const [name, fn] of handlers) ev.on(name, fn);
@@ -230,7 +265,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private startPlacing(type: BuildingType) {
-    const t = this.hero.tile;
+    const t = this.sel.tile;
     this.placing = { type, x: t.x + 1, y: t.y + 1, valid: false, set: false };
     this.ghost.setTexture(BLUEPRINTS[type].texture);
     this.updateGhost();
@@ -262,7 +297,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const b = this.colony.addBuilding(p.type, p.x, p.y);
-    this.hero.enqueue({ kind: "build", site: b.id });
+    this.sel.enqueue({ kind: "build", site: b.id });
     this.stopPlacing();
   }
 
@@ -305,22 +340,31 @@ export class GameScene extends Phaser.Scene {
       Object.assign(this.placing, { x: tile.x, y: tile.y, set: true });
       return this.updateGhost();
     }
-    if (this.hero.dead) return this.game.events.emit("toast", `${this.hero.name} est mort, il reviendra bientôt`);
+    // Toucher un personnage : le sélectionner, ou parler à un inconnu
+    const who = c.villagerAt(tile);
+    if (who) {
+      if (who.recruited) this.select(who);
+      else this.game.events.emit("npc:open", who.id);
+      return;
+    }
+
+    const sel = this.sel;
+    if (sel.dead) return this.game.events.emit("toast", `${sel.name} est mort, il reviendra bientôt`);
 
     const wolf = c.wolfNear(tile, 1);
-    if (wolf) return this.hero.interrupt({ kind: "attack", wolf: wolf.id });
+    if (wolf) return sel.interrupt({ kind: "attack", wolf: wolf.id });
 
     const b = c.buildingAt(tile);
     if (b) {
-      if (!b.built) this.hero.enqueue({ kind: "build", site: b.id });
-      else if (b.storage > 0) this.hero.enqueue({ kind: "deposit" });
-      else if (b.type === "hut") this.hero.interrupt({ kind: "sleep" });
+      if (!b.built) sel.enqueue({ kind: "build", site: b.id });
+      else if (b.storage > 0) sel.enqueue({ kind: "deposit" });
+      else if (b.type === "hut") sel.interrupt({ kind: "sleep" });
       return;
     }
     if (isHarvestable(c.world.objectAt(tile))) return this.queueHarvest(tile);
     if (c.world.isWalkable(tile)) {
-      this.hero.clear(); // aller quelque part annule la file
-      this.hero.enqueue({ kind: "move", to: tile });
+      sel.clear(); // aller quelque part annule la file
+      sel.enqueue({ kind: "move", to: tile });
       this.moveMarker.setPosition(tile.x * TILE, tile.y * TILE);
     }
   }
@@ -328,7 +372,7 @@ export class GameScene extends Phaser.Scene {
   private queueHarvest(p: Point) {
     const k = key(p);
     if (this.marks.has(k)) return;
-    this.hero.enqueue({ kind: "harvest", at: p });
+    this.sel.enqueue({ kind: "harvest", at: p });
     this.marks.set(k, this.add.rectangle(p.x * TILE, p.y * TILE, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffe066, 1).setDepth(450));
   }
 
@@ -341,7 +385,7 @@ export class GameScene extends Phaser.Scene {
         if (isHarvestable(w.objectAt({ x, y })) && !this.marks.has(`${x},${y}`)) todo.push({ x, y });
       }
     }
-    let from = this.hero.tile;
+    let from = this.sel.tile;
     while (todo.length) {
       let bi = 0;
       let bd = Infinity;
@@ -390,8 +434,18 @@ export class GameScene extends Phaser.Scene {
 
     this.colony.update(dt);
 
-    for (const v of this.colony.villagers) v.sprite?.setDepth(v.sprite.y / TILE + 0.5);
-    const cur = this.hero.current;
+    for (const v of this.colony.villagers) {
+      const sp = v.sprite;
+      if (!sp) continue;
+      sp.setDepth(sp.y / TILE + 0.5);
+      const label = this.labels.get(v.id);
+      label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(v.recruited ? v.name : `${v.name} · ${v.trust} %`);
+      label?.setColor(v.recruited ? "#ffffff" : "#ffe08a");
+    }
+    const selSprite = this.sel.sprite;
+    this.ring.setVisible(!!selSprite?.visible && this.colony.villagers.filter((v) => v.recruited).length > 1);
+    if (selSprite) this.ring.setPosition(selSprite.x, selSprite.y + 12).setDepth(selSprite.depth - 0.01);
+    const cur = this.sel.current;
     this.moveMarker.setVisible(cur?.kind === "move");
 
     const season = this.colony.clock.season;
