@@ -12,7 +12,11 @@ export interface Hamlet {
   pop: number;
   wealth: number;
   built: number;
+  /** 0 hameau, 1 village, 2 bourg. */
+  tier?: number;
 }
+
+export const HAMLET_TIERS = ["Hameau", "Village", "Bourg"];
 
 /** Tanière de loups : plus elle est grosse, plus il y a de loups la nuit. Seul le joueur peut la détruire. */
 export interface Den {
@@ -23,7 +27,7 @@ export interface Den {
 }
 
 const HAMLET_NAMES = ["Bellerive", "Hautval", "Mirefeuille", "Pierrebrune", "Valombre", "Combe-Grise", "Fondrille", "Ormeval"];
-const HAMLET_PLAN = ["hut", "stock", "hut", "campfire", "hut", "hut"] as const;
+const HAMLET_PLAN = ["hut", "stock", "field", "hut", "campfire", "hut", "palisade", "hut", "tower", "hut"] as const;
 /** Une « étape » d'évolution par heure de jeu (×vitesse choisie). */
 const TICK = MS_PER_GAME_HOUR;
 
@@ -83,6 +87,12 @@ export class Evolution {
     const max = Math.min(4, 1 + Math.floor(c.clock.day / 5));
     if (c.hamlets.length < max && Math.random() < 0.12) this.foundHamlet();
     for (const h of c.hamlets) this.growHamlet(h);
+    // Les habitants des hameaux progressent aussi sans toi
+    for (const v of c.villagers) {
+      if (v.hamletId === null || v.recruited) continue;
+      const skills = ["wood", "stone", "food", "build", "combat"] as const;
+      if (Math.random() < 0.25) v.xp[skills[Math.floor(Math.random() * skills.length)]] += 4 + Math.floor(Math.random() * 7);
+    }
   }
 
   private foundHamlet() {
@@ -119,13 +129,15 @@ export class Evolution {
     for (const o of w.objects.values()) {
       if (o.type === "bush") continue;
       const d = dist(o, h);
-      if (d > 7 || d >= bd || dist(o, w.spawn) < 14 || claimed.has(`${o.x},${o.y}`)) continue;
+      if (d > 10 || d >= bd || dist(o, w.spawn) < 14 || claimed.has(`${o.x},${o.y}`)) continue;
       bd = d;
       target = { x: o.x, y: o.y };
     }
     if (target) {
       c.harvest(target);
       h.wealth++;
+    } else {
+      h.wealth += 0.5; // plus rien autour : chasse, cueillette, commerce
     }
     if (h.wealth < 3 + h.built * 2) return;
     // Assez de ressources : une nouvelle construction
@@ -143,7 +155,11 @@ export class Evolution {
       if (type === "hut") {
         h.pop++;
         if (c.villagers.filter((v) => v.hamletId === h.id).length < 4) c.spawnResident(h);
-        c.toast(`${h.name} grandit : ${h.pop} habitants`);
+        const tier = h.pop >= 9 ? 2 : h.pop >= 5 ? 1 : 0;
+        if (tier > (h.tier ?? 0)) {
+          h.tier = tier;
+          c.toast(`${h.name} devient un ${HAMLET_TIERS[tier].toLowerCase()} (${h.pop} habitants)`);
+        } else c.toast(`${h.name} grandit : ${h.pop} habitants`);
       }
       return;
     }
@@ -164,7 +180,7 @@ export class Evolution {
       }
     }
     for (const d of c.dens) {
-      if (d.level < 3 && Math.random() < 0.04) {
+      if (d.level < 3 && Math.random() < 0.012) {
         d.level++;
         c.emit("den:changed", d);
       }

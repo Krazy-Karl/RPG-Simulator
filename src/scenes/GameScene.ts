@@ -3,11 +3,12 @@ import { MAP_H, MAP_W, TILE } from "../config";
 import { BLUEPRINTS, type Building, type BuildingType, remaining } from "../game/buildings";
 import { CLASSES, type ClassId } from "../game/classes";
 import { Colony, type ColonySave, type NewGameOptions } from "../game/colony";
-import type { Den } from "../game/evolution";
+import { type Den, HAMLET_TIERS } from "../game/evolution";
 import { bagToString } from "../game/items";
 import type { Point } from "../game/pathfinding";
 import type { Order, Villager } from "../game/Villager";
 import { type Occupation, occupationName, type PerkId } from "../game/skills";
+import type { TechId } from "../game/tech";
 import type { Wolf } from "../game/Wolf";
 import { isHarvestable, key, type WorldObject } from "../game/world";
 
@@ -17,12 +18,12 @@ const SAVE_KEY = "rpg-simulator-save-v1";
 const SAVE_EVERY_MS = 20000;
 const SEASON_TINT = [0xffffff, 0xfff6dc, 0xf4e2b8, 0xe2ecf6];
 
-type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan"; start: Point; lastX: number; lastY: number };
+type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan" | "ghost"; start: Point; lastX: number; lastY: number; grab?: Point };
 
 export class GameScene extends Phaser.Scene {
   colony!: Colony;
   /** Placement d'un bâtiment en cours (choisi dans le menu Construire). */
-  placing: { type: BuildingType; x: number; y: number; valid: boolean; set: boolean } | null = null;
+  placing: { type: BuildingType; x: number; y: number; valid: boolean; set: boolean; moveId?: number } | null = null;
   private layer!: Phaser.Tilemaps.TilemapLayer;
   private objSprites = new Map<string, Phaser.GameObjects.Image>();
   private bSprites = new Map<number, { img: Phaser.GameObjects.Image; bar: Phaser.GameObjects.Graphics; glow?: Phaser.GameObjects.Image }>();
@@ -280,6 +281,18 @@ export class GameScene extends Phaser.Scene {
     });
     c.on("fx", (e: Parameters<GameScene["fx"]>[0]) => this.fx(e));
     c.on("building:changed", (b: Building) => this.refreshBuilding(b));
+    const dropSprite = (b: Building) => {
+      const sp = this.bSprites.get(b.id);
+      sp?.img.destroy();
+      sp?.bar.destroy();
+      sp?.glow?.destroy();
+      this.bSprites.delete(b.id);
+    };
+    c.on("building:moved", (b: Building) => {
+      dropSprite(b);
+      this.addBuildingSprite(b);
+    });
+    c.on("building:removed", (b: Building) => dropSprite(b));
     c.on("order:end", (_v: Villager, o: Order) => {
       if (o.kind === "harvest") {
         this.marks.get(key(o.at))?.destroy();
@@ -324,6 +337,22 @@ export class GameScene extends Phaser.Scene {
     const ev = this.game.events;
     const handlers: [string, (...a: never[]) => void][] = [
       ["build:choose", (type: BuildingType) => this.startPlacing(type)],
+      ["bld:build", (id: number) => this.sel.enqueue({ kind: "build", site: id })],
+      ["bld:deposit", () => this.sel.enqueue({ kind: "deposit" })],
+      ["bld:sleep", () => this.sel.interrupt({ kind: "sleep" })],
+      ["bld:move", (id: number) => {
+        const b = this.colony.building(id);
+        if (b) this.startPlacing(b.type, b);
+      }],
+      ["bld:cancel", (id: number) => {
+        const b = this.colony.building(id);
+        if (b) {
+          this.colony.cancelSite(b);
+          this.game.events.emit("toast", "Chantier annulé, matériaux rendus au stock");
+        }
+      }],
+      ["village:upgrade", () => this.game.events.emit("toast", this.colony.upgradeTier())],
+      ["tech:start", (id: TechId) => this.game.events.emit("toast", this.colony.startResearch(id))],
       ["build:confirm", () => this.confirmPlacing()],
       ["build:cancel", () => this.stopPlacing()],
       ["cam:follow", () => this.select(this.sel)],
@@ -346,9 +375,18 @@ export class GameScene extends Phaser.Scene {
     this.events.once("shutdown", () => handlers.forEach(([name, fn]) => ev.off(name, fn)));
   }
 
-  private startPlacing(type: BuildingType) {
+  /** Placer un nouveau plan, ou déplacer un chantier / bâtiment existant (`moving`). */
+  private startPlacing(type: BuildingType, moving?: Building) {
+    if (!moving) {
+      const can = this.colony.canBuild(type);
+      if (!can.ok) return this.game.events.emit("toast", `${BLUEPRINTS[type].name} : ${can.reason}`);
+    } else if (moving.built && !BLUEPRINTS[type].movable) {
+      return this.game.events.emit("toast", `${BLUEPRINTS[type].name} ne peut pas être déplacé`);
+    }
     const t = this.sel.tile;
-    this.placing = { type, x: t.x + 1, y: t.y + 1, valid: false, set: false };
+    this.placing = moving
+      ? { type, x: moving.x, y: moving.y, valid: false, set: true, moveId: moving.id }
+      : { type, x: t.x + 1, y: t.y + 1, valid: false, set: true };
     this.ghost.setTexture(BLUEPRINTS[type].texture);
     this.updateGhost();
   }
@@ -364,15 +402,27 @@ export class GameScene extends Phaser.Scene {
     const p = this.placing;
     if (!p) return;
     const bp = BLUEPRINTS[p.type];
+    const moving = p.moveId !== undefined ? this.colony.building(p.moveId) : undefined;
+    // Pour un déplacement, l'emplacement actuel du bâtiment ne compte pas comme occupé
+    if (moving) this.colony.world.setBlocked(moving.x, moving.y, moving.w, moving.h, false);
     p.valid = p.set && this.colony.canPlace(p.type, p.x, p.y);
+    if (moving) this.colony.world.setBlocked(moving.x, moving.y, moving.w, moving.h, true);
     this.ghost.setPosition(p.x * TILE, (p.y + bp.h) * TILE).setVisible(p.set).setTint(p.valid ? 0xc8ffc8 : 0xff8080);
     this.ghostBox.setPosition(p.x * TILE, p.y * TILE).setSize(bp.w * TILE, bp.h * TILE).setVisible(p.set).setStrokeStyle(2, p.valid ? 0x8fd17a : 0xff5050);
-    this.game.events.emit("place:update", { type: p.type, valid: p.valid, set: p.set });
+    this.game.events.emit("place:update", { type: p.type, valid: p.valid, set: p.set, moving: p.moveId !== undefined });
   }
 
   private confirmPlacing() {
     const p = this.placing;
     if (!p || !p.valid) return;
+    if (p.moveId !== undefined) {
+      const b = this.colony.building(p.moveId);
+      if (b && this.colony.relocate(b, p.x, p.y)) {
+        this.sel.enqueue({ kind: "build", site: b.id });
+        this.game.events.emit("toast", `${BLUEPRINTS[b.type].name} : déplacement lancé`);
+      }
+      return this.stopPlacing();
+    }
     const cost = BLUEPRINTS[p.type].cost;
     if (!this.colony.stock.has(cost)) {
       this.game.events.emit("toast", `Il manque ${bagToString(this.colony.stock.missing(cost))} dans le stock`);
@@ -388,12 +438,23 @@ export class GameScene extends Phaser.Scene {
   private setupInput() {
     this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
       if (this.overUI(p)) return;
-      this.press = { x: p.x, y: p.y, since: this.time.now, mode: "tap", start: this.worldTile(p), lastX: p.x, lastY: p.y };
+      const tile = this.worldTile(p);
+      this.press = { x: p.x, y: p.y, since: this.time.now, mode: "tap", start: tile, lastX: p.x, lastY: p.y };
+      // Placement : un appui sur le plan permet de le faire glisser
+      const pl = this.placing;
+      if (pl) {
+        const bp = BLUEPRINTS[pl.type];
+        if (tile.x >= pl.x - 1 && tile.x <= pl.x + bp.w && tile.y >= pl.y - 1 && tile.y <= pl.y + bp.h) {
+          this.press.mode = "ghost";
+          this.press.grab = { x: tile.x - pl.x, y: tile.y - pl.y };
+        }
+      }
     });
     this.input.on("pointerup", (p: Phaser.Input.Pointer) => {
       const press = this.press;
       this.press = null;
       if (!press) return;
+      if (press.mode === "ghost") return this.updateGhost();
       if (press.mode === "zone") {
         this.zoneBox.setVisible(false);
         this.applyZone(press.start, this.worldTile(p));
@@ -425,8 +486,10 @@ export class GameScene extends Phaser.Scene {
     // Toucher un personnage : le sélectionner, ou parler à un inconnu
     const who = c.villagerAt(tile);
     if (who) {
-      if (who.recruited) this.select(who);
-      else this.game.events.emit("npc:open", who.id);
+      if (who.recruited) {
+        if (who.id === this.sel.id) this.game.events.emit("sheet:open");
+        this.select(who);
+      } else this.game.events.emit("npc:open", who.id);
       return;
     }
 
@@ -446,14 +509,9 @@ export class GameScene extends Phaser.Scene {
     const ham = b?.owner !== undefined ? c.hamlet(b.owner) : undefined;
     if (ham) {
       const people = c.villagers.filter((v) => v.hamletId === ham.id).length;
-      return this.game.events.emit("toast", `Hameau de ${ham.name} · ${ham.pop} habitants (${people} visibles)`);
+      return this.game.events.emit("toast", `${HAMLET_TIERS[ham.tier ?? 0]} de ${ham.name} · ${ham.pop} habitants (${people} visibles)`);
     }
-    if (b) {
-      if (!b.built) sel.enqueue({ kind: "build", site: b.id });
-      else if (b.storage > 0) sel.enqueue({ kind: "deposit" });
-      else if (b.type === "hut") sel.interrupt({ kind: "sleep" });
-      return;
-    }
+    if (b) return this.game.events.emit("bld:open", b.id);
     if (isHarvestable(c.world.objectAt(tile))) return this.queueHarvest(tile);
     if (c.world.isWalkable(tile)) {
       sel.clear(); // aller quelque part annule la file
@@ -510,7 +568,16 @@ export class GameScene extends Phaser.Scene {
       } else if (press.mode === "tap" && !this.placing && this.time.now - press.since > LONG_PRESS_MS) {
         press.mode = "zone";
       }
-      if (press.mode === "pan") {
+      if (press.mode === "ghost" && this.placing) {
+        const cur = this.worldTile(p);
+        const g = press.grab ?? { x: 0, y: 0 };
+        const nx = cur.x - g.x;
+        const ny = cur.y - g.y;
+        if (nx !== this.placing.x || ny !== this.placing.y) {
+          Object.assign(this.placing, { x: nx, y: ny, set: true });
+          this.updateGhost();
+        }
+      } else if (press.mode === "pan") {
         const cam = this.cameras.main;
         cam.scrollX -= (p.x - press.lastX) / cam.zoom;
         cam.scrollY -= (p.y - press.lastY) / cam.zoom;

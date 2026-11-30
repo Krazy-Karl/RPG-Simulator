@@ -32,9 +32,11 @@ Au lancement : **choisis la classe de ton héros** (Guerrier, Rôdeur, Mage, Dru
 - **Toucher une tanière** : la détruire (toi seul peux en donner l'ordre)
 - **Toucher un inconnu** (nom en jaune) : discuter, offrir un cadeau, recruter
 - **Toucher un membre du village** ou son onglet : le sélectionner (c'est lui qui reçoit les ordres)
-- **Métier** : ce que fait le personnage sans ordre (travail autonome)
-- **Talents** : compétences gagnées en pratiquant et arbre de talents
-- **Construire** : choisir un plan, toucher le sol, valider
+- **Fiche du personnage** : métier (ce qu'il fait sans ordre), talents, compétences, inventaire
+- **Construire** : choisir un plan, le **glisser** à l'endroit voulu, valider
+- **Toucher un de tes bâtiments** : construire, déplacer, annuler un chantier, déposer, dormir, ouvrir le village
+- **Village** : rang du village, taille de l'équipe, conditions, technologies (hôtel de ville requis)
+- **Toucher la carte en bas à gauche** (ou ton personnage) : sa fiche complète · **👁** : masquer l'interface
 - **❚❚ ▶ ▶▶ ▶▶▶** : pause et vitesses · **⚙** : nouvelle partie
 - `?seed=1234&evo=1&class=mage` dans l'adresse : lancer directement un monde précis
 
@@ -57,6 +59,7 @@ src/
     skills.ts          compétences, arbre de talents, métiers
     classes.ts         classes fantastiques, vitesses d'évolution du monde
     evolution.ts       monde vivant : hameaux, tanières, repousse des forêts
+    tech.ts            technologies et rangs du village
     appearance.ts      apparences des personnages
     pathfinding.ts     recherche de chemin
   scenes/

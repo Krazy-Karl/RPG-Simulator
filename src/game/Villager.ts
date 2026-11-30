@@ -421,7 +421,7 @@ export class Villager {
       }
       if (this.fightCd <= 0) {
         this.fightCd = PUNCH_MS;
-        const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1);
+        const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (this.colony.has("forge") ? 1.3 : 1);
         if ((this.klass.range ?? 1) > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile });
         this.gainXp("combat", 2);
         foe.hurt(Math.round(dmg), this);
@@ -666,7 +666,7 @@ export class Villager {
       this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy") * (this.has("tireless") ? 0.75 : 1));
     }
     if (this.hunger <= 0) this.health = Math.max(0, this.health - dt * HEALTH_DRAIN_PER_MS);
-    else if (this.hunger > 50) this.heal(dt * HEALTH_REGEN_PER_MS * (this.has("tireless") ? 2 : 1));
+    else if (this.hunger > 50) this.heal(dt * HEALTH_REGEN_PER_MS * (this.has("tireless") ? 2 : 1) * (this.colony.has("medicine") ? 1.5 : 1));
 
     if (this.health <= 0) return this.die();
     if (this.energy <= 0 && !this.sleeping) {
@@ -726,7 +726,8 @@ export class Villager {
         const skill = base.item as SkillId;
         const classBonus = (this.cls === "druid" && skill === "food") || (this.cls === "artisan" && skill === "stone") ? 1 : 0;
         const classSpeed = this.cls === "artisan" && skill === "stone" ? 1.3 : 1;
-        const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0) + classBonus, ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1) * classSpeed) };
+        const techSpeed = c.has("iron_tools") ? 1.2 : 1;
+        const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0) + classBonus, ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1) * classSpeed * techSpeed) };
         if (!this.inv.canAdd(h.item, h.n)) {
           // Inventaire plein : d'abord déposer, puis revenir
           if (!c.nearestStorage(this.tile) || c.stock.free() <= 0) {
@@ -948,7 +949,7 @@ export class Villager {
   /** Dégâts (morsure…). Réveille un dormeur à la belle étoile. */
   hurt(n: number, cause: "faim" | "loup") {
     if (this.dead) return;
-    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1);
+    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (this.colony.has("forge") ? 0.85 : 1);
     this.health = Math.max(0, this.health - n * armor);
     if (this.sleeping && this.bed === null) this.wake();
     if (this.sprite) {
@@ -964,7 +965,7 @@ export class Villager {
     this.inv.clear();
     this.dead = true;
     const cleric = this.colony.villagers.some((v) => v !== this && v.recruited && !v.dead && v.cls === "cleric");
-    this.respawnLeft = RESPAWN_MS * (cleric ? 0.5 : 1);
+    this.respawnLeft = RESPAWN_MS * (cleric ? 0.5 : 1) * (this.colony.has("medicine") ? 0.7 : 1);
     this.sprite?.setTexture("tomb").setVisible(true);
     if (this.sprite) this.sprite.angle = 0;
     const how = cause === "loup" ? "tué par un loup" : "mort de faim";

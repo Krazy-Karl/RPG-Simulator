@@ -1,23 +1,27 @@
 import Phaser from "phaser";
 import { TILE } from "../config";
-import { BLUEPRINTS, BUILD_ORDER, type BuildingType } from "../game/buildings";
-import type { Colony } from "../game/colony";
-import { bagToString, ITEM_LIST, ITEMS, type Item } from "../game/items";
+import { BLUEPRINTS, BUILD_ORDER, type BuildingType, buildingName, remaining } from "../game/buildings";
 import { evolutionName } from "../game/classes";
+import type { Colony } from "../game/colony";
+import { HAMLET_TIERS } from "../game/evolution";
+import { bagIsEmpty, bagToString, ITEM_LIST, ITEMS } from "../game/items";
 import { BRANCHES, levelOf, MAX_LEVEL, OCCUPATIONS, occupationName, PERK_LIST, PERKS, type PerkId, SKILL_LIST, SKILLS, XP_PER_LEVEL } from "../game/skills";
+import { TECH_LIST, TECHS, type TechId, TIERS } from "../game/tech";
 import { TRAITS, TRUST_TO_RECRUIT } from "../game/traits";
-import { HUNGRY, TIRED, type Villager } from "../game/Villager";
+import { HUNGRY, MS_PER_GAME_HOUR, TIRED, type Villager } from "../game/Villager";
 import type { GameScene } from "./GameScene";
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const COL = {
   panel: 0x101813,
   edge: 0x34463a,
+  card: 0x1c2a21,
   text: "#f1ede2",
   muted: "#aab5a6",
   good: 0x7cc36b,
   warn: 0xe9a93c,
   bad: 0xe0604c,
+  gold: 0xe9c46a,
   btn: "#243329",
   btnOn: "#3f7f3a",
 };
@@ -27,52 +31,69 @@ const SPEEDS = [
   { label: "▶▶", value: 2 },
   { label: "▶▶▶", value: 3 },
 ];
-const CARD_W = 262;
-const CARD_H = 112;
-const SLOT = 26;
 
 type Text = Phaser.GameObjects.Text;
 type Rect = Phaser.GameObjects.Rectangle;
+type Img = Phaser.GameObjects.Image;
+type Box = Phaser.GameObjects.Container;
+type Bar = { bg: Rect; fill: Rect };
 
-/** Interface par-dessus le jeu. Lit l'état de la partie à chaque image, envoie des commandes via game.events. */
+/**
+ * Interface. HUD compact (masquable), fiche de personnage, village (rangs, technologies),
+ * menus. Lit l'état à chaque image, envoie des commandes via game.events.
+ */
 export class UIScene extends Phaser.Scene {
   private gs!: GameScene;
   private colony!: Colony;
   private night!: Phaser.GameObjects.RenderTexture;
-  private brush!: Phaser.GameObjects.Image;
+  private brush!: Img;
+  private hudVisible = true;
+  private hud: Phaser.GameObjects.GameObject[] = [];
 
+  // HUD
   private stockBg!: Rect;
-  private stockIcons: Phaser.GameObjects.Image[] = [];
+  private stockIcons: Img[] = [];
   private stockTexts: Text[] = [];
   private capText!: Text;
   private clockText!: Text;
   private speedBtns: Text[] = [];
   private gearBtn!: Text;
-
-  private cardBg!: Rect;
-  private nameText!: Text;
-  private statusText!: Text;
-  private bars: { label: Text; bg: Rect; fill: Rect }[] = [];
-  private slots: { bg: Rect; icon: Phaser.GameObjects.Image; n: Text }[] = [];
-  private heroBtns: Text[] = [];
-
+  private eyeBtn!: Text;
+  private chipBg!: Rect;
+  private chipFace!: Img;
+  private chipName!: Text;
+  private chipStatus!: Text;
+  private chipBars: Bar[] = [];
+  private team: { id: number; bg: Rect; face: Img }[] = [];
+  private teamKey = "";
   private buildBtn!: Text;
+  private villageBtn!: Text;
   private followBtn!: Text;
   private ordersText!: Text;
 
-  private menu!: Phaser.GameObjects.Container;
-  private menuRows: { bg: Rect; cost: Text; type: BuildingType }[] = [];
-  private placeBar!: Phaser.GameObjects.Container;
+  // Fenêtres
+  private modals: Box[] = [];
+  private sheet!: Box;
+  private sh!: {
+    face: Img; name: Text; cls: Text; ability: Text; traits: Text; status: Text;
+    stats: { bar: Bar; val: Text }[]; slots: { bg: Rect; icon: Img; n: Text }[];
+    occ: Text; talents: Text; skills: { lvl: Text; bar: Bar }[]; perks: Text;
+  };
+  private village!: Box;
+  private vl!: {
+    title: Text; team: Text; next: Text; reqs: Text; cost: Text; upgrade: Text; hint: Text; neighbors: Text; research: Text;
+    cells: { id: TechId; bg: Rect; state: Text; name: Text }[];
+  };
+  private menu!: Box;
+  private menuRows: { type: BuildingType; bg: Rect; cost: Text; reason: Text; icon: Img; name: Text }[] = [];
+  private bldPanel: Box | null = null;
+  private placeBar!: Box;
   private placeText!: Text;
   private placeOk!: Text;
-  private gearPanel!: Phaser.GameObjects.Container;
+  private gearPanel!: Box;
   private newGameBtn!: Text;
   private confirmNew = false;
-
-  private traitsText!: Text;
-  private tabs: Text[] = [];
-  private tabKey = "";
-  private npcPanel!: Phaser.GameObjects.Container;
+  private npcPanel!: Box;
   private npcId: number | null = null;
   private npcName!: Text;
   private npcSub!: Text;
@@ -80,11 +101,8 @@ export class UIScene extends Phaser.Scene {
   private npcTrustFill!: Rect;
   private npcTrustText!: Text;
   private npcRecruit!: Text;
-
-  private occBtn!: Text;
-  private talentBtn!: Text;
-  private occMenu!: Phaser.GameObjects.Container;
-  private talents!: Phaser.GameObjects.Container;
+  private occMenu!: Box;
+  private talents!: Box;
   private talentTitle!: Text;
   private talentPoints!: Text;
   private skillRows: { lvl: Text; fill: Rect }[] = [];
@@ -101,26 +119,22 @@ export class UIScene extends Phaser.Scene {
   create() {
     this.gs = this.scene.get("game") as GameScene;
     this.colony = this.gs.colony;
-    this.stockIcons = [];
-    this.stockTexts = [];
-    this.speedBtns = [];
-    this.bars = [];
-    this.slots = [];
-    this.heroBtns = [];
-    this.menuRows = [];
-    this.tabs = [];
-    this.tabKey = "";
-    this.skillRows = [];
-    this.perkCells = [];
-    this.npcId = null;
-    this.confirmNew = false;
+    Object.assign(this, {
+      hud: [], stockIcons: [], stockTexts: [], speedBtns: [], chipBars: [], team: [], teamKey: "",
+      modals: [], menuRows: [], bldPanel: null, npcId: null, confirmNew: false, skillRows: [], perkCells: [],
+    });
+    try {
+      this.hudVisible = localStorage.getItem("rpg-hud-hidden") !== "1";
+    } catch {
+      this.hudVisible = true;
+    }
 
     this.night = this.add.renderTexture(0, 0, this.scale.width, this.scale.height).setOrigin(0).setDepth(0);
     this.brush = this.make.image({ key: "light", add: false });
 
-    this.createTopBar();
-    this.createCard();
-    this.createActions();
+    this.createHud();
+    this.createSheet();
+    this.createVillage();
     this.createBuildMenu();
     this.createPlaceBar();
     this.createGearPanel();
@@ -128,8 +142,8 @@ export class UIScene extends Phaser.Scene {
     this.createOccupationMenu();
     this.createTalents();
 
-    this.toastText = this.text(0, 0, "", 14).setOrigin(0.5, 0).setDepth(40).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
-    this.hint = this.text(0, 0, "Touche un arbre, un rocher ou un buisson : il va le récolter\nAppui long + glisser : toute une zone · Glisser : déplacer la vue", 13)
+    this.toastText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setDepth(90).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
+    this.hint = this.text(0, 0, "Touche un arbre, un rocher, un buisson : il le récolte · Appui long + glisser : une zone\nGlisser : déplacer la vue · Touche ton personnage : sa fiche · 👁 : masquer l'interface", 12)
       .setOrigin(0.5)
       .setAlign("center")
       .setBackgroundColor("#000000aa")
@@ -138,131 +152,450 @@ export class UIScene extends Phaser.Scene {
     this.time.delayedCall(12000, () => this.tweens.add({ targets: this.hint, alpha: 0, duration: 800 }));
 
     const ev = this.game.events;
-    const onToast = (m: string) => this.toast(m);
-    const onPlace = (s: { type: BuildingType; valid: boolean; set: boolean }) => this.showPlaceBar(s);
-    const onPlaceEnd = () => this.placeBar.setVisible(false);
-    const onNpcOpen = (id: number) => this.openNpc(id);
-    const onNpcClose = () => this.closeNpc();
-    ev.on("toast", onToast);
-    ev.on("place:update", onPlace);
-    ev.on("place:end", onPlaceEnd);
-    ev.on("npc:open", onNpcOpen);
-    ev.on("npc:close", onNpcClose);
+    const handlers: [string, (...a: never[]) => void][] = [
+      ["toast", (m: string) => this.toast(m)],
+      ["place:update", (s: { type: BuildingType; valid: boolean; set: boolean; moving?: boolean }) => this.showPlaceBar(s)],
+      ["place:end", () => this.placeBar.setVisible(false)],
+      ["npc:open", (id: number) => this.openNpc(id)],
+      ["npc:close", () => this.npcPanel.setVisible(false)],
+      ["sheet:open", () => this.openModal(this.sheet)],
+      ["bld:open", (id: number) => this.openBuilding(id)],
+    ];
+    for (const [n, f] of handlers) ev.on(n, f);
     this.events.once("shutdown", () => {
-      ev.off("toast", onToast);
-      ev.off("place:update", onPlace);
-      ev.off("place:end", onPlaceEnd);
-      ev.off("npc:open", onNpcOpen);
-      ev.off("npc:close", onNpcClose);
+      handlers.forEach(([n, f]) => ev.off(n, f));
       this.scale.off("resize", this.layout, this);
     });
 
+    this.applyHud();
     this.layout();
     this.scale.on("resize", this.layout, this);
   }
 
-  // ---------- Fabrication des éléments ----------
+  // ---------- Briques ----------
 
-  private text(x: number, y: number, s: string, size = 14, color = COL.text): Text {
+  private text(x: number, y: number, s: string, size = 13, color = COL.text): Text {
     return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color }).setDepth(21);
   }
 
-  private panel(w: number, h: number, alpha = 0.85): Rect {
+  private panel(w: number, h: number, alpha = 0.9): Rect {
     return this.add.rectangle(0, 0, w, h, COL.panel, alpha).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(15).setInteractive();
   }
 
-  private button(label: string, onTap: () => void, size = 15): Text {
+  private button(label: string, onTap: () => void, size = 14, x = 0, y = 0): Text {
     const t = this.add
-      .text(0, 0, label, { fontFamily: FONT, fontSize: `${size}px`, color: COL.text, backgroundColor: COL.btn, padding: { x: 10, y: 6 } })
+      .text(x, y, label, { fontFamily: FONT, fontSize: `${size}px`, color: COL.text, backgroundColor: COL.btn, padding: { x: 9, y: 5 } })
       .setDepth(22)
       .setInteractive({ useHandCursor: true });
     t.on("pointerdown", onTap);
     return t;
   }
 
-  private createTopBar() {
-    this.stockBg = this.panel(10, 30);
+  private bar(x: number, y: number, w: number, h: number): Bar {
+    return { bg: this.add.rectangle(x, y, w, h, 0x000000, 0.6).setOrigin(0).setDepth(20), fill: this.add.rectangle(x, y, 0, h, COL.good).setOrigin(0).setDepth(21) };
+  }
+
+  private setBar(b: Bar, ratio: number, color: number) {
+    b.fill.setSize(b.bg.width * Phaser.Math.Clamp(ratio, 0, 1), b.bg.height).setFillStyle(color);
+  }
+
+  /** Fenêtre centrée, mise à l'échelle pour tenir à l'écran. */
+  private modal(items: Phaser.GameObjects.GameObject[], w: number, h: number, depth = 60): Box {
+    const box = this.add.container(0, 0, items).setDepth(depth).setVisible(false).setSize(w, h);
+    this.modals.push(box);
+    return box;
+  }
+
+  private fit(box: Box) {
+    const { width: W, height: H } = this.scale;
+    const sc = Math.min(1, (W - 16) / box.width, (H - 16) / box.height);
+    box.setScale(sc).setPosition((W - box.width * sc) / 2, (H - box.height * sc) / 2);
+  }
+
+  private openModal(box: Box) {
+    for (const m of this.modals) if (m !== box) m.setVisible(false);
+    this.bldPanel?.destroy();
+    this.bldPanel = null;
+    this.fit(box);
+    box.setVisible(true);
+  }
+
+  private closeBtn(w: number, box: () => Box) {
+    return this.button("✕", () => box().setVisible(false), 13, w - 36, 8);
+  }
+
+  // ---------- HUD compact ----------
+
+  private createHud() {
+    this.stockBg = this.panel(10, 28);
     for (const i of ITEM_LIST) {
-      this.stockIcons.push(this.add.image(0, 0, ITEMS[i].icon).setDepth(21).setScale(1.1));
-      this.stockTexts.push(this.text(0, 0, "0", 15));
+      this.stockIcons.push(this.add.image(0, 0, ITEMS[i].icon).setDepth(21));
+      this.stockTexts.push(this.text(0, 0, "0", 14));
     }
-    this.capText = this.text(0, 0, "", 12, COL.muted);
-    this.clockText = this.text(0, 0, "", 15).setOrigin(0.5, 0).setBackgroundColor("#101813d9").setPadding(10, 6, 10, 6).setInteractive();
-    this.speedBtns = SPEEDS.map((s) => this.button(s.label, () => this.gs.registry.set("speed", s.value), 14));
-    this.gearBtn = this.button("⚙", () => this.toggleGear(), 14);
-  }
+    this.capText = this.text(0, 0, "", 11, COL.muted);
+    this.clockText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setBackgroundColor("#101813d9").setPadding(9, 5, 9, 5);
+    this.speedBtns = SPEEDS.map((s) => this.button(s.label, () => this.gs.registry.set("speed", s.value), 12));
+    this.gearBtn = this.button("⚙", () => this.toggleGear(), 12);
+    this.eyeBtn = this.button("👁", () => this.toggleHud(), 12);
 
-  private createCard() {
-    this.cardBg = this.panel(CARD_W, CARD_H);
-    this.cardBg.on("pointerdown", () => this.game.events.emit("cam:follow"));
-    this.nameText = this.text(0, 0, "", 15).setFontStyle("bold");
-    this.traitsText = this.text(0, 0, "", 11, COL.muted);
-    this.statusText = this.text(0, 0, "", 12, COL.muted);
-    for (const label of ["Faim", "Énergie", "Santé"]) {
-      this.bars.push({
-        label: this.text(0, 0, label, 11, COL.muted),
-        bg: this.add.rectangle(0, 0, 74, 7, 0x000000, 0.6).setOrigin(0).setDepth(20),
-        fill: this.add.rectangle(0, 0, 74, 7, COL.good).setOrigin(0).setDepth(21),
-      });
-    }
-    for (let i = 0; i < 11; i++) {
-      this.slots.push({
-        bg: this.add.rectangle(0, 0, SLOT, SLOT, 0x000000, 0.45).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(20),
-        icon: this.add.image(0, 0, "icon-wood").setDepth(21).setVisible(false),
-        n: this.text(0, 0, "", 10).setOrigin(1, 1).setDepth(22),
-      });
-    }
-    this.heroBtns = [
-      this.button("Manger", () => this.game.events.emit("hero:eat"), 13),
-      this.button("Dormir", () => this.game.events.emit("hero:sleep"), 13),
-      this.button("Annuler", () => this.game.events.emit("hero:cancel"), 13),
+    this.chipBg = this.panel(236, 48);
+    this.chipBg.on("pointerdown", () => this.openModal(this.sheet));
+    this.chipFace = this.add.image(0, 0, "villager").setDepth(21);
+    this.chipName = this.text(0, 0, "", 13).setFontStyle("bold");
+    this.chipStatus = this.text(0, 0, "", 11, COL.muted);
+    for (let i = 0; i < 3; i++) this.chipBars.push(this.bar(0, 0, 56, 5));
+
+    this.buildBtn = this.button("Construire", () => this.openMenu(), 14);
+    this.villageBtn = this.button("Village", () => this.openModal(this.village), 14);
+    this.followBtn = this.button("◎", () => this.game.events.emit("cam:follow"), 14);
+    this.ordersText = this.text(0, 0, "", 11, COL.muted).setOrigin(1, 1);
+
+    this.hud = [
+      this.stockBg, ...this.stockIcons, ...this.stockTexts, this.capText, this.clockText, this.gearBtn,
+      this.chipBg, this.chipFace, this.chipName, this.chipStatus, ...this.chipBars.flatMap((b) => [b.bg, b.fill]),
+      this.buildBtn, this.villageBtn, this.followBtn, this.ordersText,
     ];
-    this.talentBtn = this.button("Talents", () => this.openTalents(), 13);
-    this.occBtn = this.button("Métier : Libre", () => this.toggleOccMenu(), 13);
   }
 
-  private createActions() {
-    this.buildBtn = this.button("Construire", () => this.openMenu(), 15);
-    this.followBtn = this.button("◎", () => this.game.events.emit("cam:follow"), 15);
-    this.ordersText = this.text(0, 0, "", 12, COL.muted).setOrigin(1, 1);
+  private toggleHud() {
+    this.hudVisible = !this.hudVisible;
+    try {
+      localStorage.setItem("rpg-hud-hidden", this.hudVisible ? "0" : "1");
+    } catch {
+      /* rien */
+    }
+    this.applyHud();
   }
+
+  private applyHud() {
+    for (const o of this.hud) (o as unknown as Phaser.GameObjects.Components.Visible).setVisible(this.hudVisible);
+    for (const t of this.team) {
+      t.bg.setVisible(this.hudVisible);
+      t.face.setVisible(this.hudVisible);
+    }
+    this.eyeBtn.setAlpha(this.hudVisible ? 1 : 0.7);
+    if (!this.hudVisible) this.gearPanel.setVisible(false);
+  }
+
+  /** Portraits des membres de l'équipe (au-dessus de la puce) pour changer de personnage. */
+  private refreshTeam(recruits: Villager[], selId: number) {
+    const key = recruits.map((v) => `${v.id}:${v.texture}`).join(",");
+    if (key !== this.teamKey) {
+      this.teamKey = key;
+      this.team.forEach((t) => {
+        t.bg.destroy();
+        t.face.destroy();
+      });
+      this.team = recruits.length > 1
+        ? recruits.map((v) => {
+            const bg = this.add.rectangle(0, 0, 34, 34, COL.card, 0.95).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(20).setInteractive({ useHandCursor: true });
+            bg.on("pointerdown", () => this.game.events.emit("select", v.id));
+            return { id: v.id, bg, face: this.add.image(0, 0, v.texture).setDepth(21) };
+          })
+        : [];
+      this.applyHud();
+      this.layout();
+    }
+    for (const t of this.team) t.bg.setStrokeStyle(t.id === selId ? 2 : 1, t.id === selId ? COL.gold : COL.edge);
+  }
+
+  // ---------- Fiche de personnage ----------
+
+  private createSheet() {
+    const w = 600;
+    const h = 340;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.97)];
+    const face = this.add.image(62, 78, "villager").setScale(3);
+    const name = this.text(124, 18, "", 18).setFontStyle("bold");
+    const cls = this.text(124, 46, "", 12);
+    const ability = this.text(124, 64, "", 11, COL.muted).setWordWrapWidth(180);
+    const traits = this.text(124, 100, "", 11).setLineSpacing(3).setWordWrapWidth(180);
+    const status = this.text(16, 146, "", 11, COL.muted).setWordWrapWidth(290);
+    items.push(face, name, cls, ability, traits, status);
+    const stats = ["Faim", "Énergie", "Santé"].map((label, i) => {
+      const y = 170 + i * 22;
+      items.push(this.text(16, y - 3, label, 11, COL.muted));
+      const bar = this.bar(76, y, 160, 7);
+      const val = this.text(244, y - 4, "", 11);
+      items.push(bar.bg, bar.fill, val);
+      return { bar, val };
+    });
+    items.push(this.text(16, 240, "Inventaire", 11, COL.muted));
+    const slots = Array.from({ length: 11 }, (_, i) => {
+      const x = 16 + (i % 6) * 34;
+      const y = 258 + Math.floor(i / 6) * 36;
+      const bg = this.add.rectangle(x, y, 30, 30, 0x000000, 0.45).setOrigin(0).setStrokeStyle(1, COL.edge);
+      const icon = this.add.image(x + 15, y + 13, "icon-wood").setVisible(false);
+      const n = this.text(x + 28, y + 30, "", 10).setOrigin(1, 1);
+      items.push(bg, icon, n);
+      return { bg, icon, n };
+    });
+
+    const rx = 320;
+    items.push(this.text(rx, 20, "Métier", 11, COL.muted));
+    const occ = this.button("", () => this.openOccupations(), 12, rx + 50, 14);
+    const eat = this.button("Manger", () => this.game.events.emit("hero:eat"), 12, rx, 50);
+    const sleep = this.button("Dormir", () => this.game.events.emit("hero:sleep"), 12, rx + eat.width + 6, 50);
+    const cancel = this.button("Annuler ses ordres", () => this.game.events.emit("hero:cancel"), 12, sleep.x + sleep.width + 6, 50);
+    const talents = this.button("Talents", () => this.openTalents(), 12, rx, 84);
+    items.push(occ, eat, sleep, cancel, talents);
+    items.push(this.text(rx, 124, "Compétences", 11, COL.muted));
+    const skills = SKILL_LIST.map((sk, i) => {
+      const y = 144 + i * 26;
+      items.push(this.text(rx, y, SKILLS[sk].name, 12));
+      const lvl = this.text(rx + 264, y, "", 11).setOrigin(1, 0);
+      const bar = this.bar(rx, y + 17, 264, 4);
+      items.push(lvl, bar.bg, bar.fill);
+      return { lvl, bar };
+    });
+    const perks = this.text(rx, 280, "", 11, COL.muted).setWordWrapWidth(264);
+    items.push(perks, this.closeBtn(w, () => this.sheet));
+    this.sh = { face, name, cls, ability, traits, status, stats, slots, occ, talents, skills, perks };
+    this.sheet = this.modal(items, w, h);
+  }
+
+  private refreshSheet(v: Villager) {
+    const s = this.sh;
+    const k = v.klass;
+    s.face.setTexture(v.dead ? "tomb" : v.texture);
+    s.name.setText(v.name);
+    s.cls.setText(`${k.symbol} ${k.name} — ${k.ability}`);
+    s.ability.setText(k.abilityDesc);
+    s.traits.setText(v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name}`).join("\n") || "Aucun trait particulier");
+    const mal = v.maluses;
+    s.status.setText(`${v.status}${mal.length && !v.dead ? ` · ${mal.join(", ")}` : ""} · ${v.orderCount} ordre(s)`);
+    const vals: [number, number, number][] = [
+      [v.hunger, 100, HUNGRY],
+      [v.energy, 100, TIRED],
+      [v.health, v.maxHealth, v.maxHealth * 0.3],
+    ];
+    s.stats.forEach((st, i) => {
+      const [val, max, low] = vals[i];
+      this.setBar(st.bar, val / max, val < low * 0.6 ? COL.bad : val < low ? COL.warn : COL.good);
+      st.val.setText(`${Math.round(val)}/${max}`);
+    });
+    s.slots.forEach((sl, i) => {
+      const slot = v.inv.slots[i];
+      const exists = i < v.inv.slots.length;
+      sl.bg.setVisible(exists);
+      sl.icon.setVisible(!!slot);
+      if (slot) sl.icon.setTexture(ITEMS[slot.item].icon);
+      sl.n.setText(slot ? String(slot.n) : "");
+    });
+    s.occ.setText(occupationName(v.occupation));
+    const pts = v.skillPoints;
+    s.talents.setText(pts > 0 ? `Talents (${pts} point${pts > 1 ? "s" : ""})` : "Talents").setBackgroundColor(pts > 0 ? COL.btnOn : COL.btn);
+    SKILL_LIST.forEach((sk, i) => {
+      const lvl = levelOf(v.xp[sk]);
+      s.skills[i].lvl.setText(lvl >= MAX_LEVEL ? "niv. max" : `niv. ${lvl}`);
+      this.setBar(s.skills[i].bar, lvl >= MAX_LEVEL ? 1 : (v.xp[sk] % XP_PER_LEVEL) / XP_PER_LEVEL, COL.good);
+    });
+    s.perks.setText(v.perks.length ? `Talents : ${v.perks.map((p) => PERKS[p].name).join(", ")}` : "Aucun talent appris");
+  }
+
+  // ---------- Village : rangs et technologies ----------
+
+  private createVillage() {
+    const w = 600;
+    const h = 340;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.97)];
+    const title = this.text(16, 12, "", 18).setFontStyle("bold");
+    const team = this.text(16, 40, "", 12, COL.muted).setWordWrapWidth(266);
+    const next = this.text(16, 72, "", 13).setFontStyle("bold");
+    const reqs = this.text(16, 94, "", 12).setLineSpacing(5);
+    const cost = this.text(16, 160, "", 11, COL.muted).setWordWrapWidth(260);
+    const upgrade = this.button("", () => this.game.events.emit("village:upgrade"), 13, 16, 182);
+    const hint = this.text(16, 186, "", 11, COL.muted).setWordWrapWidth(260);
+    const neighbors = this.text(16, 228, "", 11, COL.muted).setLineSpacing(3).setWordWrapWidth(260);
+    items.push(title, team, next, reqs, cost, upgrade, hint, neighbors);
+
+    const rx = 296;
+    items.push(this.text(rx, 14, "Technologies", 13).setFontStyle("bold"));
+    const research = this.text(rx, 36, "", 11, COL.muted);
+    items.push(research);
+    const cells: { id: TechId; bg: Rect; state: Text; name: Text }[] = [];
+    for (const tier of [1, 2] as const) {
+      items.push(this.text(rx + (tier - 1) * 146, 54, tier === 1 ? "Rang Village" : "Rang Bourg", 10, COL.muted));
+      TECH_LIST.filter((id) => TECHS[id].tier === tier).forEach((id, row) => {
+        const x = rx + (tier - 1) * 146;
+        const y = 70 + row * 66;
+        const t = TECHS[id];
+        const bg = this.add.rectangle(x, y, 140, 60, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
+        bg.on("pointerdown", () => this.game.events.emit("tech:start", id));
+        const name = this.text(x + 6, y + 4, t.name, 12).setFontStyle("bold");
+        const desc = this.text(x + 6, y + 21, t.desc, 10, COL.muted).setWordWrapWidth(128);
+        const state = this.text(x + 134, y + 46, "", 10).setOrigin(1, 0);
+        cells.push({ id, bg, state, name });
+        items.push(bg, name, desc, state);
+      });
+    }
+    items.push(this.closeBtn(w, () => this.village));
+    this.vl = { title, team, next, reqs, cost, upgrade, hint, neighbors, research, cells };
+    this.village = this.modal(items, w, h);
+  }
+
+  private refreshVillage() {
+    const c = this.colony;
+    const v = this.vl;
+    v.title.setText(`Ton village · ${TIERS[c.tier].name}`);
+    v.team.setText(`Équipe ${c.teamSize()}/${c.teamCap()} · ${c.houses()} maison(s) · ${c.techs.length} techno(s)`);
+    const nextTier = c.tier + 1;
+    if (nextTier < TIERS.length) {
+      const st = c.tierStatus(nextTier);
+      v.next.setText(`Prochain rang : ${st.tier.name} (équipe max ${st.tier.cap})`);
+      v.reqs.setText(st.items.map((i) => `${i.have >= i.need ? "✓" : "✗"}  ${i.label} : ${i.have}/${i.need}`).join("\n"));
+      v.cost.setText(`Coût : ${bagToString(st.cost)}`).setColor(c.stock.has(st.cost) ? COL.muted : "#f08a7a");
+      const hall = c.hall();
+      if (nextTier === 1) {
+        v.upgrade.setVisible(false);
+        v.hint.setVisible(true).setText(hall ? "Hôtel de ville en construction…" : "Construis l'hôtel de ville (menu Construire) pour devenir un village.");
+      } else {
+        v.hint.setVisible(false);
+        v.upgrade.setVisible(true).setText(`Devenir un ${st.tier.name}`).setAlpha(st.ok && c.stock.has(st.cost) ? 1 : 0.45);
+      }
+    } else {
+      v.next.setText("Rang maximal atteint");
+      v.reqs.setText("");
+      v.cost.setText("");
+      v.upgrade.setVisible(false);
+      v.hint.setVisible(false);
+    }
+    const ham = c.hamlets.map((h) => `• ${h.name} — ${HAMLET_TIERS[h.tier ?? 0]}, ${h.pop} hab.`);
+    v.neighbors.setText(ham.length ? `Voisins :\n${ham.join("\n")}` : "Aucun village voisin connu");
+    const r = c.research;
+    v.research.setText(!c.hall()?.built ? "Nécessite un hôtel de ville terminé" : r ? `En cours : ${TECHS[r.id].name} (${Math.ceil(r.left / MS_PER_GAME_HOUR)} h)` : "Touche une technologie pour la rechercher");
+    for (const cell of v.cells) {
+      const st = c.techState(cell.id);
+      const t = TECHS[cell.id];
+      cell.bg.setFillStyle(st === "done" ? 0x2f5d2c : st === "running" ? 0x2a3a26 : COL.card).setStrokeStyle(st === "available" ? 2 : 1, st === "available" ? COL.gold : COL.edge);
+      cell.name.setColor(st === "locked" ? COL.muted : COL.text);
+      if (st === "done") cell.state.setText("✓ connu").setColor("#a8e39a");
+      else if (st === "running") cell.state.setText(`${Math.round(100 * (1 - r!.left / (t.hours * MS_PER_GAME_HOUR)))} %`).setColor("#e9c46a");
+      else if (st === "locked") cell.state.setText(t.requires && !c.has(t.requires) ? `🔒 ${TECHS[t.requires].name}` : `🔒 ${TIERS[t.tier].name}`).setColor(COL.muted);
+      else cell.state.setText(bagToString(t.cost)).setColor(c.stock.has(t.cost) ? "#a8e39a" : "#f08a7a");
+    }
+  }
+
+  // ---------- Construire ----------
 
   private createBuildMenu() {
-    const rowH = 52;
-    const w = 330;
-    const h = 46 + BUILD_ORDER.length * (rowH + 6);
-    const bg = this.panel(w, h);
-    const title = this.text(14, 12, "Construire", 16).setFontStyle("bold");
-    const close = this.button("✕", () => this.menu.setVisible(false), 14).setPosition(w - 40, 8);
-    const items: Phaser.GameObjects.GameObject[] = [bg, title, close];
+    const cols = 3;
+    const cw = 172;
+    const ch = 64;
+    const w = cols * (cw + 6) + 14;
+    const rows = Math.ceil(BUILD_ORDER.length / cols);
+    const h = 46 + rows * (ch + 6) + 4;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.97), this.text(14, 12, "Construire", 16).setFontStyle("bold")];
+    items.push(this.text(110, 15, "Choisis un plan puis glisse-le à l'endroit voulu", 11, COL.muted));
     BUILD_ORDER.forEach((type, i) => {
       const bp = BLUEPRINTS[type];
-      const y = 44 + i * (rowH + 6);
-      const row = this.add.rectangle(10, y, w - 20, rowH, 0x1c2a21, 1).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
-      row.on("pointerdown", () => {
+      const x = 10 + (i % cols) * (cw + 6);
+      const y = 44 + Math.floor(i / cols) * (ch + 6);
+      const bg = this.add.rectangle(x, y, cw, ch, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
+      bg.on("pointerdown", () => {
         this.menu.setVisible(false);
         this.game.events.emit("build:choose", type);
       });
-      const icon = this.add.image(36, y + rowH / 2, bp.texture).setScale(bp.w > 1 ? 0.55 : 0.9);
-      const name = this.text(62, y + 7, `${bp.name}${bp.w > 1 ? "  (2×2)" : ""}`, 14).setFontStyle("bold");
-      const desc = this.text(62, y + 28, bp.desc, 12, COL.muted);
-      const cost = this.text(w - 22, y + 8, "", 12).setOrigin(1, 0);
-      this.menuRows.push({ bg: row, cost, type });
-      items.push(row, icon, name, desc, cost);
+      const tex = this.textures.get(bp.texture).getSourceImage() as HTMLCanvasElement;
+      const icon = this.add.image(x + 24, y + ch / 2, bp.texture).setScale(Math.min(40 / tex.width, 48 / tex.height));
+      const name = this.text(x + 48, y + 6, bp.name, 12).setFontStyle("bold");
+      const cost = this.text(x + 48, y + 25, "", 10);
+      const reason = this.text(x + 48, y + 41, "", 10, "#f08a7a").setWordWrapWidth(cw - 52);
+      this.menuRows.push({ type, bg, cost, reason, icon, name });
+      items.push(bg, icon, name, cost, reason);
     });
-    this.menu = this.add.container(0, 0, items).setDepth(50).setVisible(false).setSize(w, h);
+    items.push(this.closeBtn(w, () => this.menu));
+    this.menu = this.modal(items, w, h);
+  }
+
+  private openMenu() {
+    if (this.gs.placing) return;
+    const c = this.colony;
+    for (const r of this.menuRows) {
+      const bp = BLUEPRINTS[r.type];
+      const can = c.canBuild(r.type);
+      r.cost.setText(bagToString(bp.cost)).setColor(c.stock.has(bp.cost) ? "#a8e39a" : "#f08a7a");
+      r.reason.setText(can.ok ? (bp.houses ? `Maison (${bp.houses})` : "") : can.reason ?? "").setColor(can.ok ? COL.muted : "#f08a7a");
+      r.bg.setAlpha(can.ok ? 1 : 0.55);
+      r.icon.setAlpha(can.ok ? 1 : 0.4);
+      r.name.setColor(can.ok ? COL.text : COL.muted);
+    }
+    this.openModal(this.menu);
   }
 
   private createPlaceBar() {
-    const bg = this.panel(360, 44);
-    this.placeText = this.text(12, 13, "", 13);
-    this.placeOk = this.button("✓ Construire", () => this.game.events.emit("build:confirm"), 13).setPosition(196, 7);
-    const cancel = this.button("✕", () => this.game.events.emit("build:cancel"), 13).setPosition(318, 7);
-    this.placeBar = this.add.container(0, 0, [bg, this.placeText, this.placeOk, cancel]).setDepth(50).setVisible(false).setSize(360, 44);
+    const w = 380;
+    const bg = this.panel(w, 42);
+    this.placeText = this.text(12, 13, "", 12);
+    this.placeOk = this.button("✓ Valider", () => this.game.events.emit("build:confirm"), 13, 252, 7);
+    const cancel = this.button("✕", () => this.game.events.emit("build:cancel"), 13, 340, 7);
+    this.placeBar = this.add.container(0, 0, [bg, this.placeText, this.placeOk, cancel]).setDepth(70).setVisible(false).setSize(w, 42);
   }
 
+  private showPlaceBar(s: { type: BuildingType; valid: boolean; set: boolean; moving?: boolean }) {
+    const name = BLUEPRINTS[s.type].name;
+    this.placeText.setText(s.valid ? `${s.moving ? "Déplacer" : name} : glisse le plan, puis valide` : `${name} : emplacement occupé`);
+    this.placeOk.setAlpha(s.valid ? 1 : 0.4);
+    this.placeBar.setVisible(true);
+  }
+
+  /** Panneau contextuel quand on touche un de ses bâtiments. */
+  private openBuilding(id: number) {
+    const b = this.colony.building(id);
+    if (!b) return;
+    for (const m of this.modals) m.setVisible(false);
+    this.bldPanel?.destroy();
+    const bp = BLUEPRINTS[b.type];
+    const w = 400;
+    const h = 92;
+    const close = () => {
+      this.bldPanel?.destroy();
+      this.bldPanel = null;
+    };
+    const act = (label: string, ev: string) => this.button(label, () => {
+      this.game.events.emit(ev, b.id);
+      close();
+    }, 12);
+    const btns: Text[] = [];
+    let info = bp.desc;
+    if (!b.built) {
+      const need = remaining(b);
+      info = bagIsEmpty(need) ? "Matériaux livrés : il reste à construire" : `Reste à livrer : ${bagToString(need)}`;
+      btns.push(act("Construire", "bld:build"), act("Déplacer", "bld:move"), act("Annuler le chantier", "bld:cancel"));
+    } else {
+      if (b.storage > 0) btns.push(act("Déposer ici", "bld:deposit"));
+      if (b.type === "hut" || b.type === "stonehouse") btns.push(act("Dormir ici", "bld:sleep"));
+      if (b.type === "hall") btns.push(this.button("Ouvrir le village", () => {
+        close();
+        this.openModal(this.village);
+      }, 12));
+      if (bp.movable) btns.push(act("Déplacer", "bld:move"));
+      if (b.storage > 0) info = `${bp.desc} · stock du village : ${this.colony.stock.total()}/${this.colony.stock.cap()}`;
+    }
+    let x = 12;
+    for (const t of btns) {
+      t.setPosition(x, 54);
+      x += t.width + 6;
+    }
+    const items: Phaser.GameObjects.GameObject[] = [
+      this.panel(Math.max(w, x + 6), h, 0.97),
+      this.text(12, 8, `${buildingName(b)}${b.built ? "" : " (chantier)"}`, 14).setFontStyle("bold"),
+      this.text(12, 30, info, 11, COL.muted).setWordWrapWidth(Math.max(w, x) - 24),
+      ...btns,
+      this.button("✕", close, 12, Math.max(w, x + 6) - 34, 6),
+    ];
+    const box = this.add.container(0, 0, items).setDepth(65).setSize(Math.max(w, x + 6), h);
+    const { width: W, height: H } = this.scale;
+    const sc = Math.min(1, (W - 16) / box.width);
+    box.setScale(sc).setPosition((W - box.width * sc) / 2, H - h * sc - 64);
+    this.bldPanel = box;
+  }
+
+  // ---------- Options ----------
+
   private createGearPanel() {
-    const bg = this.panel(230, 96);
+    const w = 270;
+    const bg = this.panel(w, 96, 0.97);
     const seed = this.text(12, 10, `Monde n° ${this.colony.seed}`, 12, COL.muted);
     this.newGameBtn = this.button("Nouvelle partie", () => {
       if (!this.confirmNew) {
@@ -271,66 +604,89 @@ export class UIScene extends Phaser.Scene {
         return;
       }
       this.game.events.emit("game:new");
-    }, 13).setPosition(12, 32);
+    }, 13, 12, 32);
     const saved = this.text(12, 72, `Évolution du monde : ${evolutionName(this.colony.evolution)} · sauvegarde auto`, 11, COL.muted);
-    bg.setSize(260, 96);
-    this.gearPanel = this.add.container(0, 0, [bg, seed, this.newGameBtn, saved]).setDepth(50).setVisible(false).setSize(260, 96);
+    this.gearPanel = this.add.container(0, 0, [bg, seed, this.newGameBtn, saved]).setDepth(80).setVisible(false).setSize(w, 96);
   }
+
+  private toggleGear() {
+    this.confirmNew = false;
+    this.newGameBtn.setText("Nouvelle partie");
+    this.gearPanel.setVisible(!this.gearPanel.visible);
+  }
+
+  // ---------- Inconnus ----------
 
   private createNpcPanel() {
     const w = 330;
     const h = 236;
-    const bg = this.panel(w, h);
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.97)];
     this.npcName = this.text(14, 10, "", 16).setFontStyle("bold");
-    const close = this.button("✕", () => this.closeNpc(), 13).setPosition(w - 38, 8);
     this.npcSub = this.text(14, 32, "", 11, COL.muted);
-    const sub = this.npcSub;
     this.npcTraits = this.text(14, 54, "", 12).setLineSpacing(5).setWordWrapWidth(w - 28);
-    const trustLabel = this.text(14, 142, "Confiance", 11, COL.muted);
-    const trustBg = this.add.rectangle(84, 146, 180, 8, 0x000000, 0.6).setOrigin(0).setDepth(20);
-    this.npcTrustFill = this.add.rectangle(84, 146, 0, 8, COL.warn).setOrigin(0).setDepth(21);
-    const mark = this.add.rectangle(84 + 180 * (TRUST_TO_RECRUIT / 100), 143, 2, 14, 0xffffff, 0.8).setOrigin(0.5, 0).setDepth(22);
+    const trustBg = this.add.rectangle(84, 146, 180, 8, 0x000000, 0.6).setOrigin(0);
+    this.npcTrustFill = this.add.rectangle(84, 146, 0, 8, COL.warn).setOrigin(0);
+    const mark = this.add.rectangle(84 + 180 * (TRUST_TO_RECRUIT / 100), 143, 2, 14, 0xffffff, 0.8).setOrigin(0.5, 0);
     this.npcTrustText = this.text(272, 140, "", 12);
     const doIt = (what: "chat" | "gift" | "recruit") => {
       if (this.npcId !== null) this.game.events.emit("npc:do", this.npcId, what);
     };
-    const chat = this.button("Discuter", () => doIt("chat"), 13).setPosition(14, 172);
-    const gift = this.button("Cadeau", () => doIt("gift"), 13).setPosition(chat.x + chat.width + 6, 172);
+    const chat = this.button("Discuter", () => doIt("chat"), 13, 14, 172);
+    const gift = this.button("Cadeau", () => doIt("gift"), 13, chat.x + chat.width + 6, 172);
     this.npcRecruit = this.button("Recruter", () => doIt("recruit"), 13);
     this.npcRecruit.setPosition(w - 14 - this.npcRecruit.width, 172);
-    const help = this.text(14, 212, `1 discussion par jour · Cadeau = 3 nourriture · Recruter dès ${TRUST_TO_RECRUIT} %`, 10, COL.muted);
-    this.npcPanel = this.add
-      .container(0, 0, [bg, this.npcName, close, sub, this.npcTraits, trustLabel, trustBg, this.npcTrustFill, mark, this.npcTrustText, chat, gift, this.npcRecruit, help])
-      .setDepth(50)
-      .setVisible(false)
-      .setSize(w, h);
+    items.push(
+      this.npcName, this.npcSub, this.npcTraits, this.text(14, 142, "Confiance", 11, COL.muted), trustBg, this.npcTrustFill, mark, this.npcTrustText,
+      chat, gift, this.npcRecruit, this.text(14, 212, `1 discussion par jour · Cadeau = 3 nourriture · Recruter dès ${TRUST_TO_RECRUIT} %`, 10, COL.muted),
+      this.closeBtn(w, () => this.npcPanel),
+    );
+    this.npcPanel = this.modal(items, w, h, 62);
   }
+
+  private openNpc(id: number) {
+    const v = this.colony.villagerById(id);
+    if (!v || v.recruited) return;
+    this.npcId = id;
+    this.npcName.setText(v.name);
+    const k = v.klass;
+    this.npcTraits.setText([`${k.symbol} ${k.name} — ${k.ability} : ${k.abilityDesc}`, ...v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name} : ${TRAITS[t].desc}`)].join("\n"));
+    const ham = this.colony.hamlet(v.hamletId);
+    const lv = SKILL_LIST.reduce((n, s) => n + v.level(s), 0);
+    this.npcSub.setText(`${ham ? `Habitant de ${ham.name}` : "Voyageur · repartira s'il est ignoré"} · niveaux de compétence : ${lv}`);
+    this.openModal(this.npcPanel);
+    const { width: W, height: H } = this.scale;
+    const sc = this.npcPanel.scale;
+    this.npcPanel.setPosition(Math.max(8, W - this.npcPanel.width * sc - 8), Math.max(44, (H - this.npcPanel.height * sc) / 2));
+  }
+
+  // ---------- Métiers ----------
 
   private createOccupationMenu() {
     const w = 300;
     const rowH = 30;
     const h = 44 + OCCUPATIONS.length * rowH + 6;
-    const bg = this.panel(w, h, 0.97);
-    const title = this.text(14, 12, "Sans ordre, il…", 15).setFontStyle("bold");
-    const close = this.button("✕", () => this.occMenu.setVisible(false), 13).setPosition(w - 38, 8);
-    const items: Phaser.GameObjects.GameObject[] = [bg, title, close];
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, "Sans ordre, il…", 15).setFontStyle("bold")];
     OCCUPATIONS.forEach((o, i) => {
       const y = 42 + i * rowH;
-      const row = this.add.rectangle(8, y, w - 16, rowH - 3, 0x1c2a21, 1).setOrigin(0).setInteractive({ useHandCursor: true });
+      const row = this.add.rectangle(8, y, w - 16, rowH - 3, COL.card, 1).setOrigin(0).setInteractive({ useHandCursor: true });
       row.on("pointerdown", () => {
         this.occMenu.setVisible(false);
+        this.sheet.setVisible(true);
         this.game.events.emit("hero:occupation", o.id);
       });
       items.push(row, this.text(16, y + 6, o.name, 13).setFontStyle("bold"), this.text(100, y + 7, o.desc, 11, COL.muted));
     });
-    this.occMenu = this.add.container(0, 0, items).setDepth(55).setVisible(false).setSize(w, h);
+    items.push(this.closeBtn(w, () => this.occMenu));
+    this.occMenu = this.add.container(0, 0, items).setDepth(75).setVisible(false).setSize(w, h);
   }
 
-  private toggleOccMenu() {
-    this.occMenu.setVisible(!this.occMenu.visible);
+  private openOccupations() {
+    this.fit(this.occMenu);
+    this.occMenu.setVisible(true);
   }
 
-  /** Panneau des compétences (niveaux) et de l'arbre de talents. */
+  // ---------- Talents ----------
+
   private createTalents() {
     const left = 170;
     const cellW = 104;
@@ -338,32 +694,25 @@ export class UIScene extends Phaser.Scene {
     const gx = 14 + left + 10;
     const w = gx + BRANCHES.length * (cellW + 6) + 8;
     const h = 46 + 22 + 3 * (cellH + 8) + 26;
-    const bg = this.panel(w, h, 0.97);
     this.talentTitle = this.text(14, 12, "", 16).setFontStyle("bold");
-    this.talentPoints = this.text(0, 14, "", 13).setOrigin(1, 0);
-    const close = this.button("✕", () => this.talents.setVisible(false), 13).setPosition(w - 38, 8);
-    this.talentPoints.setPosition(w - 48, 15);
-    const items: Phaser.GameObjects.GameObject[] = [bg, this.talentTitle, this.talentPoints, close];
-
-    items.push(this.text(14, 48, "Compétences", 12, COL.muted));
+    this.talentPoints = this.text(w - 48, 15, "", 13).setOrigin(1, 0);
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.talentTitle, this.talentPoints, this.text(14, 48, "Compétences", 12, COL.muted)];
     SKILL_LIST.forEach((sk, i) => {
       const y = 70 + i * 38;
-      const name = this.text(14, y, SKILLS[sk].name, 12);
       const lvl = this.text(14 + left, y, "", 12).setOrigin(1, 0);
       const barBg = this.add.rectangle(14, y + 19, left, 6, 0x000000, 0.6).setOrigin(0);
       const fill = this.add.rectangle(14, y + 19, 0, 6, COL.good).setOrigin(0);
       this.skillRows.push({ lvl, fill });
-      items.push(name, lvl, barBg, fill);
+      items.push(this.text(14, y, SKILLS[sk].name, 12), lvl, barBg, fill);
     });
     items.push(this.text(14, h - 22, "Progressent en pratiquant · 1 point de talent tous les 2 niveaux", 10, COL.muted));
-
     BRANCHES.forEach((br, col) => {
       const x = gx + col * (cellW + 6);
       items.push(this.text(x + cellW / 2, 48, br.name, 12, COL.muted).setOrigin(0.5, 0));
       for (const id of PERK_LIST.filter((p) => PERKS[p].branch === br.id)) {
         const perk = PERKS[id];
         const y = 70 + (perk.tier - 1) * (cellH + 8);
-        const cell = this.add.rectangle(x, y, cellW, cellH, 0x1c2a21, 1).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
+        const cell = this.add.rectangle(x, y, cellW, cellH, COL.card, 1).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
         cell.on("pointerdown", () => this.game.events.emit("hero:perk", id));
         const name = this.text(x + 6, y + 5, perk.name, 11).setFontStyle("bold");
         const desc = this.text(x + 6, y + 21, perk.desc, 10, COL.muted).setWordWrapWidth(cellW - 12).setLineSpacing(1);
@@ -373,89 +722,33 @@ export class UIScene extends Phaser.Scene {
         if (perk.tier > 1) items.push(this.add.rectangle(x + cellW / 2, y - 8, 2, 8, COL.edge).setOrigin(0.5, 0));
       }
     });
-    this.talents = this.add.container(0, 0, items).setDepth(60).setVisible(false).setSize(w, h);
+    items.push(this.closeBtn(w, () => this.talents));
+    this.talents = this.add.container(0, 0, items).setDepth(75).setVisible(false).setSize(w, h);
   }
 
   private openTalents() {
-    this.occMenu.setVisible(false);
+    this.fit(this.talents);
     this.talents.setVisible(true);
-    this.layout();
   }
 
-  private refreshTalents() {
-    const v = this.gs.sel;
+  private refreshTalents(v: Villager) {
     this.talentTitle.setText(`Talents de ${v.name}`);
     const pts = v.skillPoints;
     this.talentPoints.setText(pts > 0 ? `${pts} point${pts > 1 ? "s" : ""} à dépenser` : "Aucun point").setColor(pts > 0 ? "#a8e39a" : COL.muted);
     SKILL_LIST.forEach((sk, i) => {
       const lvl = levelOf(v.xp[sk]);
-      const into = lvl >= MAX_LEVEL ? 1 : (v.xp[sk] % XP_PER_LEVEL) / XP_PER_LEVEL;
       this.skillRows[i].lvl.setText(lvl >= MAX_LEVEL ? "niv. max" : `niv. ${lvl}`);
-      this.skillRows[i].fill.setSize(170 * into, 6);
+      this.skillRows[i].fill.setSize(170 * (lvl >= MAX_LEVEL ? 1 : (v.xp[sk] % XP_PER_LEVEL) / XP_PER_LEVEL), 6);
     });
     for (const c of this.perkCells) {
       const st = v.perkState(c.id);
-      c.bg.setFillStyle(st === "owned" ? 0x2f5d2c : st === "available" ? 0x2a3a26 : 0x151c17, 1).setStrokeStyle(st === "available" ? 2 : 1, st === "available" ? 0xe9c46a : COL.edge);
+      c.bg.setFillStyle(st === "owned" ? 0x2f5d2c : st === "available" ? 0x2a3a26 : 0x151c17, 1).setStrokeStyle(st === "available" ? 2 : 1, st === "available" ? COL.gold : COL.edge);
       c.name.setColor(st === "locked" ? COL.muted : COL.text);
       c.cost.setText(st === "owned" ? "✓" : `${PERKS[c.id].cost}`);
     }
   }
 
-  private openNpc(id: number) {
-    const v = this.colony.villagerById(id);
-    if (!v || v.recruited) return;
-    this.npcId = id;
-    this.npcName.setText(v.name);
-    const k = v.klass;
-    const lines = [`${k.symbol} ${k.name} — ${k.ability} : ${k.abilityDesc}`, ...v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name} : ${TRAITS[t].desc}`)];
-    this.npcTraits.setText(lines.join("\n"));
-    const ham = this.colony.hamlet(v.hamletId);
-    this.npcSub.setText(ham ? `Habitant du hameau de ${ham.name}` : "Voyageur · il repartira s'il est ignoré");
-    this.npcPanel.setVisible(true);
-  }
-
-  private closeNpc() {
-    this.npcId = null;
-    this.npcPanel.setVisible(false);
-  }
-
-  /** Onglets pour passer d'un personnage du village à l'autre. */
-  private refreshTabs(recruits: Villager[], selId: number) {
-    const key = recruits.map((v) => v.id).join(",");
-    if (key !== this.tabKey) {
-      this.tabKey = key;
-      this.tabs.forEach((t) => t.destroy());
-      this.tabs = recruits.length > 1 ? recruits.map((v) => this.button(v.name, () => this.game.events.emit("select", v.id), 12)) : [];
-      this.layout();
-    }
-    this.tabs.forEach((t, i) => t.setBackgroundColor(recruits[i].id === selId ? COL.btnOn : COL.btn));
-  }
-
-  // ---------- Actions ----------
-
-  private toggleGear() {
-    this.confirmNew = false;
-    this.newGameBtn.setText("Nouvelle partie");
-    this.gearPanel.setVisible(!this.gearPanel.visible);
-  }
-
-  private openMenu() {
-    if (this.gs.placing) return;
-    const stock = this.colony.stock;
-    for (const r of this.menuRows) {
-      const cost = BLUEPRINTS[r.type].cost;
-      const ok = stock.has(cost);
-      r.cost.setText(bagToString(cost)).setColor(ok ? "#a8e39a" : "#f08a7a");
-    }
-    this.menu.setVisible(true);
-  }
-
-  private showPlaceBar(s: { type: BuildingType; valid: boolean; set: boolean }) {
-    const name = BLUEPRINTS[s.type].name;
-    this.placeText.setText(!s.set ? `${name} : touche le sol` : s.valid ? `${name} : ici ?` : "Emplacement occupé");
-    this.placeOk.setAlpha(s.valid ? 1 : 0.4);
-    this.placeBar.setVisible(true);
-  }
+  // ---------- Messages ----------
 
   toast(msg: string) {
     this.toastText.setText(msg).setVisible(true).setAlpha(1);
@@ -468,143 +761,103 @@ export class UIScene extends Phaser.Scene {
   private layout() {
     const { width: W, height: H } = this.scale;
     this.night.resize(W, H);
-
     this.clockText.setPosition(W / 2, 8);
     let right = W - 8;
     for (const b of [...this.speedBtns].reverse()) {
       right -= b.width;
       b.setPosition(right, 8);
-      right -= 4;
+      right -= 3;
     }
     right -= 6 + this.gearBtn.width;
     this.gearBtn.setPosition(right, 8);
-    this.gearPanel.setPosition(Math.max(8, W - 8 - 260), 46);
+    right -= 3 + this.eyeBtn.width;
+    this.eyeBtn.setPosition(right, 8);
+    this.gearPanel.setPosition(Math.max(8, W - 8 - this.gearPanel.width), 42);
 
-    const cx = 8;
-    const cy = H - CARD_H - 8;
-    this.cardBg.setPosition(cx, cy);
-    this.nameText.setPosition(cx + 10, cy + 7);
-    let tx = cx;
-    for (const t of this.tabs) {
-      t.setPosition(tx, cy - t.height - 6);
-      tx += t.width + 4;
-    }
-    this.statusText.setPosition(cx + 10, cy + 27);
-    this.bars.forEach((b, i) => {
-      const x = cx + 10 + i * 84;
-      b.label.setPosition(x, cy + 43);
-      b.bg.setPosition(x, cy + 58);
-      b.fill.setPosition(x, cy + 58);
+    const cy = H - 56;
+    this.chipBg.setPosition(8, cy);
+    this.chipFace.setPosition(8 + 24, cy + 24);
+    this.chipName.setPosition(48, cy + 4);
+    this.chipStatus.setPosition(48, cy + 21);
+    this.chipBars.forEach((b, i) => {
+      b.bg.setPosition(48 + i * 62, cy + 38);
+      b.fill.setPosition(48 + i * 62, cy + 38);
     });
-    this.layoutSlots(this.gs.sel.inv.slots.length);
-    const bx = cx + CARD_W + 6;
-    const [eat, sleep, cancel] = this.heroBtns;
-    const rowH = eat.height + 6;
-    eat.setPosition(bx, cy);
-    sleep.setPosition(bx + eat.width + 4, cy);
-    cancel.setPosition(bx, cy + rowH);
-    this.talentBtn.setPosition(bx + cancel.width + 4, cy + rowH);
-    this.occBtn.setPosition(bx, cy + rowH * 2);
-    this.occMenu.setPosition(Math.min(bx, W - this.occMenu.width - 8), Math.max(8, H - this.occMenu.height - 8));
-    const sc = Math.min(1, (W - 16) / this.talents.width, (H - 16) / this.talents.height);
-    this.talents.setScale(sc).setPosition((W - this.talents.width * sc) / 2, (H - this.talents.height * sc) / 2);
+    this.team.forEach((t, i) => {
+      t.bg.setPosition(8 + i * 38, cy - 40);
+      t.face.setPosition(8 + i * 38 + 17, cy - 40 + 17);
+    });
 
     this.followBtn.setPosition(W - 8 - this.followBtn.width, H - 8 - this.followBtn.height);
-    this.buildBtn.setPosition(this.followBtn.x - 6 - this.buildBtn.width, H - 8 - this.buildBtn.height);
-    this.ordersText.setPosition(W - 10, this.buildBtn.y - 6);
+    this.villageBtn.setPosition(this.followBtn.x - 5 - this.villageBtn.width, this.followBtn.y);
+    this.buildBtn.setPosition(this.villageBtn.x - 5 - this.buildBtn.width, this.followBtn.y);
+    this.ordersText.setPosition(W - 10, this.followBtn.y - 5);
 
-    this.menu.setPosition((W - this.menu.width) / 2, Math.max(8, (H - this.menu.height) / 2));
-    this.npcPanel.setPosition(Math.max(8, W - this.npcPanel.width - 8), Math.max(46, (H - this.npcPanel.height) / 2 - 10));
-    this.placeBar.setPosition((W - 360) / 2, 50);
-    this.toastText.setPosition(W / 2, 50);
-    this.hint.setPosition(W / 2, H * 0.36);
-  }
-
-  /** Emplacements d'inventaire : 8 normalement, 11 avec le talent Sac à dos (plus petits). */
-  private slotCount = 8;
-  private layoutSlots(n: number) {
-    this.slotCount = n;
-    const size = Math.min(SLOT, Math.floor((CARD_W - 20) / n) - 4);
-    const cx = this.cardBg.x;
-    const cy = this.cardBg.y;
-    this.slots.forEach((s, i) => {
-      const x = cx + 10 + i * (size + 4);
-      const y = cy + 74 + (SLOT - size);
-      const show = i < n;
-      s.bg.setPosition(x, y).setSize(size, size).setVisible(show);
-      s.icon.setPosition(x + size / 2, y + size / 2 - 2).setScale(size / SLOT);
-      s.n.setPosition(x + size - 1, y + size).setVisible(show);
-      if (!show) s.icon.setVisible(false);
-    });
+    for (const m of this.modals) if (m.visible) this.fit(m);
+    this.placeBar.setPosition((W - this.placeBar.width) / 2, 44);
+    this.toastText.setPosition(W / 2, 44);
+    this.hint.setPosition(W / 2, H * 0.4);
   }
 
   // ---------- Rafraîchissement ----------
 
   update() {
     const c = this.colony;
-    const hero = this.gs.sel;
-    this.refreshTabs(c.villagers.filter((v) => v.recruited), hero.id);
+    const v = this.gs.sel;
 
-    // Stocks
-    let x = 16;
-    ITEM_LIST.forEach((i: Item, k) => {
-      this.stockIcons[k].setPosition(x + 8, 23);
-      this.stockTexts[k].setText(String(c.stock.items[i])).setPosition(x + 19, 14);
-      x += 19 + this.stockTexts[k].width + 12;
+    // Ressources
+    let x = 14;
+    ITEM_LIST.forEach((i, k) => {
+      this.stockIcons[k].setPosition(x + 8, 22);
+      this.stockTexts[k].setText(String(c.stock.items[i])).setPosition(x + 18, 13);
+      x += 18 + this.stockTexts[k].width + 10;
     });
-    this.capText.setText(`${c.stock.total()}/${c.stock.cap()}`).setPosition(x, 16);
-    this.capText.setColor(c.stock.free() === 0 ? "#f08a7a" : COL.muted);
-    this.stockBg.setPosition(8, 8).setSize(x + this.capText.width + 10 - 8, 30);
-
+    this.capText.setText(`${c.stock.total()}/${c.stock.cap()}`).setPosition(x, 15).setColor(c.stock.free() === 0 ? "#f08a7a" : COL.muted);
+    this.stockBg.setPosition(8, 8).setSize(x + this.capText.width + 8 - 8, 28);
     this.clockText.setText(c.clock.label());
     const speed = this.gs.registry.get("speed") as number;
     this.speedBtns.forEach((b, i) => b.setBackgroundColor(SPEEDS[i].value === speed ? COL.btnOn : COL.btn));
 
-    // Carte du personnage
-    const mal = hero.maluses;
-    this.nameText.setText(hero.name);
-    this.traitsText.setText([`${hero.klass.symbol} ${hero.klass.name}`, ...hero.traits.map((t) => TRAITS[t].name)].join(" · ")).setPosition(this.nameText.x + this.nameText.width + 8, this.nameText.y + 3);
-    this.statusText.setText(hero.status + (mal.length && !hero.dead ? ` · ${mal.join(", ")}` : ""));
-    const vals = [hero.hunger, hero.energy, (hero.health / hero.maxHealth) * 100];
-    const lows = [HUNGRY, TIRED, 30];
-    this.bars.forEach((b, i) => {
-      const v = vals[i];
-      b.fill.setSize(Math.max(0, 74 * (v / 100)), 7).setFillStyle(v < lows[i] * 0.6 ? COL.bad : v < lows[i] ? COL.warn : COL.good);
-    });
-    if (hero.inv.slots.length !== this.slotCount) this.layoutSlots(hero.inv.slots.length);
-    hero.inv.slots.forEach((sl, i) => {
-      const s = this.slots[i];
-      if (!s) return;
-      if (sl) {
-        s.icon.setTexture(ITEMS[sl.item].icon).setVisible(true);
-        s.n.setText(String(sl.n));
-      } else {
-        s.icon.setVisible(false);
-        s.n.setText("");
-      }
-    });
-    const n = hero.orderCount;
+    // Personnage sélectionné
+    this.refreshTeam(c.villagers.filter((p) => p.recruited), v.id);
+    this.chipFace.setTexture(v.dead ? "tomb" : v.texture);
+    const pts = v.skillPoints;
+    this.chipName.setText(`${v.name} ${v.klass.symbol}${pts > 0 ? "  ★" : ""}`);
+    const status = v.status;
+    this.chipStatus.setText(status.length > 30 ? `${status.slice(0, 29)}…` : status);
+    const vals: [number, number][] = [[v.hunger / 100, HUNGRY / 100], [v.energy / 100, TIRED / 100], [v.health / v.maxHealth, 0.3]];
+    vals.forEach(([r, low], i) => this.setBar(this.chipBars[i], r, r < low * 0.6 ? COL.bad : r < low ? COL.warn : COL.good));
+    const n = v.orderCount;
     this.ordersText.setText(n > 0 ? `${n} ordre${n > 1 ? "s" : ""} en file` : "");
+    this.villageBtn.setText(`Village · ${c.teamSize()}/${c.teamCap()}`);
+    if (this.hudVisible) this.layoutRight();
 
-    this.occBtn.setText(`Métier : ${occupationName(hero.occupation)}`);
-    const pts = hero.skillPoints;
-    this.talentBtn.setText(pts > 0 ? `Talents (${pts})` : "Talents").setBackgroundColor(pts > 0 ? COL.btnOn : COL.btn);
-    if (this.talents.visible) this.refreshTalents();
-
-    if (this.npcId !== null) {
-      const v = c.villagerById(this.npcId);
-      if (!v || v.recruited) this.closeNpc();
+    if (this.sheet.visible) this.refreshSheet(v);
+    if (this.talents.visible) this.refreshTalents(v);
+    if (this.village.visible) this.refreshVillage();
+    if (this.npcPanel.visible && this.npcId !== null) {
+      const npc = c.villagerById(this.npcId);
+      if (!npc || npc.recruited) this.npcPanel.setVisible(false);
       else {
-        this.npcTrustFill.setSize(150 * (v.trust / 100), 8).setFillStyle(v.trust >= TRUST_TO_RECRUIT ? COL.good : COL.warn);
-        this.npcTrustText.setText(`${v.trust} %`);
-        this.npcRecruit.setAlpha(v.canRecruit ? 1 : 0.45);
+        this.npcTrustFill.setSize(180 * (npc.trust / 100), 8).setFillStyle(npc.trust >= TRUST_TO_RECRUIT ? COL.good : COL.warn);
+        this.npcTrustText.setText(`${npc.trust} %`);
+        this.npcRecruit.setAlpha(npc.canRecruit && c.teamSize() < c.teamCap() ? 1 : 0.45);
       }
     }
+    // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre
+    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible;
+    this.toastText.setY(modalOpen ? this.scale.height - 30 : 44);
 
     this.drawNight();
   }
 
-  /** Voile de nuit, percé par la lumière des feux de camp. */
+  /** Les boutons du bas à droite changent de largeur (texte du village) : on les recale. */
+  private layoutRight() {
+    this.villageBtn.setPosition(this.followBtn.x - 5 - this.villageBtn.width, this.followBtn.y);
+    this.buildBtn.setPosition(this.villageBtn.x - 5 - this.buildBtn.width, this.followBtn.y);
+  }
+
+  /** Voile de nuit, percé par la lumière des feux, des tours et des mages. */
   private drawNight() {
     const dark = this.colony.clock.darkness();
     this.night.clear();
@@ -613,14 +866,12 @@ export class UIScene extends Phaser.Scene {
     const cam = this.gs.cameras.main;
     const sources = [
       ...this.colony.lights().map((b) => ({ x: b.x, y: b.y, r: BLUEPRINTS[b.type].light ?? 0 })),
-      ...this.colony.mageLights().map((v) => ({ x: v.tile.x, y: v.tile.y, r: 3.5 })),
+      ...this.colony.mageLights().map((m) => ({ x: m.tile.x, y: m.tile.y, r: 3.5 })),
     ];
-    for (const b of sources) {
-      const r = b.r * TILE * cam.zoom;
-      const sx = ((b.x + 0.5) * TILE - cam.worldView.x) * cam.zoom;
-      const sy = ((b.y + 0.5) * TILE - cam.worldView.y) * cam.zoom;
+    for (const s of sources) {
+      const r = s.r * TILE * cam.zoom;
       this.brush.setScale((r * 2) / 256);
-      this.night.erase(this.brush, sx, sy);
+      this.night.erase(this.brush, ((s.x + 0.5) * TILE - cam.worldView.x) * cam.zoom, ((s.y + 0.5) * TILE - cam.worldView.y) * cam.zoom);
     }
   }
 }

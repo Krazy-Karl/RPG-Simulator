@@ -124,16 +124,17 @@ export class Wolf {
     g.fillStyle(0xe0604c, 1).fillRect(s.x - 12, s.y - 20, 24 * (this.hp / WOLF_HP), 4);
   }
 
-  hurt(n: number, by: Villager) {
+  /** Dégâts reçus ; `by` = le villageois qui frappe (absent pour une tour de guet). */
+  hurt(n: number, by?: Villager) {
     if (this.dead) return;
     this.hp -= n;
     this.sprite?.setTint(0xff8080);
     this.sprite?.scene.time.delayedCall(120, () => this.sprite?.clearTint());
     if (this.hp <= 0) {
       this.dead = true;
-      const meat = MEAT + (by.has("hunter") ? 2 : 0) + (by.cls === "ranger" ? 1 : 0);
-      const left = by.inv.add("food", meat);
-      by.gainXp("combat", 20);
+      const meat = MEAT + (by?.has("hunter") ? 2 : 0) + (by?.cls === "ranger" ? 1 : 0);
+      const left = by ? by.inv.add("food", meat) : (this.colony.stock.add({ food: meat }).food ?? 0);
+      by?.gainXp("combat", 20);
       this.colony.toast(`Loup abattu${left < meat ? ` : +${meat - left} viande` : ""}`);
       this.colony.removeWolf(this);
     }

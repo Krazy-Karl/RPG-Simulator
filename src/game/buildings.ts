@@ -1,6 +1,7 @@
 import { type Bag, ITEM_LIST } from "./items";
+import type { TechId } from "./tech";
 
-export type BuildingType = "stock" | "campfire" | "hut";
+export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse";
 
 export interface Blueprint {
   name: string;
@@ -14,15 +15,27 @@ export interface Blueprint {
   storage?: number;
   /** Rayon de lumière la nuit, en tuiles. */
   light?: number;
+  /** Technologie nécessaire. */
+  tech?: TechId;
+  /** Peut être déplacé une fois construit. */
+  movable?: boolean;
+  /** Compte comme N maisons (conditions du village). */
+  houses?: number;
 }
 
 export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
-  stock: { name: "Entrepôt", desc: "+150 places de stockage", w: 1, h: 1, cost: { wood: 12 }, workMs: 5000, texture: "b-stock", storage: 150 },
-  campfire: { name: "Feu de camp", desc: "Éclaire les alentours la nuit", w: 1, h: 1, cost: { wood: 6, stone: 4 }, workMs: 3000, texture: "b-campfire", light: 5 },
-  hut: { name: "Cabane", desc: "Un lit : on y dort mieux et plus vite", w: 2, h: 2, cost: { wood: 24, stone: 8 }, workMs: 9000, texture: "b-hut" },
+  stock: { name: "Entrepôt", desc: "+150 places de stockage", w: 1, h: 1, cost: { wood: 12 }, workMs: 5000, texture: "b-stock", storage: 150, movable: true },
+  campfire: { name: "Feu de camp", desc: "Éclaire la nuit, tient les loups à distance", w: 1, h: 1, cost: { wood: 6, stone: 4 }, workMs: 3000, texture: "b-campfire", light: 5, movable: true },
+  hut: { name: "Cabane", desc: "Une maison avec un lit", w: 2, h: 2, cost: { wood: 24, stone: 8 }, workMs: 9000, texture: "b-hut", houses: 1 },
+  hall: { name: "Hôtel de ville", desc: "Fait du camp un village : technologies, équipe plus grande", w: 3, h: 2, cost: { wood: 40, stone: 20 }, workMs: 15000, texture: "b-hall", storage: 50 },
+  field: { name: "Champ", desc: "Produit 1 nourriture par heure (sauf en hiver)", w: 1, h: 1, cost: { wood: 8 }, workMs: 3000, texture: "b-field", tech: "agriculture", movable: true },
+  palisade: { name: "Palissade", desc: "Mur de bois : bloque le passage des loups", w: 1, h: 1, cost: { wood: 3 }, workMs: 1200, texture: "b-palisade", tech: "palisade", movable: true },
+  bigstock: { name: "Grand entrepôt", desc: "+400 places de stockage", w: 1, h: 1, cost: { wood: 30, stone: 10 }, workMs: 8000, texture: "b-bigstock", storage: 400, tech: "granary", movable: true },
+  tower: { name: "Tour de guet", desc: "Tire sur les loups à 5 cases, éclaire un peu", w: 1, h: 1, cost: { wood: 20, stone: 15 }, workMs: 9000, texture: "b-tower", light: 2.5, tech: "watchtower", movable: true },
+  stonehouse: { name: "Maison en pierre", desc: "Compte pour 2 maisons, avec un lit", w: 2, h: 2, cost: { wood: 20, stone: 30 }, workMs: 12000, texture: "b-stonehouse", houses: 2, tech: "masonry" },
 };
 
-export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut"];
+export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "field", "palisade", "bigstock", "tower", "stonehouse"];
 
 export interface Building {
   id: number;

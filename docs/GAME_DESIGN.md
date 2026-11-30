@@ -80,6 +80,8 @@ Décisions :
 6. ✅ **PNJ (première version)** : un inconnu au départ puis un tous les 3 jours (max 3), 2 traits chacun dont certains négatifs, confiance (discuter +8 une fois par jour, cadeau de 3 nourriture +15), recrutement à 60 %, plusieurs personnages contrôlables (onglets)
 6b. ✅ **Vie autonome et progression** : métiers (Libre, Bûcheron, Mineur, Cueilleur, Bâtisseur, Garde, Attente), compétences qui progressent en pratiquant, arbre de talents (4 branches × 3), inconnus qui dorment la nuit et repartent s'ils sont ignorés
 6c. ✅ **Monde vivant et classes** : écran de création (classe du héros, vitesse d'évolution), hameaux indépendants, tanières de loups, repousse des forêts, 6 classes fantastiques
+6d. ✅ **Village et technologies** : rangs (Campement → Village → Bourg → Ville) avec conditions et taille d'équipe maximale, hôtel de ville, 8 technologies, nouveaux bâtiments (champ, palissade, grand entrepôt, tour de guet, maison en pierre), plans glissés-déposés, chantiers et bâtiments déplaçables, villages voisins qui progressent (rangs, habitants qui gagnent de l'expérience)
+6e. ✅ **Interface** : HUD compact masquable (👁), portraits de l'équipe, fiche de personnage complète, panneau du village, panneau contextuel des bâtiments
 7. ✅ **Sauvegarde automatique** (toutes les 20 s et à la fermeture) · ✅ graphismes Kenney (Tiny Town + Tiny Dungeon, CC0), arbres d'automne · ⏳ sons
 8. Plus tard : blessures par membre, tower defense, biomes, factions, cuisine, agriculture
 
@@ -105,6 +107,10 @@ Décisions :
 | Forêts | 2 jeunes arbres possibles par étape près des forêts (pas en hiver, pas près des bâtiments), plafond : arbres de départ +15 % |
 | Hameaux | Max 1 + 1 tous les 5 jours (4 max), à 22+ cases du camp. Coupent bois et pierre autour d'eux (jamais à moins de 14 cases du camp), construisent cabane / entrepôt / feu, gagnent des habitants (rencontrables et recrutables, ils ne repartent pas) |
 | Tanières | Max 1 + 1 tous les 4 jours (5 max), à 20+ cases du camp, niveau 1 à 3. Chaque niveau ajoute un loup possible la nuit ; 70 % des loups sortent des tanières. **Seul un ordre du joueur peut en détruire une** (6 s de travail, +40 XP de combat) |
+| Rangs du village | Campement : équipe max 3 · **Village** (= construire l'hôtel de ville : 3 villageois, 2 maisons, 40 bois + 20 pierre) : 6 · **Bourg** (5 villageois, 4 maisons, 3 technos, 80 bois + 50 pierre) : 10 · **Ville** (8 villageois, 6 maisons, 6 technos, 150 bois + 100 pierre + 40 nourriture) : 15. Cabane = 1 maison, maison en pierre = 2 |
+| Technologies | Rang Village : Outils en fer (récolte +20 %), Agriculture (Champ), Palissades, Médecine (soins +50 %, retour plus rapide). Rang Bourg : Grenier (Grand entrepôt +400), Tour de guet (après Palissades), Forge (après Outils en fer : dégâts +30 %, dégâts reçus −15 %), Maçonnerie (Maison en pierre). Une recherche à la fois, 3 à 6 h de jeu |
+| Bâtiments | Champ : +1 nourriture/heure (pas en hiver) · Palissade : bloque le passage · Tour de guet : 8 dégâts à 5 cases toutes les 1,5 s · Déplaçables : feu, entrepôts, champ, palissade, tour (redeviennent un chantier, matériaux conservés) |
+| Villages voisins | Deviennent village à 5 habitants, bourg à 9 ; leurs habitants gagnent de l'expérience avec le temps (on les recrute avec leurs niveaux) |
 | Réservé au joueur | Détruire une tanière, recruter, poser un plan de construction, dépenser des talents |
 | Classes | Guerrier (150 PV, +30 % dégâts, −15 % dégâts reçus, attire les loups) · Rôdeur (attaque à 3 cases, +15 % vitesse, +1 viande) · Mage (boule de feu 22 dégâts à 4 cases toutes les 5 s, éclaire à 3 cases) · Druide (mûrit les baies et plante des arbres toutes les 30 s, +1 nourriture) · Clerc (+6 PV aux alliés à 4 cases toutes les 4 s, retour des morts 2× plus rapide) · Artisan nain (construit +50 %, mine +30 %, +1 pierre) |
 | Inconnus | Dorment la nuit à leur campement, repartent après 7 jours sans recrutement |

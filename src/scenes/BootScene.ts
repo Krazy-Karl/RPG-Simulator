@@ -159,6 +159,28 @@ export class BootScene extends Phaser.Scene {
     this.fromSheet("b-stock", "dungeon", [[89]]);
     // Cabane 2×2 : toit rouge sur deux rangées, puis mur de bois avec porte
     this.fromSheet("b-hut", "town", [[52, 54], [64, 66], [73, 86]]);
+    // Hôtel de ville 3×2 : grand toit d'ardoise, murs de pierre, porte
+    this.fromSheet("b-hall", "town", [[48, 49, 50], [60, 61, 62], [76, 90, 79]], TILE, (ctx, k) => {
+      // Bannière dorée au-dessus de la porte
+      ctx.fillStyle = "#3e2d3c";
+      ctx.fillRect(46 * k, 62 * k, 4 * k, 9 * k);
+      ctx.fillStyle = "#e9c46a";
+      ctx.fillRect(47 * k, 63 * k, 2 * k, 7 * k);
+    });
+    this.fromSheet("b-stonehouse", "town", [[48, 50], [60, 62], [77, 89]]);
+    this.fromSheet("b-palisade", "town", [[81]]);
+    this.fromSheet("b-bigstock", "dungeon", [[90]]);
+    this.fromSheet("b-tower", "dungeon", [[6], [18]], TILE, (ctx, k) => {
+      ctx.fillStyle = "#c0392b"; // fanion
+      ctx.fillRect(9 * k, 0, 5 * k, 3 * k);
+      ctx.fillStyle = "#3e2d3c";
+      ctx.fillRect(8 * k, 0, k, 6 * k);
+    });
+    this.fromSheet("b-field", "town", [[40]], TILE, (ctx) => {
+      // Rangées de pousses (tuile « pousse » du pack, en petit)
+      const img = this.textures.get("sheet-town").getSourceImage() as CanvasImageSource;
+      for (const [x, y] of [[0, 0], [16, 0], [0, 16], [16, 16]]) ctx.drawImage(img, (17 % 12) * 16, Math.floor(17 / 12) * 16, 16, 16, x, y, 16, 16);
+    });
     this.tex("b-campfire", 32, 32, (g) => {
       g.fillStyle(0x6f747a);
       for (const [x, y] of [[6, 22], [16, 26], [26, 22], [8, 16], [24, 16]]) g.fillRect(x - 3, y - 3, 6, 6);

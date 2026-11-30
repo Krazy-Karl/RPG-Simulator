@@ -1,13 +1,14 @@
 import Phaser from "phaser";
 import { BLUEPRINTS, type Building, type BuildingType } from "./buildings";
 import { GameClock } from "./clock";
-import { type Bag, Stock } from "./items";
+import { type Bag, bagToString, Stock } from "./items";
 import type { Point } from "./pathfinding";
-import { Villager, type VillagerSave } from "./Villager";
+import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
 import { Wolf } from "./Wolf";
 import { SKINS } from "./appearance";
 import { type ClassId, randomClass } from "./classes";
 import { type Den, Evolution, type Hamlet } from "./evolution";
+import { type TechId, TECHS, TIERS } from "./tech";
 import { NAMES, rollTraits, TRAITS, TRUST_TO_RECRUIT } from "./traits";
 import { key, World, type WorldObject } from "./world";
 
@@ -27,6 +28,9 @@ export interface ColonySave {
   treeCap?: number;
   hamlets?: Hamlet[];
   dens?: Den[];
+  techs?: TechId[];
+  research?: { id: TechId; left: number } | null;
+  tier?: number;
 }
 
 export interface NewGameOptions {
@@ -55,6 +59,12 @@ export class Colony extends Phaser.Events.EventEmitter {
   dens: Den[] = [];
   /** Nombre d'arbres maximal que la repousse naturelle peut atteindre. */
   treeCap = 0;
+  /** Rang du village (0 Campement, 1 Village, 2 Bourg, 3 Ville). */
+  tier = 0;
+  techs: TechId[] = [];
+  research: { id: TechId; left: number } | null = null;
+  private fieldTimer = 0;
+  private towerCd = new Map<number, number>();
   /** Jour auquel le prochain inconnu apparaîtra. */
   nextStrangerDay = 0;
   private emptyBushes = new Set<string>();
@@ -83,6 +93,9 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.treeCap = save.treeCap ?? this.countTrees();
       this.hamlets = save.hamlets ?? [];
       this.dens = save.dens ?? [];
+      this.techs = save.techs ?? [];
+      this.research = save.research ?? null;
+      this.tier = save.tier ?? 0;
       for (const d of this.dens) {
         this.world.setBlocked(d.x, d.y, 1, 1, true);
         this.nextId = Math.max(this.nextId, d.id + 1);
@@ -118,6 +131,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     for (const v of this.villagers) v.update(dt);
     this.updateWolves(dt);
     this.evo.update(dt);
+    this.updateVillage(dt);
     // Un inconnu ignoré trop longtemps finit par repartir
     for (const v of [...this.villagers]) {
       if (!v.recruited && v.hamletId === null && this.clock.day - v.arrivedDay >= 7) {
@@ -289,6 +303,9 @@ export class Colony extends Phaser.Events.EventEmitter {
       return this.toast(`${npc.name} accepte ton cadeau (+${gain} confiance)`);
     }
     if (npc.trust < TRUST_TO_RECRUIT) return this.toast(`${npc.name} ne te fait pas encore assez confiance (${TRUST_TO_RECRUIT} % requis)`);
+    if (this.teamSize() >= this.teamCap()) {
+      return this.toast(`Équipe complète (${this.teamSize()}/${this.teamCap()}) : fais grandir le village pour accueillir ${npc.name}`);
+    }
     npc.recruited = true;
     npc.occupation = "free";
     const h = this.hamlet(npc.hamletId);
@@ -429,6 +446,10 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   completeBuilding(b: Building, thrifty = false) {
     b.built = true;
+    if (b.type === "hall" && b.owner === undefined && this.tier < 1) {
+      this.tier = 1;
+      this.toast("Ton campement devient un village ! Technologies débloquées à l'hôtel de ville");
+    }
     b.delivered = {};
     this.emit("building:changed", b);
     let refund = "";
@@ -439,6 +460,155 @@ export class Colony extends Phaser.Events.EventEmitter {
       refund = " (matériaux en partie récupérés)";
     }
     this.toast(`${BLUEPRINTS[b.type].name} terminé !${refund}`);
+  }
+
+  // ---------- Village : rang, équipe, technologies ----------
+
+  has(t: TechId) {
+    return this.techs.includes(t);
+  }
+
+  teamSize() {
+    return this.villagers.filter((v) => v.recruited).length;
+  }
+
+  teamCap() {
+    return TIERS[this.tier].cap;
+  }
+
+  /** Nombre de maisons du joueur (cabane = 1, maison en pierre = 2). */
+  houses() {
+    return this.buildings.reduce((n, b) => n + (b.built && b.owner === undefined ? BLUEPRINTS[b.type].houses ?? 0 : 0), 0);
+  }
+
+  hall() {
+    return this.buildings.find((b) => b.type === "hall" && b.owner === undefined);
+  }
+
+  /** Conditions du rang `t` : ce qu'on a et ce qu'il faut. */
+  tierStatus(t: number) {
+    const tier = TIERS[t];
+    const req = tier?.req ?? { villagers: 0, houses: 0, techs: 0 };
+    const items = [
+      { label: "Villageois", have: this.teamSize(), need: req.villagers },
+      { label: "Maisons", have: this.houses(), need: req.houses },
+      { label: "Technologies", have: this.techs.length, need: req.techs },
+    ];
+    return { tier, items, ok: items.every((i) => i.have >= i.need), cost: tier?.cost ?? {} };
+  }
+
+  /** Peut-on poser ce plan ? (technologie, conditions de l'hôtel de ville) */
+  canBuild(type: BuildingType): { ok: boolean; reason?: string } {
+    const bp = BLUEPRINTS[type];
+    if (bp.tech && !this.has(bp.tech)) return { ok: false, reason: `Technologie : ${TECHS[bp.tech].name}` };
+    if (type === "hall") {
+      if (this.hall()) return { ok: false, reason: "Déjà construit" };
+      const st = this.tierStatus(1);
+      const miss = st.items.filter((i) => i.have < i.need).map((i) => `${i.need} ${i.label.toLowerCase()}`);
+      if (miss.length) return { ok: false, reason: `Il faut ${miss.join(" et ")}` };
+    }
+    return { ok: true };
+  }
+
+  /** Passer au rang suivant (Bourg, Ville) depuis l'hôtel de ville. */
+  upgradeTier(): string {
+    const next = this.tier + 1;
+    if (!this.hall()?.built) return "Il faut d'abord un hôtel de ville terminé";
+    if (next >= TIERS.length) return "Le village est déjà au rang maximal";
+    const st = this.tierStatus(next);
+    if (!st.ok) return `Conditions non remplies pour devenir ${st.tier.name}`;
+    if (!this.stock.has(st.cost)) return `Il manque ${bagToString(this.stock.missing(st.cost))}`;
+    this.stock.take(st.cost);
+    this.tier = next;
+    return `Le village devient un ${st.tier.name} ! Équipe max : ${this.teamCap()}`;
+  }
+
+  techState(id: TechId): "done" | "running" | "available" | "locked" {
+    if (this.has(id)) return "done";
+    if (this.research?.id === id) return "running";
+    const t = TECHS[id];
+    if (this.tier < t.tier || (t.requires && !this.has(t.requires))) return "locked";
+    return "available";
+  }
+
+  startResearch(id: TechId): string {
+    const t = TECHS[id];
+    if (!this.hall()?.built) return "Il faut un hôtel de ville terminé";
+    if (this.research) return `Recherche déjà en cours : ${TECHS[this.research.id].name}`;
+    const st = this.techState(id);
+    if (st === "done") return `${t.name} : déjà connu`;
+    if (st === "locked") return t.requires && !this.has(t.requires) ? `Il faut d'abord ${TECHS[t.requires].name}` : `Il faut un village de rang ${TIERS[t.tier].name}`;
+    if (!this.stock.has(t.cost)) return `Il manque ${bagToString(this.stock.missing(t.cost))}`;
+    this.stock.take(t.cost);
+    this.research = { id, left: t.hours * MS_PER_GAME_HOUR };
+    return `Recherche lancée : ${t.name} (${t.hours} h)`;
+  }
+
+  /** Recherches, champs et tours de guet. */
+  private updateVillage(dt: number) {
+    if (this.research) {
+      this.research.left -= dt;
+      if (this.research.left <= 0) {
+        const id = this.research.id;
+        this.techs.push(id);
+        this.research = null;
+        this.toast(`Recherche terminée : ${TECHS[id].name}`);
+      }
+    }
+    this.fieldTimer += dt;
+    if (this.fieldTimer >= MS_PER_GAME_HOUR) {
+      this.fieldTimer -= MS_PER_GAME_HOUR;
+      if (this.clock.season !== 3) {
+        const fields = this.buildings.filter((b) => b.built && b.type === "field" && b.owner === undefined).length;
+        if (fields) this.stock.add({ food: fields });
+      }
+    }
+    for (const b of this.buildings) {
+      if (!b.built || b.type !== "tower" || b.owner !== undefined) continue;
+      const cd = (this.towerCd.get(b.id) ?? 0) - dt;
+      if (cd > 0) {
+        this.towerCd.set(b.id, cd);
+        continue;
+      }
+      const wolf = this.wolfNear({ x: b.x, y: b.y }, 5);
+      if (!wolf) {
+        this.towerCd.set(b.id, 300);
+        continue;
+      }
+      this.towerCd.set(b.id, 1500);
+      this.emit("fx", { kind: "arrow", from: { x: b.x, y: b.y }, to: wolf.tile });
+      wolf.hurt(8);
+    }
+  }
+
+  // ---------- Chantiers : déplacer, annuler ----------
+
+  /** Déplace un chantier, ou un bâtiment déplaçable (il redevient un chantier, matériaux déjà sur place). */
+  relocate(b: Building, x: number, y: number): boolean {
+    this.world.setBlocked(b.x, b.y, b.w, b.h, false);
+    if (!this.canPlace(b.type, x, y)) {
+      this.world.setBlocked(b.x, b.y, b.w, b.h, true);
+      return false;
+    }
+    if (b.built) {
+      b.built = false;
+      b.delivered = { ...BLUEPRINTS[b.type].cost };
+      if (b.occupant !== null) b.occupant = null;
+    }
+    b.x = x;
+    b.y = y;
+    this.world.setBlocked(x, y, b.w, b.h, true);
+    this.emit("building:moved", b);
+    return true;
+  }
+
+  /** Annule un chantier : les matériaux livrés retournent au stock. */
+  cancelSite(b: Building) {
+    if (b.built) return;
+    this.stock.add(b.delivered);
+    this.buildings = this.buildings.filter((x) => x !== b);
+    this.world.setBlocked(b.x, b.y, b.w, b.h, false);
+    this.emit("building:removed", b);
   }
 
   /** Éléments déjà visés par un ordre de récolte (pour que deux personnages ne se disputent pas le même arbre). */
@@ -476,7 +646,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   freeBed(from: Point) {
-    return this.nearest(this.buildings.filter((b) => b.built && b.type === "hut" && b.occupant === null && b.owner === undefined), from);
+    return this.nearest(this.buildings.filter((b) => b.built && (b.type === "hut" || b.type === "stonehouse") && b.occupant === null && b.owner === undefined), from);
   }
 
   lights() {
@@ -504,6 +674,9 @@ export class Colony extends Phaser.Events.EventEmitter {
       treeCap: this.treeCap,
       hamlets: this.hamlets.map((h) => ({ ...h })),
       dens: this.dens.map((d) => ({ ...d })),
+      techs: [...this.techs],
+      research: this.research ? { ...this.research } : null,
+      tier: this.tier,
     };
   }
 }
