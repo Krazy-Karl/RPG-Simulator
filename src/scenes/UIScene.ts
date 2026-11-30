@@ -93,6 +93,7 @@ export class UIScene extends Phaser.Scene {
   private placeBar!: Box;
   private placeText!: Text;
   private placeOk!: Text;
+  private placeAgain!: Text;
   private gearPanel!: Box;
   private newGameBtn!: Text;
   private confirmNew = false;
@@ -557,18 +558,21 @@ export class UIScene extends Phaser.Scene {
   }
 
   private createPlaceBar() {
-    const w = 380;
+    const w = 470;
     const bg = this.panel(w, 42);
-    this.placeText = this.text(12, 13, "", 12);
-    this.placeOk = this.button("✓ Valider", () => this.game.events.emit("build:confirm"), 13, 252, 7);
-    const cancel = this.button("✕", () => this.game.events.emit("build:cancel"), 13, 340, 7);
-    this.placeBar = this.add.container(0, 0, [bg, this.placeText, this.placeOk, cancel]).setDepth(70).setVisible(false).setSize(w, 42);
+    this.placeText = this.text(12, 13, "", 12).setWordWrapWidth(190);
+    this.placeOk = this.button("✓ Valider", () => this.game.events.emit("build:confirm"), 12, 210, 8);
+    this.placeAgain = this.button("+ Encore", () => this.game.events.emit("build:again"), 12, 296, 8);
+    const undo = this.button("↶", () => this.game.events.emit("build:undo"), 12, 378, 8);
+    const cancel = this.button("✕", () => this.game.events.emit("build:cancel"), 12, 420, 8);
+    this.placeBar = this.add.container(0, 0, [bg, this.placeText, this.placeOk, this.placeAgain, undo, cancel]).setDepth(70).setVisible(false).setSize(w, 42);
   }
 
   private showPlaceBar(s: { type: BuildingType; valid: boolean; set: boolean; moving?: boolean; unreachable?: boolean }) {
     const name = BLUEPRINTS[s.type].name;
-    this.placeText.setText(s.valid ? `${s.moving ? "Déplacer" : name} : glisse le plan, puis valide` : s.unreachable ? `${name} : inaccessible d'ici` : `${name} : emplacement occupé`);
+    this.placeText.setText(s.valid ? `${s.moving ? "Déplacer" : name} : glisse, valide` : s.unreachable ? `${name} : inaccessible` : `${name} : occupé`);
     this.placeOk.setAlpha(s.valid ? 1 : 0.4);
+    this.placeAgain.setVisible(!s.moving).setAlpha(s.valid ? 1 : 0.4);
     this.placeBar.setVisible(true);
   }
 
@@ -841,7 +845,8 @@ export class UIScene extends Phaser.Scene {
     this.ordersText.setPosition(W - 10, this.followBtn.y - 5);
 
     for (const m of this.modals) if (m.visible) this.fit(m);
-    this.placeBar.setPosition((W - this.placeBar.width) / 2, 44);
+    const psc = Math.min(1, (W - 16) / this.placeBar.width);
+    this.placeBar.setScale(psc).setPosition((W - this.placeBar.width * psc) / 2, 44);
     this.toastText.setPosition(W / 2, 44);
     this.hint.setPosition(W / 2, H * 0.4);
   }
@@ -894,7 +899,7 @@ export class UIScene extends Phaser.Scene {
     }
     // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre
     const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible;
-    this.toastText.setY(modalOpen ? this.scale.height - 30 : 44);
+    this.toastText.setY(modalOpen ? this.scale.height - 30 : this.placeBar.visible ? 92 : 44);
 
     this.drawNight();
   }

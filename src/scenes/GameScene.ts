@@ -626,6 +626,8 @@ export class GameScene extends Phaser.Scene {
       }],
       ["tech:start", (id: TechId) => this.game.events.emit("toast", this.colony.startResearch(id))],
       ["build:confirm", () => this.confirmPlacing()],
+      ["build:again", () => this.confirmPlacing(true)],
+      ["build:undo", () => this.undoLastPlan()],
       ["build:cancel", () => this.stopPlacing()],
       ["cam:follow", () => this.select(this.sel)],
       ["cam:zoom", (factor: number) => this.zoomBy(factor)],
@@ -656,6 +658,7 @@ export class GameScene extends Phaser.Scene {
   /** Placer un nouveau plan, ou déplacer un chantier / bâtiment existant (`moving`). */
   private startPlacing(type: BuildingType, moving?: Building) {
     if (this.viewZ !== 0) this.setView(0);
+    this.placedPlans = [];
     if (!moving) {
       const can = this.colony.canBuild(type);
       if (!can.ok) return this.game.events.emit("toast", `${BLUEPRINTS[type].name} : ${can.reason}`);
@@ -699,7 +702,29 @@ export class GameScene extends Phaser.Scene {
     this.game.events.emit("place:update", { type: p.type, valid: p.valid, set: p.set, moving: p.moveId !== undefined, unreachable: p.reachable === false });
   }
 
-  private confirmPlacing() {
+  /** Plans posés pendant ce placement (pour « annuler le dernier »). */
+  private placedPlans: number[] = [];
+
+  /** Retire le dernier plan posé (matériaux livrés rendus au stock). */
+  private undoLastPlan() {
+    const id = this.placedPlans.pop();
+    const b = id !== undefined ? this.colony.building(id) : undefined;
+    if (!b || b.built) return this.game.events.emit("toast", "Aucun plan à annuler");
+    if (!this.colony.cancelSite(b)) return this.game.events.emit("toast", "Entrepôts pleins : impossible de récupérer les matériaux");
+    this.game.events.emit("toast", `Plan retiré : ${BLUEPRINTS[b.type].name}`);
+  }
+
+  /** Total des matériaux qu'il reste à livrer sur tous les chantiers du joueur. */
+  private pendingNeeds() {
+    const need: Record<string, number> = {};
+    for (const b of this.colony.buildings) {
+      if (b.owner !== undefined || (b.built && !b.upgrading)) continue;
+      for (const [k, n] of Object.entries(remaining(b))) need[k] = (need[k] ?? 0) + (n ?? 0);
+    }
+    return need;
+  }
+
+  private confirmPlacing(again = false) {
     const p = this.placing;
     if (!p) return;
     this.updateGhost(); // quelqu'un a pu venir se poser sur l'emplacement entre-temps
@@ -718,8 +743,24 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const b = this.colony.addBuilding(p.type, p.x, p.y);
+    this.placedPlans.push(b.id);
     this.selection.forEach((v) => v.enqueue({ kind: "build", site: b.id }));
-    this.stopPlacing();
+    // Prévenir si le stock ne couvrira pas tous les chantiers en attente
+    const need = this.pendingNeeds();
+    const short = Object.entries(need).filter(([k, n]) => (this.colony.stock.items as Record<string, number>)[k] < n);
+    if (short.length) this.game.events.emit("toast", `Plan posé · le stock ne suffit pas pour tous les chantiers (manque : ${short.map(([k, n]) => `${n - (this.colony.stock.items as Record<string, number>)[k]} ${k === "wood" ? "bois" : k === "stone" ? "pierre" : k}`).join(", ")})`);
+    if (!again) return this.stopPlacing();
+    // « Encore » : on prépare le plan suivant juste à côté
+    const bp = BLUEPRINTS[p.type];
+    for (const [dx, dy] of [[bp.w + 1, 0], [0, bp.h + 1], [-(bp.w + 1), 0], [0, -(bp.h + 1)], [bp.w, 0], [0, bp.h]]) {
+      p.x = b.x + dx;
+      p.y = b.y + dy;
+      this.updateGhost();
+      if (p.valid) return;
+    }
+    p.x = b.x + bp.w + 1;
+    p.y = b.y;
+    this.updateGhost();
   }
 
   // ---------- Touches ----------
