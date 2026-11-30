@@ -55,6 +55,8 @@ export interface Building {
   starter?: boolean;
   /** Bâtiment d'un hameau indépendant (id du hameau) ; absent = au joueur. */
   owner?: number;
+  /** Chantier issu d'un déplacement (pas de remboursement « Économe » à la fin). */
+  relocated?: boolean;
 }
 
 /** Matériaux qu'il reste à apporter sur le chantier. */

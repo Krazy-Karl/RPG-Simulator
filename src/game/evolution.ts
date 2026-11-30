@@ -64,7 +64,7 @@ export class Evolution {
   /** Une case libre (herbe) pour planter ou bâtir. */
   private freeGrass(p: Point) {
     const w = this.c.world;
-    return w.inBounds(p) && w.terrain[p.y][p.x] === "grass" && w.isWalkable(p) && !this.c.villagers.some((v) => v.tile.x === p.x && v.tile.y === p.y);
+    return w.inBounds(p) && w.terrain[p.y][p.x] === "grass" && w.isWalkable(p) && !this.c.occupied(p);
   }
 
   /** La forêt repousse : de jeunes arbres près des arbres existants (pas en hiver, pas collés aux bâtiments). */
@@ -172,7 +172,7 @@ export class Evolution {
     if (c.dens.length < max && Math.random() < 0.1) {
       for (let tries = 0; tries < 120; tries++) {
         const p = { x: Math.floor(Math.random() * w.terrain[0].length), y: Math.floor(Math.random() * w.terrain.length) };
-        if (!w.isWalkable(p) || w.terrain[p.y][p.x] === "sand" || c.inLight(p)) continue;
+        if (!w.isWalkable(p) || w.terrain[p.y][p.x] === "sand" || c.inLight(p) || c.occupied(p)) continue;
         if (dist(p, w.spawn) < 20 || c.hamlets.some((h) => dist(h, p) < 10) || c.dens.some((d) => dist(d, p) < 8)) continue;
         c.addDen(p);
         c.toast(`Une tanière de loups est apparue ${this.direction(p)}`);

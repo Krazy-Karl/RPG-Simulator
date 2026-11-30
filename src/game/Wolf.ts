@@ -133,7 +133,8 @@ export class Wolf {
     if (this.hp <= 0) {
       this.dead = true;
       const meat = MEAT + (by?.has("hunter") ? 2 : 0) + (by?.cls === "ranger" ? 1 : 0);
-      const left = by ? by.inv.add("food", meat) : (this.colony.stock.add({ food: meat }).food ?? 0);
+      const pocketLeft = by ? by.inv.add("food", meat) : meat;
+      const left = this.colony.stock.add({ food: pocketLeft }).food ?? 0;
       by?.gainXp("combat", 20);
       this.colony.toast(`Loup abattu${left < meat ? ` : +${meat - left} viande` : ""}`);
       this.colony.removeWolf(this);

@@ -458,7 +458,9 @@ export class GameScene extends Phaser.Scene {
 
   private confirmPlacing() {
     const p = this.placing;
-    if (!p || !p.valid) return;
+    if (!p) return;
+    this.updateGhost(); // quelqu'un a pu venir se poser sur l'emplacement entre-temps
+    if (!p.valid) return this.game.events.emit("toast", "Emplacement occupé : déplace le plan");
     if (p.moveId !== undefined) {
       const b = this.colony.building(p.moveId);
       if (b && this.colony.relocate(b, p.x, p.y)) {

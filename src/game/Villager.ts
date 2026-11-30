@@ -597,6 +597,7 @@ export class Villager {
     if (!fire && dist <= 4 && Math.random() < 0.7) return;
     for (let i = 0; i < 10; i++) {
       const goal = { x: center.x + Math.round((Math.random() - 0.5) * (fire ? 4 : 6)), y: center.y + Math.round((Math.random() - 0.5) * (fire ? 4 : 6)) };
+      if (c.villagers.some((v) => v !== this && v.tile.x === goal.x && v.tile.y === goal.y)) continue;
       if (w.isWalkable(goal) && this.begin({ kind: "move", to: goal, auto: true })) {
         this.autoCd = 4000 + Math.random() * 4000;
         return;
@@ -782,7 +783,8 @@ export class Villager {
             left: ms,
             wobble: true,
             run: () => {
-              if (b.built) return;
+              if (b.built || c.building(b.id) !== b) return; // chantier terminé ou annulé entre-temps
+              if (!adjacentTo(b.x, b.y, b.w, b.h)(this.tile)) return void this.queue.unshift(o); // déplacé : on y retourne
               c.completeBuilding(b, this.has("thrifty"));
               this.gainXp("build", 30);
             },
@@ -797,6 +799,10 @@ export class Villager {
             ms: 400,
             left: 400,
             run: () => {
+              // Chantier annulé : on garde les matériaux (ils retourneront au stock)
+              if (c.building(b.id) !== b || b.built) return;
+              // Chantier déplacé pendant le trajet : on y retourne
+              if (!adjacentTo(b.x, b.y, b.w, b.h)(this.tile)) return void this.queue.unshift(o);
               for (const i of ITEM_LIST) {
                 const n = this.inv.remove(i, Math.min(carried[i] ?? 0, remaining(b)[i] ?? 0));
                 if (n > 0) b.delivered[i] = (b.delivered[i] ?? 0) + n;
@@ -808,7 +814,13 @@ export class Villager {
           return true;
         }
         const s = c.nearestStorage(this.tile);
-        if (!s || bagIsEmpty(c.stock.subset(need))) {
+        const toFetch = c.stillNeeded(b, this);
+        if (bagIsEmpty(toFetch)) {
+          // Les autres apportent déjà tout : on attend qu'ils livrent, puis on aidera à construire
+          this.action = { ms: 1500, left: 1500, run: () => void this.queue.unshift(o) };
+          return true;
+        }
+        if (!s || bagIsEmpty(c.stock.subset(toFetch))) {
           c.toast(`Il manque ${bagToString(need)} pour : ${name}`);
           return fail();
         }
@@ -820,7 +832,8 @@ export class Villager {
           run: () => {
             // On profite d'être au stock pour vider ses poches, puis on prend les matériaux
             this.inv.addBag(c.stock.add(this.inv.takeAll()));
-            const taken = c.stock.take(c.stock.subset(remaining(b)));
+            if (c.building(b.id) !== b || b.built) return; // chantier annulé pendant le trajet
+            const taken = c.stock.take(c.stock.subset(c.stillNeeded(b, this)));
             c.stock.add(this.inv.addBag(taken));
             this.queue.unshift(o);
           },

@@ -1,7 +1,7 @@
 import Phaser from "phaser";
-import { BLUEPRINTS, type Building, type BuildingType } from "./buildings";
+import { BLUEPRINTS, type Building, type BuildingType, remaining } from "./buildings";
 import { GameClock } from "./clock";
-import { type Bag, bagToString, Stock } from "./items";
+import { type Bag, bagToString, ITEM_LIST, Stock } from "./items";
 import type { Point } from "./pathfinding";
 import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
 import { Wolf } from "./Wolf";
@@ -243,7 +243,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       for (let i = 0; i < 20; i++) {
         const p = { x: at.x + Math.round((Math.random() - 0.5) * 12), y: at.y + Math.round((Math.random() - 0.5) * 12) };
         if (Math.abs(p.x - at.x) + Math.abs(p.y - at.y) < 3) continue;
-        if (!this.world.isWalkable(p) || this.world.terrain[p.y][p.x] !== "grass") continue;
+        if (!this.world.isWalkable(p) || this.world.terrain[p.y][p.x] !== "grass" || this.occupied(p)) continue;
         if (this.buildings.some((b) => Math.abs(b.x - p.x) + Math.abs(b.y - p.y) < 4)) continue;
         this.plantTree(p);
         did = true;
@@ -439,6 +439,7 @@ export class Colony extends Phaser.Events.EventEmitter {
         if (!this.world.inBounds(p) || this.world.terrain[j][i] === "water") return false;
         if (this.world.objects.has(key(p)) || this.world.isBlocked(p)) return false;
         if (this.villagers.some((v) => !v.dead && v.tile.x === i && v.tile.y === j)) return false;
+        if (this.wolves.some((w) => !w.dead && w.tile.x === i && w.tile.y === j)) return false;
       }
     }
     return true;
@@ -453,7 +454,9 @@ export class Colony extends Phaser.Events.EventEmitter {
     b.delivered = {};
     this.emit("building:changed", b);
     let refund = "";
-    if (thrifty) {
+    const wasMove = !!b.relocated;
+    b.relocated = false;
+    if (thrifty && !wasMove) {
       const back: Bag = {};
       for (const [i, n] of Object.entries(BLUEPRINTS[b.type].cost)) back[i as keyof Bag] = Math.floor((n ?? 0) * 0.2);
       this.stock.add(back);
@@ -592,6 +595,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     }
     if (b.built) {
       b.built = false;
+      b.relocated = true;
       b.delivered = { ...BLUEPRINTS[b.type].cost };
       if (b.occupant !== null) b.occupant = null;
     }
@@ -600,6 +604,24 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.world.setBlocked(x, y, b.w, b.h, true);
     this.emit("building:moved", b);
     return true;
+  }
+
+  /** Ce qu'il reste à aller chercher pour un chantier, moins ce que les autres y apportent déjà. */
+  stillNeeded(b: Building, me: Villager): Bag {
+    const need = remaining(b);
+    for (const v of this.villagers) {
+      if (v === me) continue;
+      const busy = [v.current, ...v.queue].some((o) => o?.kind === "build" && o.site === b.id);
+      if (!busy) continue;
+      for (const i of ITEM_LIST) need[i] = Math.max(0, (need[i] ?? 0) - v.inv.count(i));
+    }
+    for (const i of ITEM_LIST) if (!need[i]) delete need[i];
+    return need;
+  }
+
+  /** Personne (villageois ou loup) sur cette case ? */
+  occupied(p: Point) {
+    return this.villagers.some((v) => !v.dead && v.tile.x === p.x && v.tile.y === p.y) || this.wolves.some((w) => !w.dead && w.tile.x === p.x && w.tile.y === p.y);
   }
 
   /** Annule un chantier : les matériaux livrés retournent au stock. */
