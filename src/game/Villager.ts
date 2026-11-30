@@ -394,7 +394,7 @@ export class Villager {
   private releaseBed() {
     if (this.bed !== null && !this.sleeping) {
       const b = this.colony.building(this.bed);
-      if (b && b.occupant === this.id) b.occupant = null;
+      if (b) b.sleepers = (b.sleepers ?? []).filter((id) => id !== this.id);
       this.bed = null;
     }
   }
@@ -604,7 +604,7 @@ export class Villager {
     const c = this.colony;
     const taken = new Set(c.villagers.filter((v) => v !== this && v.current?.kind === "build").map((v) => (v.current as { site: number }).site));
     return c.buildings.find((b) => {
-      if (b.built || taken.has(b.id) || (this.badTargets.get(`b${b.id}`) ?? 0) > this.elapsed) return false;
+      if ((b.built && !b.upgrading) || b.owner !== undefined || taken.has(b.id) || (this.badTargets.get(`b${b.id}`) ?? 0) > this.elapsed) return false;
       const need = remaining(b);
       return bagIsEmpty(need) || !bagIsEmpty(c.stock.subset(need));
     });
@@ -855,20 +855,27 @@ export class Villager {
       }
 
       case "build": {
-        const b = c.building(o.site);
-        if (!b || b.built) return fail();
+        const found = c.building(o.site);
+        const open = (x: typeof found) => !!x && (!x.built || !!x.upgrading); // chantier ou étage en cours
+        if (!found || !open(found)) return fail();
+        const b = found;
         const need = remaining(b);
         const name = buildingName(b);
+        const unreachable = () => {
+          if (!("auto" in o && o.auto)) c.toast(`${name} : chantier inaccessible (falaise, forêt…)`);
+          this.badTargets.set(`b${b.id}`, this.elapsed + 30000);
+          return fail();
+        };
         if (bagIsEmpty(need)) {
           this.phase = "work";
-          if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return fail();
-          const ms = BLUEPRINTS[b.type].workMs / (this.skillMul("build") * (this.has("handy") ? 1.3 : 1) * (this.klass.build ?? 1));
+          if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return unreachable();
+          const ms = (BLUEPRINTS[b.type].workMs * (b.upgrading ? 0.7 : 1)) / (this.skillMul("build") * (this.has("handy") ? 1.3 : 1) * (this.klass.build ?? 1));
           this.action = {
             ms,
             left: ms,
             wobble: true,
             run: () => {
-              if (b.built || c.building(b.id) !== b) return; // chantier terminé ou annulé entre-temps
+              if (!open(b) || c.building(b.id) !== b) return; // chantier terminé ou annulé entre-temps
               if (!adjacentTo(b.x, b.y, b.w, b.h)(this.tile)) return void this.queue.unshift(o); // déplacé : on y retourne
               c.completeBuilding(b, this.has("thrifty"));
               this.gainXp("build", 30);
@@ -879,13 +886,13 @@ export class Villager {
         const carried = this.inv.subset(need);
         if (!bagIsEmpty(carried)) {
           this.phase = "deliver";
-          if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return fail();
+          if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return unreachable();
           this.action = {
             ms: 400,
             left: 400,
             run: () => {
               // Chantier annulé : on garde les matériaux (ils retourneront au stock)
-              if (c.building(b.id) !== b || b.built) return;
+              if (c.building(b.id) !== b || !open(b)) return;
               // Chantier déplacé pendant le trajet : on y retourne
               if (!adjacentTo(b.x, b.y, b.w, b.h)(this.tile)) return void this.queue.unshift(o);
               for (const i of ITEM_LIST) {
@@ -898,6 +905,7 @@ export class Villager {
           };
           return true;
         }
+        if (findPath(this.tile, adjacentTo(b.x, b.y, b.w, b.h), (q) => w.isWalkable(q), w.canStep) === null) return unreachable();
         const s = c.nearestStorage(this.tile);
         const toFetch = c.stillNeeded(b, this);
         if (bagIsEmpty(toFetch)) {
@@ -917,7 +925,7 @@ export class Villager {
           run: () => {
             // On profite d'être au stock pour vider ses poches, puis on prend les matériaux
             this.inv.addBag(c.stock.add(this.inv.takeAll()));
-            if (c.building(b.id) !== b || b.built) return; // chantier annulé pendant le trajet
+            if (c.building(b.id) !== b || !open(b)) return; // chantier annulé pendant le trajet
             const taken = c.stock.take(c.stock.subset(c.stillNeeded(b, this)));
             c.stock.add(this.inv.addBag(taken));
             this.queue.unshift(o);
@@ -1019,7 +1027,7 @@ export class Villager {
       case "sleep": {
         const hut = c.freeBed(this.tile);
         if (hut && go(adjacentTo(hut.x, hut.y, hut.w, hut.h))) {
-          hut.occupant = this.id;
+          hut.sleepers = [...(hut.sleepers ?? []), this.id];
           this.bed = hut.id;
         }
         this.action = {

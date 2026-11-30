@@ -312,6 +312,20 @@ export class BootScene extends Phaser.Scene {
       ctx.fillRect(47 * k, 63 * k, 2 * k, 7 * k);
     });
     this.fromSheet("b-stonehouse", "town", [[48, 50], [60, 62], [77, 89]]);
+    // Étages : une rangée de fenêtres par étage, entre le toit et le rez-de-chaussée
+    for (const n of [2, 3]) {
+      const up = (row: number[]) => Array.from({ length: n - 1 }, () => row);
+      this.fromSheet(`b-hut-f${n}`, "town", [[52, 54], [64, 66], ...up([84, 84]), [73, 86]]);
+      this.fromSheet(`b-stonehouse-f${n}`, "town", [[48, 50], [60, 62], ...up([88, 88]), [77, 89]]);
+    }
+    this.fromSheet("b-hall-f2", "town", [[48, 49, 50], [60, 61, 62], [88, 77, 88], [76, 90, 79]], TILE, (ctx, k) => {
+      ctx.fillStyle = "#3e2d3c";
+      ctx.fillRect(46 * k, 78 * k, 4 * k, 9 * k);
+      ctx.fillStyle = "#e9c46a";
+      ctx.fillRect(47 * k, 79 * k, 2 * k, 7 * k);
+    });
+    this.fromSheet("b-stock-f2", "dungeon", [[89], [89]]);
+    this.fromSheet("b-bigstock-f2", "dungeon", [[90], [90]]);
     this.pixelArt("b-stairs", [
       "................",
       ".oooooooooooooo.",

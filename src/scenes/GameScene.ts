@@ -1,11 +1,11 @@
 import Phaser from "phaser";
 import { MAP_H, MAP_W, TILE } from "../config";
-import { BLUEPRINTS, type Building, type BuildingType, remaining } from "../game/buildings";
+import { BLUEPRINTS, type Building, type BuildingType, buildingTexture, floorCost, remaining } from "../game/buildings";
 import { CLASSES, type ClassId } from "../game/classes";
 import { Colony, type ColonySave, type NewGameOptions } from "../game/colony";
 import { type Den, HAMLET_TIERS } from "../game/evolution";
 import { bagToString } from "../game/items";
-import type { Point } from "../game/pathfinding";
+import { adjacentTo, findPath, type Point } from "../game/pathfinding";
 import type { Order, Villager } from "../game/Villager";
 import { type Occupation, occupationName, type PerkId } from "../game/skills";
 import type { TechId } from "../game/tech";
@@ -27,7 +27,7 @@ type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan"
 export class GameScene extends Phaser.Scene {
   colony!: Colony;
   /** Placement d'un bâtiment en cours (choisi dans le menu Construire). */
-  placing: { type: BuildingType; x: number; y: number; valid: boolean; set: boolean; moveId?: number } | null = null;
+  placing: { type: BuildingType; x: number; y: number; valid: boolean; set: boolean; moveId?: number; reachable?: boolean } | null = null;
   private layer!: Phaser.Tilemaps.TilemapLayer;
   private relief!: Phaser.GameObjects.Graphics;
   private rampSprites: Phaser.GameObjects.Image[] = [];
@@ -354,8 +354,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private addBuildingSprite(b: Building) {
-    const bp = BLUEPRINTS[b.type];
-    const img = this.add.image(b.x * TILE, (b.y + b.h) * TILE, bp.texture).setOrigin(0, 1).setDepth(b.y + b.h - 0.1);
+    const img = this.add.image(b.x * TILE, (b.y + b.h) * TILE, buildingTexture(b)).setOrigin(0, 1).setDepth(b.y + b.h - 0.1);
     const bar = this.add.graphics().setDepth(400);
     img.setVisible(this.viewZ === 0);
     bar.setVisible(this.viewZ === 0);
@@ -367,10 +366,10 @@ export class GameScene extends Phaser.Scene {
     const s = this.bSprites.get(b.id);
     if (!s) return;
     const bp = BLUEPRINTS[b.type];
-    s.img.setAlpha(b.built ? 1 : 0.45).setTint(b.built ? 0xffffff : 0xb8d8ff);
+    s.img.setTexture(buildingTexture(b)).setAlpha(b.built ? 1 : 0.45).setTint(b.built ? 0xffffff : 0xb8d8ff);
     s.bar.clear();
-    if (!b.built) {
-      const cost = Object.values(bp.cost).reduce((a, n) => a + (n ?? 0), 0);
+    if (!b.built || b.upgrading) {
+      const cost = Object.values(b.upgrading ? floorCost(b) : bp.cost).reduce((a, n) => a + (n ?? 0), 0);
       const left = Object.values(remaining(b)).reduce((a, n) => a + (n ?? 0), 0);
       const ratio = cost ? 1 - left / cost : 1;
       const x = b.x * TILE + 2;
@@ -537,11 +536,19 @@ export class GameScene extends Phaser.Scene {
       ["bld:cancel", (id: number) => {
         const b = this.colony.building(id);
         if (b) {
-          this.colony.cancelSite(b);
-          this.game.events.emit("toast", "Chantier annulé, matériaux rendus au stock");
+          const floor = !!b.upgrading;
+          if (!this.colony.cancelSite(b)) return this.game.events.emit("toast", "Entrepôts pleins : impossible de récupérer les matériaux, libère de la place d'abord");
+          this.game.events.emit("toast", floor ? "Étage annulé, matériaux rendus au stock" : "Chantier annulé, matériaux rendus au stock");
         }
       }],
       ["village:upgrade", () => this.game.events.emit("toast", this.colony.upgradeTier())],
+      ["bld:floor", (id: number) => {
+        const b = this.colony.building(id);
+        if (!b) return;
+        const msg = this.colony.startFloor(b);
+        this.game.events.emit("toast", msg);
+        if (b.upgrading) this.sel.enqueue({ kind: "build", site: b.id });
+      }],
       ["tech:start", (id: TechId) => this.game.events.emit("toast", this.colony.startResearch(id))],
       ["build:confirm", () => this.confirmPlacing()],
       ["build:cancel", () => this.stopPlacing()],
@@ -599,9 +606,17 @@ export class GameScene extends Phaser.Scene {
     if (moving) this.colony.world.setBlocked(moving.x, moving.y, moving.w, moving.h, false);
     p.valid = p.set && this.colony.canPlace(p.type, p.x, p.y);
     if (moving) this.colony.world.setBlocked(moving.x, moving.y, moving.w, moving.h, true);
+    // Il faut aussi pouvoir l'atteindre (plateau sans rampe, forêt fermée…)
+    p.reachable = true;
+    if (p.valid) {
+      const w = this.colony.world;
+      const from = this.sel.z === 0 ? this.sel.tile : this.colony.world.spawn;
+      p.reachable = findPath(from, adjacentTo(p.x, p.y, bp.w, bp.h), (q) => w.isWalkable(q), w.canStep) !== null;
+      p.valid = p.reachable;
+    }
     this.ghost.setPosition(p.x * TILE, (p.y + bp.h) * TILE).setVisible(p.set).setTint(p.valid ? 0xc8ffc8 : 0xff8080);
     this.ghostBox.setPosition(p.x * TILE, p.y * TILE).setSize(bp.w * TILE, bp.h * TILE).setVisible(p.set).setStrokeStyle(2, p.valid ? 0x8fd17a : 0xff5050);
-    this.game.events.emit("place:update", { type: p.type, valid: p.valid, set: p.set, moving: p.moveId !== undefined });
+    this.game.events.emit("place:update", { type: p.type, valid: p.valid, set: p.set, moving: p.moveId !== undefined, unreachable: p.reachable === false });
   }
 
   private confirmPlacing() {

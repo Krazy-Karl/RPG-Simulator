@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { BLUEPRINTS, type Building, type BuildingType, remaining } from "./buildings";
+import { BLUEPRINTS, type Building, type BuildingType, canAddFloor, floorCost, floorsOf, remaining } from "./buildings";
 import { GameClock } from "./clock";
 import { type Bag, bagToString, ITEM_LIST, Stock } from "./items";
 import type { Point } from "./pathfinding";
@@ -92,6 +92,7 @@ export class Colony extends Phaser.Events.EventEmitter {
         if (!BLUEPRINTS[b.type].walkable) this.world.setBlocked(b.x, b.y, b.w, b.h, true);
         if (b.type === "stairs" && b.built) this.world.setRamp(b);
         b.occupant = null;
+        b.sleepers = [];
         this.nextId = Math.max(this.nextId, b.id + 1);
       }
       Object.assign(this.stock.items, save.stock);
@@ -488,6 +489,16 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   completeBuilding(b: Building, thrifty = false) {
+    if (b.upgrading) {
+      b.upgrading = false;
+      b.delivered = {};
+      b.floors = floorsOf(b) + 1;
+      const bp = BLUEPRINTS[b.type];
+      if (bp.storage) b.storage = Math.round(bp.storage * (1 + 0.75 * (b.floors - 1)));
+      this.emit("building:changed", b);
+      this.toast(`Étage terminé : ${bp.name} (${b.floors} étages)`);
+      return;
+    }
     b.built = true;
     if (b.type === "mine") {
       this.under.carve(b);
@@ -525,13 +536,26 @@ export class Colony extends Phaser.Events.EventEmitter {
     return this.villagers.filter((v) => v.recruited).length;
   }
 
+  /** Taille maximale de l'équipe : selon le rang, +2 par étage de l'hôtel de ville. */
   teamCap() {
-    return TIERS[this.tier].cap;
+    const hall = this.hall();
+    return TIERS[this.tier].cap + (hall?.built ? (floorsOf(hall) - 1) * 2 : 0);
+  }
+
+  /** Lancer la construction d'un étage (les villageois apporteront les matériaux). */
+  startFloor(b: Building): string {
+    if (!canAddFloor(b)) return `${BLUEPRINTS[b.type].name} : pas d'étage possible`;
+    const cost = floorCost(b);
+    if (!this.stock.has(cost)) return `Il manque ${bagToString(this.stock.missing(cost))} pour l'étage`;
+    b.upgrading = true;
+    b.delivered = {};
+    this.emit("building:changed", b);
+    return `Étage lancé : ${BLUEPRINTS[b.type].name} (${bagToString(cost)})`;
   }
 
   /** Nombre de maisons du joueur (cabane = 1, maison en pierre = 2). */
   houses() {
-    return this.buildings.reduce((n, b) => n + (b.built && b.owner === undefined ? BLUEPRINTS[b.type].houses ?? 0 : 0), 0);
+    return this.buildings.reduce((n, b) => n + (b.built && b.owner === undefined ? (BLUEPRINTS[b.type].houses ?? 0) * floorsOf(b) : 0), 0);
   }
 
   hall() {
@@ -682,6 +706,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       b.relocated = true;
       b.delivered = { ...BLUEPRINTS[b.type].cost };
       if (b.occupant !== null) b.occupant = null;
+      b.sleepers = [];
     }
     b.x = x;
     b.y = y;
@@ -712,12 +737,24 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   /** Annule un chantier : les matériaux livrés retournent au stock. */
-  cancelSite(b: Building) {
-    if (b.built) return;
+  cancelSite(b: Building): boolean {
+    // Pas de place pour reprendre les matériaux : on refuse plutôt que de les perdre
+    const back = Object.values(b.delivered).reduce((n, x) => n + (x ?? 0), 0);
+    if (back > this.stock.free()) return false;
+    if (b.upgrading) {
+      // Annuler un étage : les matériaux livrés reviennent, le bâtiment reste
+      this.stock.add(b.delivered);
+      b.upgrading = false;
+      b.delivered = {};
+      this.emit("building:changed", b);
+      return true;
+    }
+    if (b.built) return false;
     this.stock.add(b.delivered);
     this.buildings = this.buildings.filter((x) => x !== b);
-    this.world.setBlocked(b.x, b.y, b.w, b.h, false);
+    if (!BLUEPRINTS[b.type].walkable) this.world.setBlocked(b.x, b.y, b.w, b.h, false);
     this.emit("building:removed", b);
+    return true;
   }
 
   /** Éléments déjà visés par un ordre de récolte (pour que deux personnages ne se disputent pas le même arbre). */
@@ -755,7 +792,10 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   freeBed(from: Point) {
-    return this.nearest(this.buildings.filter((b) => b.built && (b.type === "hut" || b.type === "stonehouse") && b.occupant === null && b.owner === undefined), from);
+    return this.nearest(
+      this.buildings.filter((b) => b.built && (b.type === "hut" || b.type === "stonehouse") && (b.sleepers?.length ?? 0) < floorsOf(b) && b.owner === undefined),
+      from,
+    );
   }
 
   lights() {

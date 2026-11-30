@@ -31,6 +31,9 @@ Au lancement : **choisis la classe de ton héros** (Guerrier, Rôdeur, Mage, Dru
 - **Toucher un bâtiment** : chantier → construire ; entrepôt → déposer ; cabane → dormir
 - **Toucher un loup** : l'attaquer
 - **Toucher une tanière** : la détruire (toi seul peux en donner l'ordre)
+- **Toucher une montagne** (ou une paroi sous terre) : la creuser · **Escalier** : relie la plaine et un plateau
+- **Toucher une entrée de grotte ou de mine** : voir le sous-sol (et la sortie pour remonter). Les personnages y descendent seuls quand on leur donne un ordre en bas
+- **Toucher une maison, un entrepôt, l'hôtel de ville** : + Étage
 - **Toucher un inconnu** (nom en jaune) : discuter, offrir un cadeau, recruter
 - **Toucher un membre du village** ou son onglet : le sélectionner (c'est lui qui reçoit les ordres)
 - **Fiche du personnage** : métier (ce qu'il fait sans ordre), talents, compétences, inventaire

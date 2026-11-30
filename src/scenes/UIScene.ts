@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { TILE } from "../config";
-import { BLUEPRINTS, BUILD_ORDER, type BuildingType, buildingName, remaining } from "../game/buildings";
+import { BLUEPRINTS, BUILD_ORDER, type BuildingType, buildingName, canAddFloor, floorCost, floorsOf, remaining } from "../game/buildings";
 import { evolutionName } from "../game/classes";
 import type { Colony } from "../game/colony";
 import { HAMLET_TIERS } from "../game/evolution";
@@ -156,7 +156,7 @@ export class UIScene extends Phaser.Scene {
     const ev = this.game.events;
     const handlers: [string, (...a: never[]) => void][] = [
       ["toast", (m: string) => this.toast(m)],
-      ["place:update", (s: { type: BuildingType; valid: boolean; set: boolean; moving?: boolean }) => this.showPlaceBar(s)],
+      ["place:update", (s: { type: BuildingType; valid: boolean; set: boolean; moving?: boolean; unreachable?: boolean }) => this.showPlaceBar(s)],
       ["place:end", () => this.placeBar.setVisible(false)],
       ["npc:open", (id: number) => this.openNpc(id)],
       ["npc:close", () => this.npcPanel.setVisible(false)],
@@ -536,9 +536,9 @@ export class UIScene extends Phaser.Scene {
     this.placeBar = this.add.container(0, 0, [bg, this.placeText, this.placeOk, cancel]).setDepth(70).setVisible(false).setSize(w, 42);
   }
 
-  private showPlaceBar(s: { type: BuildingType; valid: boolean; set: boolean; moving?: boolean }) {
+  private showPlaceBar(s: { type: BuildingType; valid: boolean; set: boolean; moving?: boolean; unreachable?: boolean }) {
     const name = BLUEPRINTS[s.type].name;
-    this.placeText.setText(s.valid ? `${s.moving ? "Déplacer" : name} : glisse le plan, puis valide` : `${name} : emplacement occupé`);
+    this.placeText.setText(s.valid ? `${s.moving ? "Déplacer" : name} : glisse le plan, puis valide` : s.unreachable ? `${name} : inaccessible d'ici` : `${name} : emplacement occupé`);
     this.placeOk.setAlpha(s.valid ? 1 : 0.4);
     this.placeBar.setVisible(true);
   }
@@ -562,7 +562,14 @@ export class UIScene extends Phaser.Scene {
     }, 12);
     const btns: Text[] = [];
     let info = bp.desc;
-    if (!b.built) {
+    const floors = floorsOf(b);
+    const maxF = bp.maxFloors ?? 1;
+    const floorInfo = maxF > 1 ? ` · ${floors}/${maxF} étage${floors > 1 ? "s" : ""}` : "";
+    if (b.upgrading) {
+      const need = remaining(b);
+      info = `Étage en construction${bagIsEmpty(need) ? " : il reste à bâtir" : ` · reste à livrer : ${bagToString(need)}`}`;
+      btns.push(act("Construire l'étage", "bld:build"), act("Annuler l'étage", "bld:cancel"));
+    } else if (!b.built) {
       const need = remaining(b);
       info = bagIsEmpty(need) ? "Matériaux livrés : il reste à construire" : `Reste à livrer : ${bagToString(need)}`;
       btns.push(act("Construire", "bld:build"), act("Déplacer", "bld:move"), act("Annuler le chantier", "bld:cancel"));
@@ -574,7 +581,11 @@ export class UIScene extends Phaser.Scene {
         this.openModal(this.village);
       }, 12));
       if (bp.movable) btns.push(act("Déplacer", "bld:move"));
-      if (b.storage > 0) info = `${bp.desc} · stock du village : ${this.colony.stock.total()}/${this.colony.stock.cap()}`;
+      if (canAddFloor(b)) btns.push(act(`+ Étage (${bagToString(floorCost(b))})`, "bld:floor"));
+      if (b.storage > 0) info = `${bp.desc} · ${b.storage} places · stock : ${this.colony.stock.total()}/${this.colony.stock.cap()}`;
+      if (b.type === "hut" || b.type === "stonehouse") info = `${bp.desc} · lits occupés : ${b.sleepers?.length ?? 0}/${floors}`;
+      if (b.type === "hall") info = `${bp.desc} · +${(floors - 1) * 2} places d'équipe grâce aux étages`;
+      info += floorInfo;
     }
     let x = 12;
     for (const t of btns) {

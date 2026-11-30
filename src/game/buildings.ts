@@ -23,20 +23,22 @@ export interface Blueprint {
   houses?: number;
   /** On peut marcher dessus (escalier) : ne bloque pas la case. */
   walkable?: boolean;
+  /** Nombre d'étages maximal (1 = pas d'étage possible). */
+  maxFloors?: number;
 }
 
 export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
-  stock: { name: "Entrepôt", desc: "+150 places de stockage", w: 1, h: 1, cost: { wood: 12 }, workMs: 5000, texture: "b-stock", storage: 150, movable: true },
+  stock: { name: "Entrepôt", desc: "+150 places de stockage", w: 1, h: 1, cost: { wood: 12 }, workMs: 5000, texture: "b-stock", storage: 150, movable: true , maxFloors: 2 },
   campfire: { name: "Feu de camp", desc: "Éclaire la nuit, tient les loups à distance", w: 1, h: 1, cost: { wood: 6, stone: 4 }, workMs: 3000, texture: "b-campfire", light: 5, movable: true },
-  hut: { name: "Cabane", desc: "Une maison avec un lit", w: 2, h: 2, cost: { wood: 24, stone: 8 }, workMs: 9000, texture: "b-hut", houses: 1 },
-  hall: { name: "Hôtel de ville", desc: "Fait du camp un village : technologies, équipe plus grande", w: 3, h: 2, cost: { wood: 40, stone: 20 }, workMs: 15000, texture: "b-hall", storage: 50 },
+  hut: { name: "Cabane", desc: "Une maison avec un lit", w: 2, h: 2, cost: { wood: 24, stone: 8 }, workMs: 9000, texture: "b-hut", houses: 1 , maxFloors: 3 },
+  hall: { name: "Hôtel de ville", desc: "Fait du camp un village : technologies, équipe plus grande", w: 3, h: 2, cost: { wood: 40, stone: 20 }, workMs: 15000, texture: "b-hall", storage: 50 , maxFloors: 2 },
   field: { name: "Champ", desc: "Produit 1 nourriture par heure (sauf en hiver)", w: 1, h: 1, cost: { wood: 8 }, workMs: 3000, texture: "b-field", tech: "agriculture", movable: true },
   palisade: { name: "Palissade", desc: "Mur de bois : bloque le passage des loups", w: 1, h: 1, cost: { wood: 3 }, workMs: 1200, texture: "b-palisade", tech: "palisade", movable: true },
-  bigstock: { name: "Grand entrepôt", desc: "+400 places de stockage", w: 1, h: 1, cost: { wood: 30, stone: 10 }, workMs: 8000, texture: "b-bigstock", storage: 400, tech: "granary", movable: true },
+  bigstock: { name: "Grand entrepôt", desc: "+400 places de stockage", w: 1, h: 1, cost: { wood: 30, stone: 10 }, workMs: 8000, texture: "b-bigstock", storage: 400, tech: "granary", movable: true , maxFloors: 2 },
   tower: { name: "Tour de guet", desc: "Tire sur les loups à 5 cases, éclaire un peu", w: 1, h: 1, cost: { wood: 20, stone: 15 }, workMs: 9000, texture: "b-tower", light: 2.5, tech: "watchtower", movable: true },
   mine: { name: "Entrée de mine", desc: "Descend au sous-sol : grottes, fer, or (et araignées)", w: 1, h: 1, cost: { wood: 15, stone: 5 }, workMs: 6000, texture: "b-mine", walkable: true },
   stairs: { name: "Escalier", desc: "Relie la plaine et un plateau (à poser au bord d'une falaise)", w: 1, h: 1, cost: { stone: 6 }, workMs: 4000, texture: "b-stairs", walkable: true },
-  stonehouse: { name: "Maison en pierre", desc: "Compte pour 2 maisons, avec un lit", w: 2, h: 2, cost: { wood: 20, stone: 30 }, workMs: 12000, texture: "b-stonehouse", houses: 2, tech: "masonry" },
+  stonehouse: { name: "Maison en pierre", desc: "Compte pour 2 maisons, avec un lit", w: 2, h: 2, cost: { wood: 20, stone: 30 }, workMs: 12000, texture: "b-stonehouse", houses: 2, tech: "masonry" , maxFloors: 3 },
 };
 
 export const BUILD_ORDER: BuildingType[] = ["stock", "campfire", "hut", "hall", "stairs", "mine", "field", "palisade", "bigstock", "tower", "stonehouse"];
@@ -53,8 +55,13 @@ export interface Building {
   delivered: Bag;
   /** Capacité de stockage (0 si ce n'est pas un entrepôt). */
   storage: number;
-  /** Personnage qui occupe le lit (cabane). */
+  /** Personnages qui dorment ici (un lit par étage). */
   occupant: number | null;
+  sleepers?: number[];
+  /** Nombre d'étages (1 par défaut). */
+  floors?: number;
+  /** Un étage est en construction (le bâtiment reste utilisable). */
+  upgrading?: boolean;
   /** La caisse de départ. */
   starter?: boolean;
   /** Bâtiment d'un hameau indépendant (id du hameau) ; absent = au joueur. */
@@ -63,9 +70,25 @@ export interface Building {
   relocated?: boolean;
 }
 
-/** Matériaux qu'il reste à apporter sur le chantier. */
+/** Coût d'un étage supplémentaire : 60 % du bâtiment, +20 % par étage déjà construit, plus un peu de pierre. */
+export function floorCost(b: Building): Bag {
+  const base = BLUEPRINTS[b.type].cost;
+  const f = 0.6 + 0.2 * ((b.floors ?? 1) - 1);
+  const out: Bag = {};
+  for (const i of ITEM_LIST) if (base[i]) out[i] = Math.ceil((base[i] ?? 0) * f);
+  out.stone = (out.stone ?? 0) + 4;
+  return out;
+}
+
+export const floorsOf = (b: Building) => b.floors ?? 1;
+export const canAddFloor = (b: Building) => b.built && !b.upgrading && floorsOf(b) < (BLUEPRINTS[b.type].maxFloors ?? 1);
+
+/** Texture selon le nombre d'étages. */
+export const buildingTexture = (b: Building) => (floorsOf(b) > 1 ? `${BLUEPRINTS[b.type].texture}-f${floorsOf(b)}` : BLUEPRINTS[b.type].texture);
+
+/** Matériaux qu'il reste à apporter sur le chantier (ou pour l'étage en construction). */
 export function remaining(b: Building): Bag {
-  const cost = BLUEPRINTS[b.type].cost;
+  const cost = b.upgrading ? floorCost(b) : BLUEPRINTS[b.type].cost;
   const out: Bag = {};
   for (const i of ITEM_LIST) {
     const m = (cost[i] ?? 0) - (b.delivered[i] ?? 0);
