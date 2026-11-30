@@ -658,6 +658,7 @@ export class GameScene extends Phaser.Scene {
         this.game.events.emit("toast", `${this.sel.name} : ${occupationName(occ)}`);
       }],
       ["hero:perk", (perk: PerkId) => this.game.events.emit("toast", this.sel.buyPerk(perk))],
+      ["hero:classperk", (id: string) => this.game.events.emit("toast", this.sel.buyClassPerk(id))],
       ["game:new", () => this.newGame()],
     ];
     for (const [name, fn] of handlers) ev.on(name, fn);

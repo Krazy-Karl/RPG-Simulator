@@ -7,6 +7,7 @@ import type { Colony } from "./colony";
 import { bagIsEmpty, bagToString, Inventory, ITEM_LIST, type Slot } from "./items";
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import { type ClassId, CLASSES } from "./classes";
+import { type Mods, nodeById } from "./classtree";
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS } from "./skills";
 import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
 import { HARVEST, isHarvestable, key, type ObjType, skillOfItem } from "./world";
@@ -55,6 +56,7 @@ export interface VillagerSave {
   fleeing?: boolean;
   xp?: Partial<Record<SkillId, number>>;
   perks?: PerkId[];
+  classPerks?: string[];
   occupation?: Occupation;
   arrivedDay?: number;
 }
@@ -138,6 +140,8 @@ export class Villager {
   /** Expérience par compétence. */
   xp: Record<SkillId, number> = { wood: 0, stone: 0, food: 0, build: 0, combat: 0 };
   perks: PerkId[] = [];
+  /** Talents de l'arbre de classe (ex. « warrior:0:1 »). */
+  classPerks: string[] = [];
   occupation: Occupation = "free";
   /** Jour d'arrivée (inconnus : ils repartent s'ils sont ignorés). */
   arrivedDay = 0;
@@ -176,9 +180,39 @@ export class Villager {
   }
 
   get skillPoints() {
-    const earned = 1 + Math.floor(SKILL_LIST.reduce((n, s) => n + this.level(s), 0) / 2);
-    const spent = this.perks.reduce((n, p) => n + PERKS[p].cost, 0);
+    const earned = 1 + Math.floor((SKILL_LIST.reduce((n, s) => n + this.level(s), 0) * 2) / 3);
+    const spent = this.perks.reduce((n, p) => n + PERKS[p].cost, 0) + this.classPerks.reduce((n, id) => n + (nodeById(id)?.cost ?? 0), 0);
     return earned - spent;
+  }
+
+  /** Effets cumulés des talents de classe. */
+  get cm(): Mods {
+    const out: Mods = {};
+    for (const id of this.classPerks) {
+      const n = nodeById(id);
+      if (!n) continue;
+      for (const [k, v] of Object.entries(n.mods)) out[k as keyof Mods] = (out[k as keyof Mods] ?? 0) + (v as number);
+    }
+    return out;
+  }
+
+  classNodeState(id: string): "owned" | "available" | "locked" {
+    if (this.classPerks.includes(id)) return "owned";
+    const n = nodeById(id);
+    if (!n || !id.startsWith(`${this.cls}:`)) return "locked";
+    const [c, b, t] = id.split(":");
+    if (Number(t) > 0 && !this.classPerks.includes(`${c}:${b}:${Number(t) - 1}`)) return "locked";
+    return this.skillPoints >= n.cost ? "available" : "locked";
+  }
+
+  buyClassPerk(id: string): string {
+    const n = nodeById(id);
+    if (!n) return "Talent inconnu";
+    const st = this.classNodeState(id);
+    if (st === "owned") return `${this.name} a déjà ${n.name}`;
+    if (st === "locked") return this.skillPoints < n.cost ? `Pas assez de points (${n.cost} requis)` : "Il faut d'abord le talent précédent de la branche";
+    this.classPerks.push(id);
+    return `${this.name} apprend ${n.name} !`;
   }
 
   perkState(p: PerkId): "owned" | "available" | "locked" {
@@ -241,6 +275,7 @@ export class Villager {
     if (v.skin) v.tint = 0xffffff;
     Object.assign(v.xp, s.xp ?? {});
     v.perks = s.perks ?? [];
+    v.classPerks = s.classPerks ?? [];
     v.occupation = s.occupation ?? "free";
     v.arrivedDay = s.arrivedDay ?? 0;
     v.applyPerks();
@@ -273,6 +308,7 @@ export class Villager {
       fleeing: this.fleeing || undefined,
       xp: { ...this.xp },
       perks: [...this.perks],
+      classPerks: [...this.classPerks],
       occupation: this.occupation,
       arrivedDay: this.arrivedDay,
     };
@@ -288,7 +324,7 @@ export class Villager {
   }
 
   get maxHealth() {
-    return this.klass.maxHealth ?? 100;
+    return Math.round((this.klass.maxHealth ?? 100) * (1 + (this.cm.hp ?? 0)));
   }
 
   get texture() {
@@ -451,7 +487,8 @@ export class Villager {
     // Un loup au contact : il se défend (combat automatique, l'ordre en cours attend)
     this.useAbility(dt);
     // Sur un plateau, les tireurs voient et tirent plus loin
-    const range = (this.klass.range ?? 1) + ((this.klass.range ?? 1) > 1 ? this.colony.layer(this.z).heightAt(this.tile) : 0);
+    const baseRange = (this.klass.range ?? 1) + (this.cm.range ?? 0);
+    const range = baseRange + (baseRange > 1 ? this.colony.layer(this.z).heightAt(this.tile) : 0);
     const foe = this.colony.wolfNear(this.tile, range, this.z) ?? this.colony.hostileNear(this.tile, range, this.z);
     this.fighting = !!foe;
     if (foe) {
@@ -461,9 +498,9 @@ export class Villager {
         this.sprite.setFlipX(foe.tile.x < this.tile.x);
       }
       if (this.fightCd <= 0) {
-        this.fightCd = PUNCH_MS;
-        const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (this.colony.has("forge") ? 1.3 : 1);
-        if ((this.klass.range ?? 1) > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile, z: this.z });
+        this.fightCd = PUNCH_MS / (1 + (this.cm.atkSpeed ?? 0));
+        const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (this.colony.has("forge") ? 1.3 : 1) * (1 + (this.cm.dmg ?? 0));
+        if (baseRange > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile, z: this.z });
         this.gainXp("combat", 2);
         if (foe instanceof Villager) foe.hurtBy(Math.round(dmg), this);
         else foe.hurt(Math.round(dmg), this);
@@ -500,7 +537,7 @@ export class Villager {
   }
 
   heal(n: number) {
-    this.health = Math.min(this.maxHealth, this.health + n);
+    this.health = Math.min(this.maxHealth, this.health + n * (1 + (this.cm.regen ?? 0)));
   }
 
   /** Capacités de classe (automatiques). */
@@ -512,23 +549,23 @@ export class Villager {
       case "mage": {
         const wolf = c.wolfNear(this.tile, 4, this.z);
         if (!wolf) return void (this.abilityCd = 500);
-        this.abilityCd = 5000;
+        this.abilityCd = 5000 * (1 - Math.min(0.6, this.cm.abilityCd ?? 0));
         c.emit("fx", { kind: "fireball", from: this.tile, to: wolf.tile, z: this.z });
-        wolf.hurt(Math.round(22 * this.skillMul("combat")), this);
+        wolf.hurt(Math.round(22 * this.skillMul("combat") * (1 + (this.cm.abilityPower ?? 0))), this);
         this.gainXp("combat", 4);
         return;
       }
       case "cleric": {
-        this.abilityCd = 4000;
+        this.abilityCd = 4000 * (1 - Math.min(0.6, this.cm.abilityCd ?? 0));
         const hurt = c.villagers.filter((v) => v.recruited && !v.dead && v.z === this.z && v.health < v.maxHealth && Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) <= 4);
         for (const v of hurt) {
-          v.heal(6);
+          v.heal(6 * (1 + (this.cm.abilityPower ?? 0)));
           c.emit("fx", { kind: "heal", to: v.tile, z: v.z });
         }
         return;
       }
       case "druid": {
-        this.abilityCd = 30000;
+        this.abilityCd = 30000 * (1 - Math.min(0.6, this.cm.abilityCd ?? 0));
         if (c.druidGrowth(this.tile)) c.emit("fx", { kind: "grow", to: this.tile });
         return;
       }
@@ -729,7 +766,7 @@ export class Villager {
     const dy = ty - cy;
     const dist = Math.hypot(dx, dy);
     const eff = this.recruited ? this.efficiency / this.mul("work") : this.colony.isHostile(this) ? 0.9 : 0.6;
-    const step = (SPEED * eff * this.mul("move") * (this.klass.move ?? 1) * dt) / 1000;
+    const step = (SPEED * eff * this.mul("move") * (this.klass.move ?? 1) * (1 + (this.cm.move ?? 0)) * dt) / 1000;
     if (dist <= step) {
       s?.setPosition(tx, ty);
       this.tile = { ...next };
@@ -849,7 +886,7 @@ export class Villager {
         const classBonus = (this.cls === "druid" && skill === "food") || (this.cls === "artisan" && skill === "stone") ? 1 : 0;
         const classSpeed = this.cls === "artisan" && skill === "stone" ? 1.3 : 1;
         const techSpeed = c.has("iron_tools") ? 1.2 : 1;
-        const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0) + classBonus, ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1) * classSpeed * techSpeed) };
+        const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0) + classBonus, ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1) * classSpeed * techSpeed * (1 + (this.cm.harvest ?? 0))) };
         if (!this.inv.canAdd(h.item, h.n)) {
           // Inventaire plein : d'abord déposer, puis revenir
           if (!c.nearestStorage(this.tile) || c.stock.free() <= 0) {
@@ -905,7 +942,7 @@ export class Villager {
         if (bagIsEmpty(need)) {
           this.phase = "work";
           if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return unreachable();
-          const ms = (BLUEPRINTS[b.type].workMs * (b.upgrading ? 0.7 : 1)) / (this.skillMul("build") * (this.has("handy") ? 1.3 : 1) * (this.klass.build ?? 1));
+          const ms = (BLUEPRINTS[b.type].workMs * (b.upgrading ? 0.7 : 1)) / (this.skillMul("build") * (this.has("handy") ? 1.3 : 1) * (this.klass.build ?? 1) * (1 + (this.cm.build ?? 0)));
           this.action = {
             ms,
             left: ms,
@@ -1257,7 +1294,7 @@ export class Villager {
 
   hurt(n: number, cause: "faim" | "loup" | "araignée" | "combat", by?: string) {
     if (this.dead) return;
-    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (this.colony.has("forge") ? 0.85 : 1);
+    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (this.colony.has("forge") ? 0.85 : 1) * (1 - Math.min(0.6, this.cm.armor ?? 0));
     this.health = Math.max(0, this.health - n * armor);
     if (this.sleeping && this.bed === null) this.wake();
     if (this.sprite) {

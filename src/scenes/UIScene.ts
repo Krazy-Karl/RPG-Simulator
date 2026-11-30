@@ -2,7 +2,8 @@ import Phaser from "phaser";
 import { TILE } from "../config";
 import { BLUEPRINTS, BUILD_ORDER, type BuildingType, buildingName, canAddFloor, floorCost, floorsOf, maxHp, remaining, repairCost } from "../game/buildings";
 import { relationColor, relationLabel } from "../game/factions";
-import { evolutionName } from "../game/classes";
+import { CLASSES, evolutionName } from "../game/classes";
+import { classBranches, classTree } from "../game/classtree";
 import type { Colony } from "../game/colony";
 import { HAMLET_TIERS } from "../game/evolution";
 import { bagIsEmpty, bagToString, ITEM_LIST, ITEMS } from "../game/items";
@@ -118,6 +119,9 @@ export class UIScene extends Phaser.Scene {
   private talentPoints!: Text;
   private skillRows: { lvl: Text; fill: Rect }[] = [];
   private perkCells: { id: PerkId; bg: Rect; name: Text; cost: Text }[] = [];
+  private classBox: Box | null = null;
+  private classCells: { id: string; bg: Rect; name: Text; cost: Text; n: number }[] = [];
+  private classOf = "";
 
   private toastText!: Text;
   private toastTimer?: Phaser.Time.TimerEvent;
@@ -132,7 +136,7 @@ export class UIScene extends Phaser.Scene {
     this.colony = this.gs.colony;
     Object.assign(this, {
       hud: [], stockIcons: [], stockTexts: [], speedBtns: [], chipBars: [], team: [], teamKey: "",
-      modals: [], menuRows: [], bldPanel: null, npcId: null, confirmNew: false, skillRows: [], perkCells: [],
+      modals: [], menuRows: [], bldPanel: null, npcId: null, confirmNew: false, skillRows: [], perkCells: [], classBox: null, classCells: [], classOf: "",
     });
     try {
       this.hudVisible = localStorage.getItem("rpg-hud-hidden") !== "1";
@@ -432,7 +436,8 @@ export class UIScene extends Phaser.Scene {
       s.skills[i].lvl.setText(lvl >= MAX_LEVEL ? "niv. max" : `niv. ${lvl}`);
       this.setBar(s.skills[i].bar, lvl >= MAX_LEVEL ? 1 : (v.xp[sk] % XP_PER_LEVEL) / XP_PER_LEVEL, COL.good);
     });
-    s.perks.setText(v.perks.length ? `Talents : ${v.perks.map((p) => PERKS[p].name).join(", ")}` : "Aucun talent appris");
+    const learned = [...v.perks.map((p) => PERKS[p].name), ...v.classPerks.map((id) => classTree(v.cls).find((n) => n.id === id)?.name ?? "")].filter(Boolean);
+    s.perks.setText(learned.length ? `Talents : ${learned.join(", ")}` : "Aucun talent appris");
   }
 
   // ---------- Village : rangs et technologies ----------
@@ -827,8 +832,66 @@ export class UIScene extends Phaser.Scene {
         if (perk.tier > 1) items.push(this.add.rectangle(x + cellW / 2, y - 8, 2, 8, COL.edge).setOrigin(0.5, 0));
       }
     });
+    items.push(this.button("Arbre de classe ›", () => this.openClassTree(), 12, w - 190, 8));
     items.push(this.closeBtn(w, () => this.talents));
     this.talents = this.add.container(0, 0, items).setDepth(75).setVisible(false).setSize(w, h);
+  }
+
+  /** Arbre de talents propre à la classe du personnage (plus large pour les combattants). */
+  private openClassTree() {
+    const v = this.gs.sel;
+    if (!this.classBox || this.classOf !== v.cls) {
+      this.classBox?.destroy();
+      this.classCells = [];
+      this.classOf = v.cls;
+      const branches = classBranches(v.cls);
+      const nodes = classTree(v.cls);
+      const cw = 132;
+      const ch = 54;
+      const w = 16 + branches.length * (cw + 6) + 10;
+      const h = 70 + 4 * (ch + 8) + 30;
+      const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98)];
+      const title = this.text(14, 12, "", 16).setFontStyle("bold");
+      title.setData("title", true);
+      items.push(title, this.button("‹ Général", () => this.classBox?.setVisible(false), 12, w - 130, 8), this.closeBtn(w, () => {
+        this.classBox?.setVisible(false);
+        this.talents.setVisible(false);
+        return this.classBox!;
+      }));
+      branches.forEach((br, col) => {
+        const x = 14 + col * (cw + 6);
+        items.push(this.text(x + cw / 2, 46, br, 12, COL.muted).setOrigin(0.5, 0));
+        for (const n of nodes.filter((nd) => nd.branch === br)) {
+          const y = 66 + (n.tier - 1) * (ch + 8);
+          const cell = this.add.rectangle(x, y, cw, ch, COL.card, 1).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
+          cell.on("pointerdown", () => this.game.events.emit("hero:classperk", n.id));
+          const name = this.text(x + 6, y + 5, n.name, 11).setFontStyle("bold");
+          const desc = this.text(x + 6, y + 22, n.desc, 10, COL.muted).setWordWrapWidth(cw - 12);
+          const cost = this.text(x + cw - 5, y + 5, `${n.cost}`, 11).setOrigin(1, 0);
+          this.classCells.push({ id: n.id, bg: cell, name, cost, n: n.cost });
+          items.push(cell, name, desc, cost);
+          if (n.tier > 1) items.push(this.add.rectangle(x + cw / 2, y - 8, 2, 8, COL.edge).setOrigin(0.5, 0));
+        }
+      });
+      items.push(this.text(14, h - 22, "Partage les points avec l'arbre général · rangs 3 et 4 : 2 points", 10, COL.muted));
+      this.classBox = this.add.container(0, 0, items).setDepth(78).setVisible(false).setSize(w, h);
+    }
+    this.fit(this.classBox);
+    this.classBox.setVisible(true);
+  }
+
+  private refreshClassTree(v: Villager) {
+    const box = this.classBox;
+    if (!box) return;
+    const title = box.list.find((o) => (o as Phaser.GameObjects.Text).getData?.("title")) as Text | undefined;
+    const pts = v.skillPoints;
+    title?.setText(`${CLASSES[v.cls].symbol} ${CLASSES[v.cls].name} — ${v.name} · ${pts} point${pts > 1 ? "s" : ""}`);
+    for (const c of this.classCells) {
+      const st = v.classNodeState(c.id);
+      c.bg.setFillStyle(st === "owned" ? 0x2f5d2c : st === "available" ? 0x2a3a26 : 0x151c17, 1).setStrokeStyle(st === "available" ? 2 : 1, st === "available" ? COL.gold : COL.edge);
+      c.name.setColor(st === "locked" ? COL.muted : COL.text);
+      c.cost.setText(st === "owned" ? "✓" : `${c.n}`);
+    }
   }
 
   private openTalents() {
@@ -944,6 +1007,10 @@ export class UIScene extends Phaser.Scene {
 
     if (this.sheet.visible) this.refreshSheet(v);
     if (this.talents.visible) this.refreshTalents(v);
+    if (this.classBox?.visible) {
+      if (this.classOf !== v.cls) this.classBox.setVisible(false);
+      else this.refreshClassTree(v);
+    }
     if (this.village.visible) this.refreshVillage();
     if (this.npcPanel.visible && this.npcId !== null) {
       const npc = c.villagerById(this.npcId);
@@ -958,7 +1025,7 @@ export class UIScene extends Phaser.Scene {
       }
     }
     // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre
-    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible;
+    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible;
     this.toastText.setY(modalOpen ? this.scale.height - 30 : this.placeBar.visible ? 92 : 44);
 
     this.drawNight();
