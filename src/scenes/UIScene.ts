@@ -8,7 +8,9 @@ import { JOBS, jobBranches, jobTree, TOOL_LIST, TOOLS } from "../game/jobs";
 import type { Colony } from "../game/colony";
 import { HAMLET_TIERS } from "../game/evolution";
 import { bagIsEmpty, bagToString, ITEM_LIST, ITEMS } from "../game/items";
-import { BRANCHES, levelOf, MAX_LEVEL, OCCUPATIONS, occupationName, PERK_LIST, PERKS, type PerkId, SKILL_LIST, SKILLS, XP_PER_LEVEL } from "../game/skills";
+import { LEADER_ROLES, leaderLevel, LEADERS } from "../game/leaders";
+import { ARMORS, craftName, GEAR_LIST, type GearId, gearInfo, WEAPONS } from "../game/gear";
+import { BRANCHES, levelOf, levelProgress, MAX_LEVEL, OCCUPATIONS, occupationName, PERK_LIST, PERKS, type PerkId, SKILL_LIST, SKILLS } from "../game/skills";
 import { TECH_LIST, TECHS, type TechId, TIERS } from "../game/tech";
 import { TRAITS, TRUST_TO_RECRUIT } from "../game/traits";
 import { HUNGRY, MS_PER_GAME_HOUR, TIRED, type Villager } from "../game/Villager";
@@ -412,7 +414,8 @@ export class UIScene extends Phaser.Scene {
     s.ability.setText(`${v.affinity ? "Affinité ✓ (progression et synergie) · " : ""}${v.hasClass ? `${k.ability} : ${k.abilityDesc}` : v.job ? JOBS[v.job].desc : ""}`);
     s.traits.setText(v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name}`).join("\n") || "Aucun trait particulier");
     const mal = v.maluses;
-    s.status.setText(`${v.status}${mal.length && !v.dead ? ` · ${mal.join(", ")}` : ""} · ${v.orderCount} ordre(s)`);
+    const gearTxt = `⚔ ${v.weapon ? WEAPONS[v.weapon].name : "mains nues"} · 🛡 ${v.armor ? ARMORS[v.armor].name : "aucune"}`;
+    s.status.setText(`${v.status}${mal.length && !v.dead ? ` · ${mal.join(", ")}` : ""} · ${v.orderCount} ordre(s)\n${gearTxt}`);
     const vals: [number, number, number][] = [
       [v.hunger, 100, HUNGRY],
       [v.energy, 100, TIRED],
@@ -437,7 +440,7 @@ export class UIScene extends Phaser.Scene {
     SKILL_LIST.forEach((sk, i) => {
       const lvl = levelOf(v.xp[sk]);
       s.skills[i].lvl.setText(lvl >= MAX_LEVEL ? "niv. max" : `niv. ${lvl}`);
-      this.setBar(s.skills[i].bar, lvl >= MAX_LEVEL ? 1 : (v.xp[sk] % XP_PER_LEVEL) / XP_PER_LEVEL, COL.good);
+      this.setBar(s.skills[i].bar, levelProgress(v.xp[sk]), COL.good);
     });
     const learned = [...v.perks.map((p) => PERKS[p].name), ...[...v.classPerks, ...v.jobPerks].map((id) => v.specNode(id)?.name ?? "")].filter(Boolean);
     s.perks.setText(learned.length ? `Talents : ${learned.join(", ")}` : "Aucun talent appris");
@@ -479,8 +482,10 @@ export class UIScene extends Phaser.Scene {
         items.push(bg, name, desc, state);
       });
     }
-    items.push(this.button("Relations", () => this.openFactions(), 12, 16, h - 40));
-    items.push(this.button("Outils & forge", () => this.openTools(), 12, 110, h - 40));
+    const relBtn = this.button("Relations", () => this.openFactions(), 12, 16, h - 40);
+    const eqBtn = this.button("Équipement & forge", () => this.openTools(), 12, relBtn.x + relBtn.width + 8, h - 40);
+    const coBtn = this.button("Conseil", () => this.openCouncil(), 12, eqBtn.x + eqBtn.width + 8, h - 40);
+    items.push(relBtn, eqBtn, coBtn);
     items.push(this.closeBtn(w, () => this.village));
     this.vl = { title, team, next, reqs, cost, upgrade, hint, neighbors, research, cells };
     this.village = this.modal(items, w, h);
@@ -612,24 +617,43 @@ export class UIScene extends Phaser.Scene {
     this.toolsBox?.destroy();
     const c = this.colony;
     const w = 560;
-    const rowH = 24;
-    const h = 92 + Math.ceil(TOOL_LIST.length / 2) * rowH + 30;
+    const rowH = 22;
+    const toolRows = Math.ceil(TOOL_LIST.length / 2);
+    const gearRows = Math.ceil(GEAR_LIST.length / 2);
+    const h = 104 + (toolRows + gearRows) * rowH + 40;
     const forge = c.buildings.some((b) => b.type === "forge" && b.built && b.owner === undefined);
     const smiths = c.villagers.filter((v) => v.recruited && v.occupation === "smith").length;
-    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, "Outils & forge", 16).setFontStyle("bold")];
-    const queue = c.craftQueue.map((t) => TOOLS[t].name).join(", ");
-    items.push(this.text(14, 40, `${forge ? "Forge ✓" : "Forge : à construire (atelier du Forgeron)"} · forgerons au travail : ${smiths} · commandes : ${queue || "aucune"}`, 11, forge ? COL.muted : "#f08a7a").setWordWrapWidth(w - 28));
-    items.push(this.text(14, 60, "Un outil au village débloque les rangs 3-4 de l'arbre correspondant et +10 % dans l'activité du métier", 10, COL.muted));
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, "Équipement, outils & forge", 16).setFontStyle("bold")];
+    const queue = c.craftQueue.map((t) => craftName(t)).join(", ");
+    items.push(this.text(14, 38, `${forge ? "Forge ✓" : "Forge : à construire (atelier du Forgeron)"} · forgerons au travail : ${smiths} · commandes : ${queue || "aucune"}`, 11, forge ? COL.muted : "#f08a7a").setWordWrapWidth(w - 28));
+    // Équipement : le village le distribue tout seul (gardes et combattants d'abord)
+    const team = c.villagers.filter((v) => v.recruited);
+    const worn = (g: GearId) => team.filter((v) => v.weapon === g || v.armor === g).length;
+    items.push(this.text(14, 58, "Équipement — sans arme, on fuit les bêtes. ⚒ = à la forge, sinon fabriqué tout de suite", 10, COL.muted));
+    GEAR_LIST.forEach((g, i) => {
+      const x = 14 + (i % 2) * 272;
+      const y = 74 + Math.floor(i / 2) * rowH;
+      const d = gearInfo(g);
+      const stat = "dmg" in d ? `${d.dmg} dég.${d.range > 1 ? ` · portée ${d.range}` : ""}` : `−${Math.round(d.armor * 100)} %`;
+      items.push(this.text(x, y + 3, `${d.forge ? "⚒ " : ""}${d.name} ${worn(g)}+${c.armory[g]}`, 11));
+      items.push(this.text(x + 150, y + 4, `${stat} · ${bagToString(d.cost)}`, 9, c.stock.has(d.cost) ? "#a8e39a" : "#f08a7a"));
+      items.push(this.button("+", () => {
+        this.toast(c.orderTool(g));
+        this.openTools();
+      }, 11, x + 240, y));
+    });
+    const ty = 80 + gearRows * rowH;
+    items.push(this.text(14, ty, "Outils — débloquent les rangs 3-4 de l'arbre et +10 % dans l'activité du métier", 10, COL.muted));
     TOOL_LIST.forEach((t, i) => {
       const x = 14 + (i % 2) * 272;
-      const y = 82 + Math.floor(i / 2) * rowH;
+      const y = ty + 16 + Math.floor(i / 2) * rowH;
       const d = TOOLS[t];
-      items.push(this.text(x, y + 3, `${d.name} ×${c.tools[t]}`, 12));
-      items.push(this.text(x + 130, y + 4, bagToString(d.cost), 10, c.stock.has(d.cost) ? "#a8e39a" : "#f08a7a"));
+      items.push(this.text(x, y + 3, `${d.name} ×${c.tools[t]}`, 11));
+      items.push(this.text(x + 130, y + 4, bagToString(d.cost), 9, c.stock.has(d.cost) ? "#a8e39a" : "#f08a7a"));
       items.push(this.button("+", () => {
         this.toast(c.orderTool(t));
         this.openTools();
-      }, 11, x + 232, y));
+      }, 11, x + 240, y));
     });
     items.push(this.button("✕", () => {
       this.toolsBox?.destroy();
@@ -637,6 +661,40 @@ export class UIScene extends Phaser.Scene {
     }, 13, w - 36, 8));
     this.toolsBox = this.add.container(0, 0, items).setDepth(67).setSize(w, h);
     this.fit(this.toolsBox);
+  }
+
+  // ---------- Conseil (leaders) ----------
+
+  private councilBox: Box | null = null;
+
+  /** Nommer les leaders : un appui fait défiler les villageois (puis « personne »). */
+  openCouncil() {
+    this.councilBox?.destroy();
+    const c = this.colony;
+    const w = 520;
+    const rowH = 46;
+    const h = 70 + LEADER_ROLES.length * rowH + 20;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, "Conseil du village", 16).setFontStyle("bold")];
+    items.push(this.text(14, 38, c.hall()?.built ? "Les leaders décident seuls, environ une fois par heure ; plus ils sont expérimentés, plus ils agissent." : "Il faut un hôtel de ville terminé pour réunir un conseil.", 10, COL.muted).setWordWrapWidth(w - 28));
+    const team = c.villagers.filter((v) => v.recruited);
+    LEADER_ROLES.forEach((role, i) => {
+      const y = 62 + i * rowH;
+      const v = c.council.leader(role);
+      items.push(this.text(14, y, LEADERS[role].name, 13).setFontStyle("bold"));
+      items.push(this.text(14, y + 18, LEADERS[role].desc, 10, COL.muted).setWordWrapWidth(300));
+      items.push(this.button(v ? `${v.name} (niv. ${leaderLevel(v, role)})` : "Personne", () => {
+        const order = [...team.map((x) => x.id), null];
+        const cur = order.indexOf(c.council.leaders[role] ?? null);
+        c.council.appoint(role, order[(cur + 1) % order.length]);
+        this.openCouncil();
+      }, 12, 330, y + 4));
+    });
+    items.push(this.button("✕", () => {
+      this.councilBox?.destroy();
+      this.councilBox = null;
+    }, 13, w - 36, 8));
+    this.councilBox = this.add.container(0, 0, items).setDepth(67).setSize(w, h);
+    this.fit(this.councilBox);
   }
 
   // ---------- Relations avec les factions ----------
@@ -671,7 +729,8 @@ export class UIScene extends Phaser.Scene {
 
   private buildTab = 0;
   private static BUILD_TABS: { name: string; types: BuildingType[] }[] = [
-    { name: "Base", types: ["stock", "bigstock", "campfire", "hall", "field", "mine", "stairs"] },
+    { name: "Base", types: ["campfire", "hall", "field", "mine", "stairs"] },
+    { name: "Stocks", types: ["stock", "bigstock", "woodpile", "stoneyard", "granary", "vault"] },
     { name: "Maisons", types: ["hut", "stonehouse", "longhouse", "manor"] },
     { name: "Défense", types: ["palisade", "stonewall", "gate", "tower"] },
     { name: "Ateliers", types: [...WORKSHOPS] },
@@ -1046,7 +1105,7 @@ export class UIScene extends Phaser.Scene {
     SKILL_LIST.forEach((sk, i) => {
       const lvl = levelOf(v.xp[sk]);
       this.skillRows[i].lvl.setText(lvl >= MAX_LEVEL ? "niv. max" : `niv. ${lvl}`);
-      this.skillRows[i].fill.setSize(170 * (lvl >= MAX_LEVEL ? 1 : (v.xp[sk] % XP_PER_LEVEL) / XP_PER_LEVEL), 6);
+      this.skillRows[i].fill.setSize(170 * (levelProgress(v.xp[sk])), 6);
     });
     for (const c of this.perkCells) {
       const st = v.perkState(c.id);

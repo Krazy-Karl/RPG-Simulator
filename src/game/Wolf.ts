@@ -7,11 +7,11 @@ import { FACTION_EVENTS } from "./factions";
 
 const STATS = {
   // Loup : surface, la nuit, craint le feu. Un peu plus lent qu'un villageois : on peut fuir
-  wolf: { speed: 78, sight: 8, bite: 8, biteMs: 1200, hp: 30, meat: 2, texture: "wolf", fearsLight: true },
+  wolf: { speed: 86, sight: 9, bite: 12, biteMs: 1100, hp: 45, meat: 2, texture: "wolf", fearsLight: true },
   // Araignée géante : sous-sol, jour et nuit, ne craint pas les torches
-  spider: { speed: 70, sight: 7, bite: 6, biteMs: 1100, hp: 20, meat: 0, texture: "spider", fearsLight: false },
+  spider: { speed: 72, sight: 7, bite: 10, biteMs: 1100, hp: 32, meat: 0, texture: "spider", fearsLight: false },
   // Cerf : gibier paisible (fuit les personnages), viande et peaux pour le chasseur
-  deer: { speed: 64, sight: 4, bite: 0, biteMs: 1e9, hp: 12, meat: 3, texture: "deer", fearsLight: false },
+  deer: { speed: 70, sight: 6, bite: 0, biteMs: 1e9, hp: 18, meat: 3, texture: "deer", fearsLight: false },
 };
 export type Beast = keyof typeof STATS;
 export const WOLF_HP = STATS.wolf.hp;
@@ -26,7 +26,7 @@ export class Wolf {
   dead = false;
   tile: Point;
   /** Couche : 0 surface (loups), 1 sous-sol (araignées). */
-  readonly z: number;
+  z: number;
   private path: Point[] = [];
   private repath = 0;
   private biteCd = 0;
@@ -184,7 +184,8 @@ export class Wolf {
         this.colony.stock.add({ hide });
         if (by?.job === "hunter") by.gainJobXp(20);
       } else {
-        by?.gainXp("combat", 20);
+        by?.gainXp("combat", 20, 2);
+        if (this.kind === "wolf") this.colony.stock.add({ hide: by ? by.inv.add("hide", 1) : 1 }); // peau de loup
       }
       if (this.z === 0 && this.kind === "wolf") this.colony.helpNear(this.tile, FACTION_EVENTS.defend, "Tu les as défendus contre un loup");
       const name = this.kind === "spider" ? "Araignée géante abattue" : this.kind === "deer" ? "Cerf chassé" : "Loup abattu";

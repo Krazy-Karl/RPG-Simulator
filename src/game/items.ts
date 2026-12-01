@@ -1,5 +1,5 @@
-export type Item = "wood" | "stone" | "food" | "iron" | "gold" | "meal" | "hide";
-export const ITEM_LIST: Item[] = ["wood", "stone", "food", "meal", "iron", "gold", "hide"];
+export type Item = "wood" | "stone" | "food" | "iron" | "gold" | "meal" | "hide" | "plank" | "block";
+export const ITEM_LIST: Item[] = ["wood", "plank", "stone", "block", "food", "meal", "iron", "gold", "hide"];
 
 export const ITEMS: Record<Item, { name: string; icon: string; stack: number }> = {
   wood: { name: "bois", icon: "icon-wood", stack: 20 },
@@ -9,7 +9,20 @@ export const ITEMS: Record<Item, { name: string; icon: string; stack: number }> 
   gold: { name: "or", icon: "icon-gold", stack: 20 },
   meal: { name: "repas", icon: "icon-meal", stack: 20 },
   hide: { name: "peaux", icon: "icon-hide", stack: 20 },
+  plank: { name: "planches", icon: "icon-plank", stack: 20 },
+  block: { name: "pierre taillée", icon: "icon-block", stack: 20 },
 };
+
+/**
+ * Catégories de stockage : chaque entrepôt spécialisé n'accepte que la sienne,
+ * les entrepôts ordinaires (« general ») acceptent tout.
+ */
+export type StoreKind = "wood" | "stone" | "food" | "goods";
+export const STORE_KINDS: StoreKind[] = ["wood", "stone", "food", "goods"];
+export const storeKindOf = (i: Item): StoreKind => (i === "wood" || i === "plank" ? "wood" : i === "stone" || i === "block" ? "stone" : i === "food" || i === "meal" ? "food" : "goods");
+export type Caps = Record<StoreKind | "general", number>;
+/** Ressources concentrées : 1 unité vaut 3 bruts (et ne prend qu'une place). */
+export const CONCENTRATE: Partial<Record<Item, { from: Item; n: number }>> = { plank: { from: "wood", n: 3 }, block: { from: "stone", n: 3 } };
 
 /** Un lot de ressources, ex. { wood: 12, stone: 4 }. */
 export type Bag = Partial<Record<Item, number>>;
@@ -130,22 +143,55 @@ export class Inventory {
   }
 }
 
-/** Stock du village : la somme des entrepôts, avec une capacité totale. */
+/**
+ * Stock du village : entrepôts ordinaires (tout) + entrepôts spécialisés (une catégorie).
+ * Une catégorie remplit d'abord ses entrepôts spécialisés, puis déborde dans les ordinaires.
+ */
 export class Stock {
-  items: Record<Item, number> = { wood: 0, stone: 0, food: 0, iron: 0, gold: 0, meal: 0, hide: 0 };
+  items: Record<Item, number> = { wood: 0, stone: 0, food: 0, iron: 0, gold: 0, meal: 0, hide: 0, plank: 0, block: 0 };
 
-  constructor(private capacity: () => number) {}
+  constructor(private capacity: () => Caps) {}
 
   total() {
     return ITEM_LIST.reduce((s, i) => s + this.items[i], 0);
   }
 
-  cap() {
+  caps() {
     return this.capacity();
   }
 
+  cap() {
+    const c = this.capacity();
+    return c.general + STORE_KINDS.reduce((n, k) => n + c[k], 0);
+  }
+
+  used(k: StoreKind) {
+    return ITEM_LIST.reduce((n, i) => n + (storeKindOf(i) === k ? this.items[i] : 0), 0);
+  }
+
+  /** Places ordinaires encore libres (après débordement de toutes les catégories). */
+  private generalFree(c = this.capacity()) {
+    const overflow = STORE_KINDS.reduce((n, k) => n + Math.max(0, this.used(k) - c[k]), 0);
+    return Math.max(0, c.general - overflow);
+  }
+
+  /** Places libres pour une ressource donnée. */
+  freeFor(i: Item) {
+    const c = this.capacity();
+    const k = storeKindOf(i);
+    return Math.max(0, c[k] - this.used(k)) + this.generalFree(c);
+  }
+
+  /** Une catégorie occupe déjà 40 % des entrepôts ordinaires (ou plus de place) : on arrête d'en produire. */
+  crowded(i: Item) {
+    const c = this.capacity();
+    const k = storeKindOf(i);
+    return this.freeFor(i) <= 0 || Math.max(0, this.used(k) - c[k]) >= c.general * 0.4;
+  }
+
   free() {
-    return Math.max(0, this.capacity() - this.total());
+    const c = this.capacity();
+    return STORE_KINDS.reduce((n, k) => n + Math.max(0, c[k] - this.used(k)), 0) + this.generalFree(c);
   }
 
   /** Dépose et renvoie ce qui ne rentre pas (entrepôts pleins). */
@@ -154,7 +200,7 @@ export class Stock {
     for (const i of ITEM_LIST) {
       const n = bag[i] ?? 0;
       if (n <= 0) continue;
-      const k = Math.min(n, this.free());
+      const k = Math.min(n, this.freeFor(i));
       this.items[i] += k;
       if (n - k > 0) left[i] = n - k;
     }

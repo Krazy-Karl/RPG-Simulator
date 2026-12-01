@@ -1,7 +1,7 @@
 import { type Bag, ITEM_LIST } from "./items";
 import type { TechId } from "./tech";
 
-export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine" | "stonewall" | "gate" | "longhouse" | "manor" | WorkshopType;
+export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine" | "stonewall" | "gate" | "longhouse" | "manor" | "woodpile" | "stoneyard" | "granary" | "vault" | WorkshopType;
 
 /** Ateliers : un par spécialité (métier ou classe), ils débloquent le rang 2 de son arbre. */
 export type WorkshopType =
@@ -18,6 +18,8 @@ export interface Blueprint {
   workMs: number;
   texture: string;
   storage?: number;
+  /** Entrepôt spécialisé : n'accepte qu'une catégorie. */
+  storeKind?: "wood" | "stone" | "food" | "goods";
   /** Rayon de lumière la nuit, en tuiles. */
   light?: number;
   /** Technologie nécessaire. */
@@ -47,8 +49,8 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
   hall: { name: "Hôtel de ville", desc: "Fait du camp un village : technologies, équipe plus grande", w: 3, h: 2, cost: { wood: 40, stone: 20 }, workMs: 15000, texture: "b-hall", storage: 50 , maxFloors: 2 },
   field: { name: "Champ", desc: "Produit 1 nourriture par heure (sauf en hiver)", w: 1, h: 1, cost: { wood: 8 }, workMs: 3000, texture: "b-field", tech: "agriculture", movable: true },
   palisade: { name: "Palissade", desc: "Mur de bois (60 PV) : bloque loups et pillards", w: 1, h: 1, cost: { wood: 3 }, workMs: 1200, texture: "b-palisade", tech: "palisade", movable: true, hp: 60 },
-  longhouse: { name: "Grande maison", desc: "Maison 3×2 : 2 maisons, 6 meubles par étage", w: 3, h: 2, cost: { wood: 40, stone: 16 }, workMs: 14000, texture: "b-longhouse", houses: 2, maxFloors: 2, tier: 1 },
-  manor: { name: "Manoir", desc: "Maison 3×3 : 3 maisons, 9 meubles par étage", w: 3, h: 3, cost: { wood: 60, stone: 50, iron: 5 }, workMs: 20000, texture: "b-manor", houses: 3, maxFloors: 2, tier: 2 },
+  longhouse: { name: "Grande maison", desc: "Maison 3×2 : 2 maisons, 6 meubles par étage", w: 3, h: 2, cost: { plank: 10, wood: 10, stone: 16 }, workMs: 14000, texture: "b-longhouse", houses: 2, maxFloors: 2, tier: 1 },
+  manor: { name: "Manoir", desc: "Maison 3×3 : 3 maisons, 9 meubles par étage", w: 3, h: 3, cost: { plank: 15, block: 12, wood: 15, iron: 5 }, workMs: 20000, texture: "b-manor", houses: 3, maxFloors: 2, tier: 2 },
   sawmill: { name: "Scierie", desc: "Atelier du Bûcheron", w: 2, h: 2, cost: { wood: 20, stone: 6 }, workMs: 9000, texture: "b-ws-sawmill", workshopOf: "job:lumberjack" },
   quarry: { name: "Taillerie", desc: "Atelier du Mineur", w: 2, h: 2, cost: { wood: 12, stone: 16 }, workMs: 9000, texture: "b-ws-quarry", workshopOf: "job:miner" },
   herbalist: { name: "Herboristerie", desc: "Atelier du Cueilleur", w: 2, h: 2, cost: { wood: 18, stone: 4 }, workMs: 9000, texture: "b-ws-herbalist", workshopOf: "job:gatherer" },
@@ -63,8 +65,12 @@ export const BLUEPRINTS: Record<BuildingType, Blueprint> = {
   archery: { name: "Archerie", desc: "Atelier du Rôdeur", w: 2, h: 2, cost: { wood: 24, stone: 6 }, workMs: 9000, texture: "b-ws-archery", workshopOf: "class:ranger" },
   arcane: { name: "Tour arcanique", desc: "Atelier du Mage", w: 2, h: 2, cost: { wood: 12, stone: 24 }, workMs: 9000, texture: "b-ws-arcane", workshopOf: "class:mage" },
   chapel: { name: "Chapelle", desc: "Atelier du Clerc", w: 2, h: 2, cost: { wood: 16, stone: 20 }, workMs: 9000, texture: "b-ws-chapel", workshopOf: "class:cleric" },
-  stonewall: { name: "Mur de pierre", desc: "Rempart solide (160 PV)", w: 1, h: 1, cost: { stone: 6 }, workMs: 2500, texture: "b-stonewall", tech: "masonry", hp: 160 },
+  stonewall: { name: "Mur de pierre", desc: "Rempart solide (160 PV)", w: 1, h: 1, cost: { block: 2 }, workMs: 2500, texture: "b-stonewall", tech: "masonry", hp: 160 },
   gate: { name: "Porte", desc: "Tes villageois passent, les ennemis non (100 PV)", w: 1, h: 1, cost: { wood: 8, stone: 2 }, workMs: 2500, texture: "b-gate", tech: "palisade", walkable: true, gate: true, hp: 100 },
+  woodpile: { name: "Bûcher", desc: "+250 places, bois et planches seulement", w: 1, h: 1, cost: { wood: 10 }, workMs: 4000, texture: "b-woodpile", storage: 250, storeKind: "wood", movable: true },
+  stoneyard: { name: "Dépôt de pierre", desc: "+250 places, pierre et pierre taillée seulement", w: 1, h: 1, cost: { wood: 8, stone: 6 }, workMs: 4000, texture: "b-stoneyard", storage: 250, storeKind: "stone", movable: true },
+  granary: { name: "Grenier", desc: "+200 places de nourriture ; ce qui y est stocké ne pourrit pas", w: 1, h: 1, cost: { wood: 20, stone: 8 }, workMs: 7000, texture: "b-granary", storage: 200, storeKind: "food", tech: "agriculture", movable: true },
+  vault: { name: "Réserve", desc: "+150 places : fer, or, peaux", w: 1, h: 1, cost: { wood: 12, stone: 12 }, workMs: 6000, texture: "b-vault", storage: 150, storeKind: "goods", movable: true },
   bigstock: { name: "Grand entrepôt", desc: "+400 places de stockage", w: 1, h: 1, cost: { wood: 30, stone: 10 }, workMs: 8000, texture: "b-bigstock", storage: 400, tech: "granary", movable: true , maxFloors: 2 },
   tower: { name: "Tour de guet", desc: "Tire sur les loups à 5 cases, éclaire un peu", w: 1, h: 1, cost: { wood: 20, stone: 15 }, workMs: 9000, texture: "b-tower", light: 2.5, tech: "watchtower", movable: true },
   mine: { name: "Entrée de mine", desc: "Descend au sous-sol : grottes, fer, or (et araignées)", w: 1, h: 1, cost: { wood: 15, stone: 5 }, workMs: 6000, texture: "b-mine", walkable: true },
@@ -88,6 +94,8 @@ export interface Building {
   delivered: Bag;
   /** Capacité de stockage (0 si ce n'est pas un entrepôt). */
   storage: number;
+  /** Plan posé par un leader (ex. « steward »). */
+  planner?: string;
   /** Personnages qui dorment ici (un lit par étage). */
   occupant: number | null;
   sleepers?: number[];

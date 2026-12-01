@@ -15,7 +15,32 @@ export const MAX_LEVEL = 10;
 /** Bonus de vitesse/efficacité par niveau de compétence. */
 export const BONUS_PER_LEVEL = 0.06;
 
-export const levelOf = (xp: number) => Math.min(MAX_LEVEL, Math.floor(xp / XP_PER_LEVEL));
+/**
+ * Courbe façon Albion : chaque niveau coûte ×1,35 du précédent (60, 81, 109, 148… 893).
+ * Niveau 10 ≈ 3 270 XP au lieu de 600 : les derniers niveaux demandent des jours de pratique.
+ */
+export const LEVEL_GROWTH = 1.35;
+export const xpForLevel = (l: number) => {
+  let t = 0;
+  for (let k = 0; k < l; k++) t += Math.round(XP_PER_LEVEL * LEVEL_GROWTH ** k);
+  return t;
+};
+const THRESHOLDS = Array.from({ length: MAX_LEVEL + 1 }, (_, l) => xpForLevel(l));
+export const levelOf = (xp: number) => {
+  let l = 0;
+  while (l < MAX_LEVEL && xp >= THRESHOLDS[l + 1]) l++;
+  return l;
+};
+/** Avancée dans le niveau en cours (0..1), pour les barres. */
+export const levelProgress = (xp: number) => {
+  const l = levelOf(xp);
+  return l >= MAX_LEVEL ? 1 : (xp - THRESHOLDS[l]) / (THRESHOLDS[l + 1] - THRESHOLDS[l]);
+};
+/**
+ * Une tâche trop facile pour son niveau rapporte peu (rang 1 : bois, pierre, baies, cerf ;
+ * rang 2 : fer, loup, araignée ; rang 3 : or, pillards). −12 % par niveau au-delà de 3 × rang, minimum 20 %.
+ */
+export const xpFactor = (level: number, rank = 1) => Math.max(0.2, 1 - 0.12 * Math.max(0, level - 3 * rank));
 
 export type BranchId = "harvest" | "survival" | "combat" | "build";
 export const BRANCHES: { id: BranchId; name: string }[] = [

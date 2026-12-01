@@ -8,8 +8,9 @@ import { bagIsEmpty, bagToString, Inventory, ITEM_LIST, type Slot } from "./item
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import { type ClassId, CLASSES } from "./classes";
 import { type Mods, nodeById } from "./classtree";
+import { ARMORS, type ArmorId, craftCost, craftMs, craftName, isGear, UNARMED, type WeaponId, WEAPONS } from "./gear";
 import { CLASS_GEAR, hasAffinity, JOB_SKILL, jobNode, type JobId, JOBS, PROGRESSION, SYNERGY, TOOLS as TOOLS_DATA } from "./jobs";
-import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS } from "./skills";
+import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS, xpFactor } from "./skills";
 import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
 import { HARVEST, isHarvestable, key, type ObjType, skillOfItem } from "./world";
 
@@ -32,10 +33,14 @@ export type Order =
   /** Réparer un rempart abîmé. */
   | { kind: "repair"; site: number; auto?: boolean }
   /** Travail d'atelier : entretenir un champ, cuisiner, forger, étudier, planter. */
-  | { kind: "work"; what: "tend" | "cook" | "smith" | "study" | "plant"; site: number; at?: Point; auto?: boolean };
+  | { kind: "work"; what: "tend" | "cook" | "smith" | "study" | "plant" | "saw" | "cut"; site: number; at?: Point; auto?: boolean };
 
 export interface VillagerSave {
   id?: number;
+  /** Ordres en attente (l'ordre en cours est remis en tête). */
+  queue?: Order[];
+  weapon?: WeaponId | null;
+  armor?: ArmorId | null;
   name: string;
   x: number;
   y: number;
@@ -148,6 +153,7 @@ export class Villager {
   raider = false;
   fleeing = false;
   private huntCd = 0;
+  private fleeCd = 0;
   private breachId: number | null = null;
   private abilityCd = 3000;
   /** Expérience par compétence. */
@@ -159,6 +165,9 @@ export class Villager {
   job: JobId | null = null;
   jobPerks: string[] = [];
   jobXp = 0;
+  /** Équipement porté (distribué par le village). */
+  weapon: WeaponId | null = null;
+  armor: ArmorId | null = null;
   /** Spécialité principale : la classe ou le métier (l'autre, s'il existe, est secondaire). */
   mainKind: "class" | "job" = "class";
   occupation: Occupation = "free";
@@ -233,10 +242,10 @@ export class Villager {
     return levelOf(this.jobXp);
   }
 
-  gainJobXp(n: number) {
+  gainJobXp(n: number, rank = 1) {
     if (!this.job || !this.recruited) return;
     const before = this.jobLevel();
-    this.jobXp += n * this.rate("job");
+    this.jobXp += n * this.rate("job") * xpFactor(before, rank) * this.mentorBonus("job");
     if (this.jobLevel() > before) this.colony.toast(`${this.name} : ${JOBS[this.job].name} niveau ${this.jobLevel()}`);
   }
 
@@ -350,11 +359,12 @@ export class Villager {
     this.inv.stackMul = this.has("carrier") ? 1.5 : 1;
   }
 
-  gainXp(s: SkillId, n: number) {
+  gainXp(s: SkillId, n: number, rank = 1) {
     if (!this.recruited) return;
-    if (this.job && JOB_SKILL[this.job] === s) this.gainJobXp(n);
+    if (this.job && JOB_SKILL[this.job] === s) this.gainJobXp(n, rank);
     if (s === "combat" && this.hasClass) n *= this.rate("class");
     const before = this.level(s);
+    n *= xpFactor(before, rank) * this.mentorBonus(s);
     const ptsBefore = this.skillPoints;
     this.xp[s] += n;
     const after = this.level(s);
@@ -362,6 +372,14 @@ export class Villager {
       const pts = this.skillPoints > ptsBefore ? " · +1 point de talent" : "";
       this.colony.toast(`${this.name} : ${SKILLS[s].name} niveau ${after}${pts}`);
     }
+  }
+
+  /** Apprentissage : +25 % d'XP si un villageois plus expérimenté pratique la même chose à moins de 6 cases. */
+  private mentorBonus(s: SkillId | "job") {
+    const mine = s === "job" ? this.jobLevel() : this.level(s);
+    const near = this.colony.villagers.some((v) => v !== this && v.recruited && !v.dead && v.z === this.z && Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) <= 6 &&
+      (s === "job" ? v.job === this.job && v.jobLevel() >= mine + 2 : v.level(s) >= mine + 2));
+    return near ? 1.25 : 1;
   }
 
   get canRecruit() {
@@ -393,6 +411,9 @@ export class Villager {
     v.jobPerks = s.jobPerks ?? [];
     v.job = s.job ?? null;
     v.jobXp = s.jobXp ?? 0;
+    v.weapon = s.weapon ?? null;
+    v.queue = (s.queue ?? []).filter((o) => o.kind !== "eat" && o.kind !== "sleep");
+    v.armor = s.armor ?? null;
     v.mainKind = s.mainKind ?? "class";
     // Anciennes classes devenues métiers
     const old = s.cls as string | undefined;
@@ -418,6 +439,9 @@ export class Villager {
       health: this.health,
       slots: this.inv.slots.map((s) => (s ? { ...s } : null)),
       id: this.id,
+      queue: [...(this.current && !("auto" in this.current && this.current.auto) ? [this.current] : []), ...this.queue].map((o) => ({ ...o })),
+      weapon: this.weapon,
+      armor: this.armor,
       dead: this.dead,
       respawnLeft: this.respawnLeft,
       z: this.z,
@@ -533,7 +557,7 @@ export class Villager {
       case "repair":
         return "Répare un rempart";
       case "work":
-        return { tend: "Entretient un champ", cook: "Cuisine", smith: "Forge un outil", study: "Étudie", plant: "Plante un arbre" }[o.what];
+        return { tend: "Entretient un champ", cook: "Cuisine", smith: "Forge", study: "Étudie", plant: "Plante un arbre", saw: "Scie des planches", cut: "Taille la pierre" }[o.what];
       case "talk":
         return o.what === "gift" ? "Va offrir un cadeau" : o.what === "recruit" ? "Va proposer de rejoindre le village" : "Va discuter";
     }
@@ -623,9 +647,30 @@ export class Villager {
     // Un loup au contact : il se défend (combat automatique, l'ordre en cours attend)
     this.useAbility(dt);
     // Sur un plateau, les tireurs voient et tirent plus loin
-    const baseRange = (this.klass.range ?? 1) + (this.cm.range ?? 0);
+    const wpn = this.weapon ? WEAPONS[this.weapon] : UNARMED;
+    const baseRange = wpn.range + (wpn.range > 1 ? (this.cls === "ranger" ? 1 : 0) + (this.cm.range ?? 0) : 0);
     const range = baseRange + (baseRange > 1 ? this.colony.layer(this.z).heightAt(this.tile) : 0);
     const foe = this.colony.wolfNear(this.tile, range, this.z) ?? this.colony.hostileNear(this.tile, range, this.z);
+    // Sans arme face à une bête : on fuit vers le feu (on ne tue pas un loup à mains nues)
+    this.fleeCd -= dt;
+    if (foe && !(foe instanceof Villager) && !this.weapon && this.recruited && foe.kind !== "deer") {
+      if (this.fleeCd <= 0) {
+        this.fleeCd = 4000;
+        const fire = this.colony.ownLights(this.tile)[0];
+        const to = this.z === 0 && fire ? { x: fire.x, y: fire.y + 1 } : this.campCenter();
+        if (Math.abs(to.x - this.tile.x) + Math.abs(to.y - this.tile.y) > 2) {
+          if (this.current && this.current.kind !== "move") this.queue.unshift(this.current);
+          this.current = null;
+          this.path = [];
+          this.action = null;
+          if (this.begin({ kind: "move", to, auto: true, z: 0 })) {
+            this.fighting = false;
+            if (Math.random() < 0.3) this.colony.toast(`${this.name} fuit : il lui faut une arme !`);
+          }
+        }
+      }
+      if (this.path.length > 0) return this.walk(dt);
+    }
     this.fighting = !!foe;
     if (foe) {
       this.fightCd -= dt * this.efficiency;
@@ -634,10 +679,10 @@ export class Villager {
         this.sprite.setFlipX(foe.tile.x < this.tile.x);
       }
       if (this.fightCd <= 0) {
-        this.fightCd = PUNCH_MS / (1 + (this.cm.atkSpeed ?? 0));
-        const dmg = PUNCH * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (this.colony.has("forge") ? 1.3 : 1) * (1 + (this.cm.dmg ?? 0));
+        this.fightCd = wpn.ms / (1 + (this.cm.atkSpeed ?? 0));
+        const dmg = wpn.dmg * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (1 + (this.cm.dmg ?? 0));
         if (baseRange > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile, z: this.z });
-        this.gainXp("combat", 2);
+        this.gainXp("combat", 2, foe instanceof Villager ? 3 : foe.kind === "deer" ? 1 : 2);
         if (foe instanceof Villager) foe.hurtBy(Math.round(dmg), this);
         else foe.hurt(Math.round(dmg), this);
       }
@@ -699,7 +744,7 @@ export class Villager {
         this.abilityCd = 5000 * (1 - Math.min(0.6, this.cm.abilityCd ?? 0));
         c.emit("fx", { kind: "fireball", from: this.tile, to: wolf.tile, z: this.z });
         wolf.hurt(Math.round(22 * this.skillMul("combat") * (1 + (this.cm.abilityPower ?? 0)) * (this.isSub("class") ? PROGRESSION.subAbility : 1)), this);
-        this.gainXp("combat", 4);
+        this.gainXp("combat", 4, 2);
         return;
       }
       case "cleric": {
@@ -749,7 +794,7 @@ export class Villager {
     const occ = this.occupation;
 
     if (occ === "guard") {
-      const wolf = c.wolves.find((w) => !w.dead && w.kind !== "deer" && w.z === this.z && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 12);
+ const wolf = this.weapon && c.wolves.find((w) => !w.dead && w.kind !== "deer" && w.z === this.z && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 12);
       if (wolf) return { kind: "attack", wolf: wolf.id, auto: true };
     }
     if (occ === "build" || occ === "free" || occ === "guard") {
@@ -766,7 +811,7 @@ export class Villager {
     if (occ === "farm") {
       const fields = c.buildings.filter((b) => b.type === "field" && b.built && b.owner === undefined && c.clock.minutes - (b.tendedAt ?? -1e9) > 60);
       const f = fields.sort((a, b) => Math.abs(a.x - this.tile.x) + Math.abs(a.y - this.tile.y) - (Math.abs(b.x - this.tile.x) + Math.abs(b.y - this.tile.y)))[0];
-      if (c.stock.items.food + c.stock.items.meal >= c.stock.cap() * 0.4) return null; // assez de réserves : on laisse de la place
+      if (c.stock.crowded("food")) return null; // assez de réserves : on laisse de la place
       return f && c.season() !== 3 ? { kind: "work", what: "tend", site: f.id, auto: true } : null;
     }
     if (occ === "cook") {
@@ -776,7 +821,7 @@ export class Villager {
     if (occ === "smith") {
       const f = mine("forge");
       const t = c.craftQueue[0];
-      return f && t && c.stock.has(TOOLS_DATA[t].cost) ? { kind: "work", what: "smith", site: f.id, auto: true } : null;
+      return f && t && c.stock.has(craftCost(t)) ? { kind: "work", what: "smith", site: f.id, auto: true } : null;
     }
     if (occ === "research") {
       const place = mine("library") ?? mine("hall");
@@ -794,19 +839,26 @@ export class Villager {
       return null;
     }
     if (occ === "hunt") {
-      if (night) return null;
+      if (night || !this.weapon) return null; // pas de chasse sans arme
       const deer = c.wolves.filter((w) => w.kind === "deer" && !w.dead && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 30);
       const d = deer.sort((a, b) => Math.abs(a.tile.x - this.tile.x) + Math.abs(a.tile.y - this.tile.y) - (Math.abs(b.tile.x - this.tile.x) + Math.abs(b.tile.y - this.tile.y)))[0];
       return d ? { kind: "attack", wolf: d.id, auto: true } : null;
     }
+    // Bûcheron à la scierie, mineur à la taillerie : 3 bruts → 1 concentré (prend 3 fois moins de place)
+    if ((occ === "wood" || occ === "stone") && !night) {
+      const raw = occ === "wood" ? "wood" : "stone";
+      const ws = mine(occ === "wood" ? "sawmill" : "quarry");
+      if (ws && c.stock.items[raw] >= 30 && (c.stock.crowded(raw) || c.stock.items[raw === "wood" ? "plank" : "block"] < 20)) {
+        return { kind: "work", what: raw === "wood" ? "saw" : "cut", site: ws.id, auto: true };
+      }
+    }
     if (c.stock.free() <= 0 && !night) return null; // entrepôts pleins : rien à récolter
 
     let type: ObjType | null = null;
-    // Pas plus de 40 % des entrepôts pour une seule ressource : il reste de la place pour la nourriture
-    const share = (i: "wood" | "stone") => c.stock.items[i] >= c.stock.cap() * 0.4;
-    if (occ === "wood") type = share("wood") ? null : "tree";
-    else if (occ === "stone") type = share("stone") ? null : "rock";
-    else if (occ === "food") type = c.stock.items.food + c.stock.items.meal >= c.stock.cap() * 0.4 ? null : "bush";
+    // Une catégorie ne déborde pas sur plus de 40 % des entrepôts ordinaires : il reste de la place pour le reste
+    if (occ === "wood") type = c.stock.crowded("wood") ? null : "tree";
+    else if (occ === "stone") type = c.stock.crowded("stone") ? null : "rock";
+    else if (occ === "food") type = c.stock.crowded("food") ? null : "bush";
     else if (occ === "free" || occ === "guard") {
       const s = c.stock.items;
       type = s.food < 10 ? "bush" : s.wood < 30 ? "tree" : s.stone < 15 ? "rock" : null;
@@ -1093,7 +1145,7 @@ export class Villager {
             if (isHarvestable(w.objectAt(o.at)) && this.inv.canAdd(h.item, h.n)) {
               this.inv.add(h.item, h.n);
               c.harvest(o.at, this.z);
-              this.gainXp(skill, 10);
+              this.gainXp(skill, 10, h.item === "gold" ? 3 : h.item === "iron" ? 2 : 1);
             }
           },
         };
@@ -1214,6 +1266,10 @@ export class Villager {
       case "attack": {
         const wf = c.wolf(o.wolf);
         if (!wf) return fail();
+        if (!this.weapon && wf.kind !== "deer") {
+          if (!o.auto) c.toast(`${this.name} n'a pas d'arme : impossible d'affronter cette bête`);
+          return fail();
+        }
         if (!go(adjacentTo(wf.tile.x, wf.tile.y))) return fail();
         // On recalcule régulièrement le chemin : le loup bouge
         this.path = this.path.slice(0, 3);
@@ -1303,16 +1359,27 @@ export class Villager {
         } else if (o.what === "smith") {
           const t = c.craftQueue[0];
           if (!t) return fail();
-          ms = TOOLS_DATA[t].workMs / (1 + (this.cm.smith ?? 0));
+          ms = craftMs(t) / (1 + (this.cm.smith ?? 0));
           run = () => {
-            const cost = TOOLS_DATA[t].cost;
+            const cost = craftCost(t);
             if (c.craftQueue[0] !== t || !c.stock.has(cost)) return;
             c.stock.take(cost);
             if (cost.iron && bonus()) c.stock.add({ iron: 1 }); // talent : économise du fer
-            c.tools[t]++;
             c.craftQueue.shift();
-            c.toast(`Outil fabriqué : ${TOOLS_DATA[t].name}`);
+            if (isGear(t)) c.addGear(t);
+            else c.tools[t]++;
+            c.toast(`Forgé : ${craftName(t)}`);
             xpJob("smith", 20);
+          };
+        } else if (o.what === "saw" || o.what === "cut") {
+          const raw = o.what === "saw" ? "wood" : "stone";
+          const out = o.what === "saw" ? "plank" : "block";
+          ms = 3500 / (1 + (this.cm[raw] ?? 0));
+          run = () => {
+            if (c.stock.items[raw] < 3) return;
+            c.stock.take({ [raw]: 3 });
+            c.stock.add({ [out]: 1 + bonus() });
+            this.gainXp(raw, 6);
           };
         } else if (o.what === "study") {
           if (!c.research) return fail();
@@ -1354,6 +1421,10 @@ export class Villager {
 
       case "raid": {
         const den = c.den(o.den);
+        if (!this.weapon) {
+          c.toast(`${this.name} n'a pas d'arme : une tanière ne se détruit pas à mains nues`);
+          return fail();
+        }
         if (!den) return fail();
         if (!go(adjacentTo(den.x, den.y))) return fail();
         this.action = {
@@ -1363,7 +1434,7 @@ export class Villager {
           run: () => {
             if (c.den(o.den)) {
               c.destroyDen(o.den);
-              this.gainXp("combat", 40);
+              this.gainXp("combat", 40, 2);
             }
           },
         };
@@ -1484,7 +1555,7 @@ export class Villager {
         target = v;
       }
     }
-    const range = this.klass.range ?? 1;
+    const range = this.weapon ? WEAPONS[this.weapon].range : 1;
     if (target && bd <= range) {
       this.path = [];
       this.fightCd -= dt;
@@ -1492,7 +1563,7 @@ export class Villager {
       if (this.fightCd <= 0) {
         this.fightCd = PUNCH_MS * 1.2;
         if (range > 1) c.emit("fx", { kind: "arrow", from: this.tile, to: target.tile, z: this.z });
-        target.hurt(Math.round(PUNCH * 0.8 * (this.klass.damage ?? 1)), "combat", this.name);
+        target.hurt(Math.round((this.weapon ? WEAPONS[this.weapon].dmg : PUNCH * 0.5) * 0.9 * (this.klass.damage ?? 1)), "combat", this.name);
       }
       return;
     }
@@ -1559,7 +1630,7 @@ export class Villager {
 
   hurt(n: number, cause: "faim" | "loup" | "araignée" | "combat", by?: string) {
     if (this.dead) return;
-    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (this.colony.has("forge") ? 0.85 : 1) * (1 - Math.min(0.6, this.cm.armor ?? 0));
+    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (1 - (this.armor ? ARMORS[this.armor].armor : 0)) * (1 - Math.min(0.6, this.cm.armor ?? 0));
     this.health = Math.max(0, this.health - n * armor);
     if (this.sleeping && this.bed === null) {
       this.wake();

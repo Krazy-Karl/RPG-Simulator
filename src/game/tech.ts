@@ -21,7 +21,7 @@ export const TECHS: Record<TechId, Tech> = {
   medicine: { name: "Médecine", desc: "Soins +50 %, les morts reviennent plus vite", tier: 1, cost: { food: 15, wood: 10 }, hours: 5 },
   granary: { name: "Grenier", desc: "Débloque le Grand entrepôt (+400)", tier: 2, cost: { wood: 40, stone: 20 }, hours: 6 },
   watchtower: { name: "Tour de guet", desc: "Débloque la Tour (tire sur les loups)", tier: 2, cost: { wood: 40, stone: 30, iron: 5 }, hours: 6, requires: "palisade" },
-  forge: { name: "Forge", desc: "Dégâts +30 %, dégâts reçus −15 %", tier: 2, cost: { stone: 50, wood: 20, iron: 10 }, hours: 6, requires: "iron_tools" },
+  forge: { name: "Forge", desc: "Armes et armures en fer (épée, hache de guerre, mailles, plates)", tier: 2, cost: { stone: 50, wood: 20, iron: 10 }, hours: 6, requires: "iron_tools" },
   masonry: { name: "Maçonnerie", desc: "Débloque la Maison en pierre (compte pour 2 maisons)", tier: 2, cost: { stone: 40 }, hours: 6 },
 };
 export const TECH_LIST = Object.keys(TECHS) as TechId[];

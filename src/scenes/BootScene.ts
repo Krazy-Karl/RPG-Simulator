@@ -459,6 +459,27 @@ export class BootScene extends Phaser.Scene {
       "................",
       "................",
     ], { o: "#3e2d3c", W: "#6b4423", w: "#a87645", y: "#e9c46a" });
+    // Entrepôts spécialisés
+    this.pixelArt("b-woodpile", [
+      "................", "................", "..o..........o..", "..o..........o..", ".oooooooooooooo.",
+      ".oWwWowWwoWwWwo.", ".oWcWowcWoWcWwo.", ".oooooooooooooo.", "..oWwWwoWwWwWo..", "..oWcWwoWcWwWo..",
+      "..oooooooooooo..", ".oWwWowWwoWwWwo.", ".oWcWowcWoWcWwo.", ".oooooooooooooo.", "..o..........o..", "................",
+    ], { o: "#3e2d3c", W: "#8b5a2b", w: "#a87645", c: "#e0b47a" });
+    this.pixelArt("b-stoneyard", [
+      "................", "................", "................", "......ooo.......", ".....oSSso......",
+      "....oSSSSsoooo..", "...ooSSsssoSSso.", "..oSSoossooSSSso", "..oSSSsoooSSssso", ".oSSSSssoSSSssso.",
+      ".oSSSsssoSSsssso", ".ooooooooooooooo", ".oPPPPPPPPPPPPPo", ".ooooooooooooooo", "................", "................",
+    ], { o: "#3e2d3c", S: "#b9bec4", s: "#8a9097", P: "#6b4423" });
+    this.pixelArt("b-granary", [
+      "................", ".......oo.......", "......oRRo......", ".....oRRRRo.....", "....oRRRRRRo....",
+      "...oRRRRRRRRo...", "..oooooooooooo..", "..oWWWWWWWWWWo..", "..oWyWWWWWWyWo..", "..oWWWooooWWWo..",
+      "..oWWWoddoWWWo..", "..oWyWoddoWyWo..", "..oWWWoddoWWWo..", "..oooooooooooo..", "................", "................",
+    ], { o: "#3e2d3c", R: "#b5533c", W: "#d9b57a", y: "#f2c84b", d: "#6b4423" });
+    this.pixelArt("b-vault", [
+      "................", "................", "................", "...oooooooooo...", "..oWWWWWWWWWWo..",
+      "..oIIIIIIIIIIo..", "..oWWWWWWWWWWo..", "..oooooYYooooo..", "..oWWWWYYWWWWo..", "..oIIIIIIIIIIo..",
+      "..oWWWWWWWWWWo..", "..oWWWWWWWWWWo..", "..oooooooooooo..", "................", "................", "................",
+    ], { o: "#3e2d3c", W: "#8b5a2b", I: "#9aa3ad", Y: "#f2c84b" });
     this.fromSheet("b-bigstock", "dungeon", [[90]]);
     this.fromSheet("b-tower", "dungeon", [[6], [18]], TILE, (ctx, k) => {
       ctx.fillStyle = "#c0392b"; // fanion
@@ -490,6 +511,16 @@ export class BootScene extends Phaser.Scene {
       "..oooooooooooo..", "..oYYYyYYYYyYo..", ".ooooooooooooooo", ".oBBBBBBBBBBBBo.", "..oBBBBBBBBBBo..",
       "...oBBBBBBBBo...", "....oooooooo....", "................", "................", "................", "................",
     ], { o: "#3e2d3c", Y: "#f2c84b", y: "#c0392b", B: "#8b5a2b" }, 1, 16);
+    this.pixelArt("icon-plank", [
+      "................", "................", "................", "................", "..oooooooooooo..",
+      ".oWwwwwwwwwwwWo.", ".oooooooooooooo.", ".oWwwwwwwwwwwWo.", ".oooooooooooooo.", ".oWwwwwwwwwwwWo.",
+      ".oooooooooooooo.", "................", "................", "................", "................", "................",
+    ], { o: "#3e2d3c", W: "#8b5a2b", w: "#c9955c" }, 1, 16);
+    this.pixelArt("icon-block", [
+      "................", "................", "................", "...oooooooooo...", "..oSSSSSSSSSSo..",
+      "..oSssssssssSo..", "..oSssssssssSo..", "..oSssssssssSo..", "..oSssssssssSo..", "..oSSSSSSSSSSo..",
+      "...oooooooooo...", "................", "................", "................", "................", "................",
+    ], { o: "#3e2d3c", S: "#d5d9de", s: "#a9afb6" }, 1, 16);
     this.pixelArt("icon-hide", [
       "................", "................", "...oo......oo...", "..oHHoooooooHHo.", "..oHHHHHHHHHHHo.",
       "...oHHhHHHhHHo..", "...oHHHHHHHHHo..", "...oHhHHHHHhHo..", "...oHHHHHHHHHo..", "..oHHHHHHHHHHHo.",

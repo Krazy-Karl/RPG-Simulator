@@ -227,6 +227,7 @@ export class GameScene extends Phaser.Scene {
     for (const d of this.colony.dens) this.addDenSprite(d);
     this.ring = this.add.ellipse(0, 0, 24, 9, 0xffe066, 0.55).setDepth(1);
     for (const v of this.colony.villagers) this.addVillager(v);
+    for (const w of this.colony.wolves) w.attach(this);
 
     this.moveMarker = this.add.rectangle(0, 0, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffffff, 0.9).setDepth(500).setVisible(false);
     this.zoneBox = this.add.rectangle(0, 0, TILE, TILE, 0xffe066, 0.22).setOrigin(0).setStrokeStyle(2, 0xffe066, 1).setDepth(600).setVisible(false);

@@ -22,13 +22,13 @@ export interface GameClass {
 export const CLASSES: Record<ClassId, GameClass> = {
   warrior: {
     name: "Guerrier", symbol: "⚔", desc: "Robuste, frappe fort, attire les loups sur lui",
-    ability: "Rempart", abilityDesc: "150 PV, +30 % de dégâts ; les loups le visent en priorité",
-    maxHealth: 150, damage: 1.3,
+    ability: "Rempart", abilityDesc: "125 PV, +25 % de dégâts avec une arme ; les loups le visent en priorité",
+    maxHealth: 125, damage: 1.25,
   },
   ranger: {
     name: "Rôdeur", symbol: "➶", desc: "Archer agile qui attaque à distance",
-    ability: "Tir à l'arc", abilityDesc: "Frappe les loups jusqu'à 3 cases, se déplace 15 % plus vite, +1 viande",
-    move: 1.15, range: 3, damage: 0.9,
+    ability: "Tir à l'arc", abilityDesc: "+1 portée avec un arc, se déplace 15 % plus vite, +1 viande",
+    move: 1.15, damage: 1,
   },
   mage: {
     name: "Mage", symbol: "✦", desc: "Lance des boules de feu et éclaire la nuit",

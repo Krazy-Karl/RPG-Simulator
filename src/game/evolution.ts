@@ -95,6 +95,7 @@ export class Evolution {
       if (v.hamletId === null || v.recruited) continue;
       const skills = ["wood", "stone", "food", "build", "combat"] as const;
       if (Math.random() < 0.25) v.xp[skills[Math.floor(Math.random() * skills.length)]] += 4 + Math.floor(Math.random() * 7);
+      if (v.job && Math.random() < 0.2) v.jobXp += 6; // ils pratiquent aussi leur métier
     }
   }
 
