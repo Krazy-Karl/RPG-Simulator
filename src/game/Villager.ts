@@ -876,6 +876,11 @@ export class Villager {
     else if (occ === "free" || occ === "guard") {
       const s = c.stock.items;
       type = s.food < 10 ? "bush" : s.wood < 30 ? "tree" : s.stone < 15 ? "rock" : null;
+      // Besoins de base couverts : on complète la ressource la plus basse, tant qu'il reste de la place
+      if (!type && occ === "free") {
+        const opts = (["wood", "stone"] as const).filter((i) => !c.stock.crowded(i)).sort((a, b) => s[a] - s[b]);
+        type = opts[0] === "wood" ? "tree" : opts[0] === "stone" ? "rock" : null;
+      }
     }
     if (!type) return null;
     // Rien à moins de 18 cases : le jour, on pousse jusqu'à 32 avant de se rabattre ailleurs.

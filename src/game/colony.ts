@@ -342,7 +342,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       v.weapon = null;
       v.armor = null;
     }
-    const prio = (v: Villager) => (v.occupation === "guard" ? 0 : v.hasClass && v.cls !== "mage" && v.cls !== "cleric" ? 1 : v.occupation === "hunt" ? 2 : 3) - (v.cls === "commoner" ? 0 : 0.1);
+    const fighter = (v: Villager) => v.hasClass && v.cls !== "mage" && v.cls !== "cleric";
+    const prio = (v: Villager) => (v.occupation === "guard" ? 0 : fighter(v) && v.mainKind === "class" ? 1 : fighter(v) ? 1.5 : v.occupation === "hunt" ? 2 : 3);
     const pickWeapon = (v: Villager) => {
       const owned = (Object.keys(WEAPONS) as WeaponId[]).filter((w) => this.armory[w] > 0);
       if (!owned.length) return null;
@@ -580,7 +581,8 @@ export class Colony extends Phaser.Events.EventEmitter {
     const food = Math.ceil(this.stock.items.food * share * 0.05);
     const meal = Math.floor(this.stock.items.meal * share * 0.02);
     this.stock.take({ food, meal });
-    if (food + meal > 0) this.toast(`${food + meal} nourriture ont pourri hors du grenier`);
+    const n = food + meal;
+    if (n > 0) this.toast(`${n} nourriture ${n > 1 ? "ont" : "a"} pourri hors du grenier`);
   }
 
   /** Une fois par jour : la rancune s'estompe, et les raids se préparent. */
@@ -1072,6 +1074,7 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   startResearch(id: TechId): string {
     const t = TECHS[id];
+    if (!t) return `Technologie inconnue : ${id}`;
     if (!this.hall()?.built) return "Il faut un hôtel de ville terminé";
     if (this.research) return `Recherche déjà en cours : ${TECHS[this.research.id].name}`;
     const st = this.techState(id);

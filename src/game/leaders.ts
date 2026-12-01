@@ -3,7 +3,7 @@
  * pour que le village évolue (pas seulement qu'il survive) sans micro-gestion.
  */
 import type { Colony } from "./colony";
-import { BLUEPRINTS, type BuildingType } from "./buildings";
+import { BLUEPRINTS, type BuildingType, WORKSHOPS } from "./buildings";
 import { adjacentTo, findPath } from "./pathfinding";
 import { TECH_LIST, TECHS } from "./tech";
 import { JOBS } from "./jobs";
@@ -86,6 +86,13 @@ export class Council {
     if (c.stock.free() < c.stock.cap() * 0.15) want.push("stock");
     const fields = c.buildings.filter((b) => b.type === "field" && b.owner === undefined).length;
     if (c.has("agriculture") && fields < Math.ceil(team / 3)) want.push("field");
+    // Faire évoluer le village, pas seulement survivre : accueillir, miner, équiper, défendre
+    const own = (t: BuildingType) => c.buildings.some((b) => b.type === t && b.owner === undefined);
+    if (c.teamCap() > team && c.houses() < c.teamCap()) want.push(c.has("masonry") ? "stonehouse" : "hut");
+    if (!own("mine")) want.push("mine");
+    for (const ws of WORKSHOPS) if (!own(ws)) want.push(ws); // canBuild filtre : il faut le spécialiste
+    if (c.has("watchtower") && c.buildings.filter((b) => b.type === "tower" && b.owner === undefined).length < 2) want.push("tower");
+    if (c.has("granary") && !own("bigstock")) want.push("bigstock");
     for (const type of want) {
       if (!c.canBuild(type).ok || !c.stock.has(BLUEPRINTS[type].cost)) continue;
       const spot = this.findSpot(type);
@@ -155,7 +162,8 @@ export class Council {
     // Au moins un garde armé pour 4 villageois
     const guards = team.filter((x) => x.occupation === "guard").length;
     if (guards < Math.floor(team.length / 4)) {
-      const pick = team.filter((x) => x.weapon && x.occupation !== "guard" && x !== c.villagers[0] && (x.hasClass || x.occupation === "free")).sort((a, b) => b.level("combat") - a.level("combat"))[0];
+      // Seulement parmi les « Libres » : on ne défait pas les choix du joueur
+      const pick = team.filter((x) => x.weapon && x.occupation === "free" && x !== c.villagers[0]).sort((a, b) => b.level("combat") - a.level("combat"))[0];
       if (pick) {
         pick.occupation = "guard";
         c.toast(`${v.name} (Capitaine) nomme ${pick.name} garde`);

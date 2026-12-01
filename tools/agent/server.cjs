@@ -31,7 +31,7 @@ const HELP = {
   cancel: '{action:"cancel", site}  annuler un chantier / un étage',
   floor: '{action:"floor", site}  lancer un étage',
   furniture: '{action:"furniture", site, slot, item}  meuble (bed|chest|table|chair|fireplace)',
-  occupation: '{action:"occupation", id, occ}  wait|free|wood|stone|food|build|guard|farm|hunt|cook|smith|research|grow',
+  occupation: '{action:"occupation", id, occ}  wait|free|wood|stone|food|build|guard|farm|hunt|cook|smith|research|grow|explore',
   talk: '{action:"talk", id, npc, what}  what = chat|gift|recruit',
   fight: '{action:"fight", id, npc}  attaquer un PNJ',
   attack: '{action:"attack", id, beast}  attaquer un loup/araignée/cerf',
