@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { MAP_H, MAP_SIZES, MAP_W, type MapSize, setMapSize, TILE } from "../config";
+import { DPR, MAP_H, MAP_SIZES, MAP_W, type MapSize, setMapSize, TILE } from "../config";
 import { BLUEPRINTS, type Building, type BuildingType, buildingTexture, floorCost, type FurnitureId, remaining } from "../game/buildings";
 import { CLASSES, type ClassId } from "../game/classes";
 import { type JobId, JOBS } from "../game/jobs";
@@ -423,7 +423,7 @@ export class GameScene extends Phaser.Scene {
   private addVillager(v: Villager) {
     v.attach(this);
     const label = this.add
-      .text(0, 0, v.name, { fontFamily: "system-ui, sans-serif", fontSize: "10px", color: "#ffffff", stroke: "#000000", strokeThickness: 3 })
+      .text(0, 0, v.name, { fontFamily: "system-ui, sans-serif", fontSize: "10px", color: "#ffffff", stroke: "#000000", strokeThickness: 3, resolution: DPR })
       .setOrigin(0.5, 1)
       .setResolution(3)
       .setDepth(700);
@@ -476,7 +476,7 @@ export class GameScene extends Phaser.Scene {
       });
     } else {
       const t = this.add
-        .text(to.x, to.y - 10, e.kind === "heal" ? "+" : "❦", { fontFamily: "system-ui, sans-serif", fontSize: "14px", color: e.kind === "heal" ? "#7dff8a" : "#b6f08a", stroke: "#000", strokeThickness: 3 })
+        .text(to.x, to.y - 10, e.kind === "heal" ? "+" : "❦", { fontFamily: "system-ui, sans-serif", fontSize: "14px", color: e.kind === "heal" ? "#7dff8a" : "#b6f08a", stroke: "#000", strokeThickness: 3, resolution: DPR * 2 })
         .setOrigin(0.5)
         .setResolution(3)
         .setDepth(800);
@@ -620,7 +620,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Zoom minimal effectif : jamais plus petit que ce qu'il faut pour que la carte remplisse l'écran. */
   zoomMin() {
-    return Math.max(ZOOM_MIN, this.scale.width / (MAP_W * TILE), this.scale.height / (MAP_H * TILE));
+    return Math.max(ZOOM_MIN, this.scale.width / DPR / (MAP_W * TILE), this.scale.height / DPR / (MAP_H * TILE));
   }
 
   /** Zoom de départ : ~10 tuiles en hauteur, ou le dernier zoom choisi. */
@@ -632,7 +632,7 @@ export class GameScene extends Phaser.Scene {
       } catch {
         /* rien */
       }
-      this.zoom = saved || Math.max(1, Math.round(this.scale.height / (TILE * 10)));
+      this.zoom = saved || Math.max(1, Math.round(this.scale.height / DPR / (TILE * 10)));
     }
     this.setZoom(this.zoom, false);
   }
@@ -642,7 +642,7 @@ export class GameScene extends Phaser.Scene {
     const min = this.zoomMin();
     const clamped = Phaser.Math.Clamp(z, min, ZOOM_MAX);
     this.zoom = clamped;
-    this.cameras.main.setZoom(clamped);
+    this.cameras.main.setZoom(clamped * DPR); // zoom « joueur » × densité de l'écran
     if (remember) {
       try {
         localStorage.setItem(ZOOM_KEY, String(clamped));
@@ -1073,7 +1073,7 @@ export class GameScene extends Phaser.Scene {
       sp.setVisible(v.z === this.viewZ && !v.sheltered && (v.recruited || v.z !== 0 || fog.isVisible(v.tile)));
       sp.setDepth(sp.y / TILE + 0.5);
       const label = this.labels.get(v.id);
-      const zoom = this.cameras.main.zoom;
+      const zoom = this.cameras.main.zoom / DPR; // en pixels CSS : les noms gardent leur taille à l'écran
       label?.setPosition(sp.x, sp.y - 15).setVisible(sp.visible).setText(`${v.mainSymbol} ${v.name}`);
       label?.setColor(v.recruited ? "#ffffff" : this.colony.isHostile(v) ? "#ff6b5a" : "#ffe08a");
       // Les noms gardent la même taille à l'écran, quel que soit le zoom

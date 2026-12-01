@@ -23,7 +23,36 @@
   </head>
   <body>
     <div id="game"></div>
-    <div id="rotate">Tourne ton téléphone en mode paysage 📱↺</div>
+    <div id="rotate">Touche l'écran pour jouer en plein écran paysage 📱↺<br /><small>(ou tourne ton téléphone)</small></div>
+    <script>
+      // Plein écran + orientation paysage verrouillée au premier toucher (Android/Chrome).
+      // Sur iPhone, le verrouillage n'existe pas : il faut tourner le téléphone (ou installer l'appli).
+      (function () {
+        var done = false;
+        function landscape() {
+          if (done) return;
+          done = true;
+          var el = document.documentElement;
+          var fs = el.requestFullscreen ? el.requestFullscreen({ navigationUI: "hide" }) : null;
+          var lock = function () {
+            if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function () {});
+          };
+          if (fs && fs.then) fs.then(lock).catch(lock);
+          else lock();
+        }
+        var standalone = window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+        if (!standalone && matchMedia("(pointer: coarse)").matches) {
+          window.addEventListener("pointerup", landscape, { once: true });
+        }
+        // Sortie du plein écran : on le reproposera au prochain toucher
+        document.addEventListener("fullscreenchange", function () {
+          if (!document.fullscreenElement) {
+            done = false;
+            window.addEventListener("pointerup", landscape, { once: true });
+          }
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

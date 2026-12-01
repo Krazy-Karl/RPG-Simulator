@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { TILE } from "../config";
+import { DPR, TILE } from "../config";
 import { BLUEPRINTS, bedsOf, WORKSHOPS, type BuildingType, buildingName, canAddFloor, comfortOf, floorCost, floorsOf, FURNITURE, FURNITURE_LIST, furnitureOf, isHouse, maxHp, remaining, repairCost, slotsPerFloor } from "../game/buildings";
 import { relationColor, relationLabel } from "../game/factions";
 import { CLASSES, evolutionName } from "../game/classes";
@@ -134,7 +134,13 @@ export class UIScene extends Phaser.Scene {
     super("ui");
   }
 
+  /** Taille de l'écran en pixels CSS (la caméra est zoomée ×DPR). */
+  private view() {
+    return { W: this.scale.width / DPR, H: this.scale.height / DPR };
+  }
+
   create() {
+    this.cameras.main.setZoom(DPR).setOrigin(0, 0);
     this.gs = this.scene.get("game") as GameScene;
     this.colony = this.gs.colony;
     Object.assign(this, {
@@ -147,7 +153,7 @@ export class UIScene extends Phaser.Scene {
       this.hudVisible = true;
     }
 
-    this.night = this.add.renderTexture(0, 0, this.scale.width, this.scale.height).setOrigin(0).setDepth(0);
+    this.night = this.add.renderTexture(0, 0, this.view().W, this.view().H).setOrigin(0).setDepth(0);
     this.brush = this.make.image({ key: "light", add: false });
 
     this.createHud();
@@ -194,7 +200,7 @@ export class UIScene extends Phaser.Scene {
   // ---------- Briques ----------
 
   private text(x: number, y: number, s: string, size = 13, color = COL.text): Text {
-    return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color }).setDepth(21);
+    return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color, resolution: DPR }).setDepth(21);
   }
 
   private panel(w: number, h: number, alpha = 0.9): Rect {
@@ -226,7 +232,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   private fit(box: Box) {
-    const { width: W, height: H } = this.scale;
+    const { W, H } = this.view();
     const sc = Math.min(1, (W - 16) / box.width, (H - 16) / box.height);
     box.setScale(sc).setPosition((W - box.width * sc) / 2, (H - box.height * sc) / 2);
   }
@@ -870,7 +876,7 @@ export class UIScene extends Phaser.Scene {
       this.button("✕", close, 12, Math.max(w, x + 6) - 34, 6),
     ];
     const box = this.add.container(0, 0, items).setDepth(65).setSize(Math.max(w, x + 6), h);
-    const { width: W, height: H } = this.scale;
+    const { W, H } = this.view();
     const sc = Math.min(1, (W - 16) / box.width);
     box.setScale(sc).setPosition((W - box.width * sc) / 2, H - h * sc - 64);
     this.bldPanel = box;
@@ -956,7 +962,7 @@ export class UIScene extends Phaser.Scene {
     this.confirmFight = false;
     this.npcFight.setText("Attaquer").setBackgroundColor(COL.btn);
     this.openModal(this.npcPanel);
-    const { width: W, height: H } = this.scale;
+    const { W, H } = this.view();
     const sc = this.npcPanel.scale;
     this.npcPanel.setPosition(Math.max(8, W - this.npcPanel.width * sc - 8), Math.max(44, (H - this.npcPanel.height * sc) / 2));
   }
@@ -1126,7 +1132,7 @@ export class UIScene extends Phaser.Scene {
   // ---------- Mise en page ----------
 
   private layout() {
-    const { width: W, height: H } = this.scale;
+    const { W, H } = this.view();
     this.night.resize(W, H);
     this.clockText.setPosition(W / 2, 8);
     let right = W - 8;
@@ -1229,7 +1235,7 @@ export class UIScene extends Phaser.Scene {
     }
     // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre
     const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox;
-    this.toastText.setY(modalOpen ? this.scale.height - 30 : this.placeBar.visible ? 92 : 44);
+    this.toastText.setY(modalOpen ? this.view().H - 30 : this.placeBar.visible ? 92 : 44);
 
     this.drawNight();
   }
@@ -1259,9 +1265,10 @@ export class UIScene extends Phaser.Scene {
       ...this.colony.mageLights().map((m) => ({ x: m.tile.x, y: m.tile.y, r: 3.5 })),
     ];
     for (const s of sources) {
-      const r = s.r * TILE * cam.zoom;
+      const z = cam.zoom / DPR; // l'interface est en pixels CSS
+      const r = s.r * TILE * z;
       this.brush.setScale((r * 2) / 256);
-      this.night.erase(this.brush, ((s.x + 0.5) * TILE - cam.worldView.x) * cam.zoom, ((s.y + 0.5) * TILE - cam.worldView.y) * cam.zoom);
+      this.night.erase(this.brush, ((s.x + 0.5) * TILE - cam.worldView.x) * z, ((s.y + 0.5) * TILE - cam.worldView.y) * z);
     }
   }
 }

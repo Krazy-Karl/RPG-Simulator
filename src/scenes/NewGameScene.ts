@@ -1,4 +1,4 @@
-import { MAP_SIZES, type MapSize } from "../config";
+import { DPR, MAP_SIZES, type MapSize } from "../config";
 import Phaser from "phaser";
 import { CLASS_LIST, CLASSES, type ClassId, EVOLUTIONS } from "../game/classes";
 import { hasAffinity, JOB_LIST, type JobId, JOBS } from "../game/jobs";
@@ -22,7 +22,7 @@ export class NewGameScene extends Phaser.Scene {
   }
 
   private text(x: number, y: number, s: string, size = 13, color = COL.text) {
-    return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color });
+    return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color, resolution: DPR });
   }
 
   private chip(x: number, y: number, w: number, h: number, title: string, sub: string, on: boolean, star: boolean, onTap: () => void) {
@@ -33,7 +33,13 @@ export class NewGameScene extends Phaser.Scene {
     return items;
   }
 
+  /** Taille de l'écran en pixels CSS (la caméra est zoomée ×DPR). */
+  private view() {
+    return { W: this.scale.width / DPR, H: this.scale.height / DPR };
+  }
+
   create() {
+    this.cameras.main.setZoom(DPR).setOrigin(0, 0);
     this.cameras.main.setBackgroundColor(COL.bg);
     this.draw();
     this.scale.on("resize", this.layout, this);
@@ -120,8 +126,8 @@ export class NewGameScene extends Phaser.Scene {
     if (!this.root) return;
     const W = 820;
     const H = 360;
-    const sc = Math.min(1.4, (this.scale.width - 16) / W, (this.scale.height - 16) / H);
-    this.root.setScale(sc).setPosition((this.scale.width - W * sc) / 2, (this.scale.height - H * sc) / 2);
+    const sc = Math.min(1.4, (this.view().W - 16) / W, (this.view().H - 16) / H);
+    this.root.setScale(sc).setPosition((this.view().W - W * sc) / 2, (this.view().H - H * sc) / 2);
   }
 
   private start() {

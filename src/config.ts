@@ -1,4 +1,9 @@
 export const TILE = 32;
+/**
+ * Densité de pixels de l'écran : on dessine en vraie résolution (texte net sur téléphone).
+ * Plafonnée à 2 pour garder de la fluidité.
+ */
+export const DPR = Math.min(2, Math.max(1, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1));
 /** Taille de la carte (choisie à la création ; liaison « vivante » : à fixer avant de créer la colonie). */
 export let MAP_W = 80;
 export let MAP_H = 60;
