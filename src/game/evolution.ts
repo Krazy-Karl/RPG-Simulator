@@ -114,7 +114,7 @@ export class Evolution {
       if (c.hamlets.some((h) => dist(h, p) < 18) || c.dens.some((d) => dist(d, p) < 8)) continue;
       let water = 0;
       for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) if (w.terrain[p.y + j]?.[p.x + i] === "water") water++;
-      if (water > 6) continue;
+      if (water > 6 || !c.reachableFromCamp(p)) continue; // pas de hameau dans une poche inaccessible
       const h: Hamlet = { id: c.newId(), name, x: p.x, y: p.y, pop: 1, wealth: 0, built: 0, rel: Math.round((Math.random() - 0.5) * 20), memory: [] };
       c.hamlets.push(h);
       const fire = c.addBuilding("campfire", p.x, p.y, true);
@@ -184,6 +184,7 @@ export class Evolution {
         const p = { x: Math.floor(Math.random() * w.terrain[0].length), y: Math.floor(Math.random() * w.terrain.length) };
         if (!w.isWalkable(p) || w.terrain[p.y][p.x] === "sand" || c.inLight(p) || c.occupied(p)) continue;
         if (dist(p, w.spawn) < 20 || c.hamlets.some((h) => dist(h, p) < 10) || c.dens.some((d) => dist(d, p) < 8)) continue;
+        if (!c.reachableFromCamp(p)) continue; // une tanière doit pouvoir être attaquée
         c.addDen(p);
         c.toast(`Une tanière de loups est apparue ${this.direction(p)}`);
         break;

@@ -804,6 +804,10 @@ export class Villager {
  const wolf = this.weapon && this.health >= this.maxHealth * 0.5 && c.wolves.find((w) => !w.dead && w.kind !== "deer" && w.z === this.z && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 12);
       if (wolf) return { kind: "attack", wolf: wolf.id, auto: true };
     }
+    if (occ === "guard") {
+      const foe = c.hostileNear(camp, 12, 0);
+      if (foe) return { kind: "fight", target: foe.id }; // les pillards d'abord
+    }
     if (occ === "build" || occ === "free" || occ === "guard") {
       const site = this.pickSite();
       if (site) return { kind: "build", site: site.id, auto: true };
@@ -899,7 +903,7 @@ export class Villager {
     if (!type) return null;
     // Rien à moins de 18 cases : le jour, on pousse jusqu'à 32 avant de se rabattre ailleurs.
     const target = this.findTarget(type, camp, night) ?? (night ? null : this.findTarget(type, camp, night, 0, 32));
-    if (!target && type === "rock") {
+    if (!target && type === "rock" && !night) {
       // Plus de rochers : le mineur descend à la mine (filons, puis galeries), sinon il creuse la montagne
       for (const e of c.entrances()) {
         const ore = this.findTarget("iron", e, false, 1) ?? this.findTarget("gold", e, false, 1);
@@ -1460,8 +1464,10 @@ export class Villager {
           return fail();
         }
         if (!den) return fail();
-        if (!go(adjacentTo(den.x, den.y))) return fail();
-        c.denDefend(den);
+        if (!go(adjacentTo(den.x, den.y))) {
+          c.toast(`${this.name} ne trouve pas de chemin jusqu'à la tanière`);
+          return fail();
+        }
         this.action = {
           ms: 6000,
           left: 6000,

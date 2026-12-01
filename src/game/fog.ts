@@ -45,7 +45,7 @@ export class Fog {
 
   /** Portée de vue d'un villageois : 4 cases, +2 pour un éclaireur ou un rôdeur, +1 sur un plateau. */
   sight(v: { occupation: string; cls: string; tile: Point }) {
-    return 4 + (v.occupation === "explore" ? 2 : 0) + (v.cls === "ranger" ? 2 : 0) + this.c.world.heightAt(v.tile);
+    return 4 + (v.occupation === "explore" ? 1 : 0) + (v.cls === "ranger" ? 2 : 0) + this.c.world.heightAt(v.tile);
   }
 
   update(dt: number) {

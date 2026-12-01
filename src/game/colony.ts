@@ -3,7 +3,7 @@ import { MAP_H, MAP_W, type MapSize } from "../config";
 import { BLUEPRINTS, bedsOf, type Building, type BuildingType, canAddFloor, countFurniture, floorCost, floorsOf, FURNITURE, type FurnitureId, furnitureOf, isHouse, remaining } from "./buildings";
 import { GameClock } from "./clock";
 import { type Bag, bagIsEmpty, bagToString, type Caps, ITEM_LIST, Stock } from "./items";
-import type { Point } from "./pathfinding";
+import { findPath, type Point } from "./pathfinding";
 import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
 import { Wolf } from "./Wolf";
 import { SKINS } from "./appearance";
@@ -488,6 +488,12 @@ export class Colony extends Phaser.Events.EventEmitter {
     return true;
   }
 
+  /** Une case est-elle atteignable à pied depuis le camp (ou une case voisine, pour un bâtiment/une tanière) ? */
+  reachableFromCamp(p: Point) {
+    const w = this.world;
+    return findPath(w.spawn, (q) => Math.abs(q.x - p.x) + Math.abs(q.y - p.y) <= 1, (q) => w.isWalkable(q), w.canStep) !== null;
+  }
+
   /** Message utile mais répétitif : au plus une fois par jour. */
   notice(key: string, msg: string) {
     if (this.notices.get(key) === this.clock.day) return;
@@ -774,6 +780,11 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   private updateWolves(dt: number) {
+    // Les gardiens d'une tanière sortent quand quelqu'un vient la détruire (à moins de 10 cases)
+    for (const d of this.dens) {
+      if (d.defended) continue;
+      if (this.villagers.some((v) => v.recruited && v.z === 0 && v.current?.kind === "raid" && v.current.den === d.id && Math.abs(v.tile.x - d.x) + Math.abs(v.tile.y - d.y) <= 10)) this.denDefend(d);
+    }
     // Sous-sol : les araignées rôdent jour et nuit, dès qu'une mine est ouverte
     this.spiderTimer -= dt;
     const spiders = this.wolves.filter((w) => w.z === 1).length;
@@ -787,6 +798,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (!night) {
       // Au lever du jour, les loups repartent
       for (const w of [...this.wolves]) if (w.z === 0 && w.kind === "wolf" && !w.guard) this.removeWolf(w);
+      for (const w of this.wolves) if (w.z === 0 && w.guard) w.update(dt); // les gardiens de tanière veillent aussi le jour
       this.updateDeer(dt);
       this.wolfTimer = 0;
       return;
