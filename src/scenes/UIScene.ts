@@ -1126,7 +1126,7 @@ export class UIScene extends Phaser.Scene {
   toast(msg: string) {
     this.toastText.setText(msg).setVisible(true).setAlpha(1);
     this.toastTimer?.remove();
-    this.toastTimer = this.time.delayedCall(3200, () => this.tweens.add({ targets: this.toastText, alpha: 0, duration: 400 }));
+    this.toastTimer = this.time.delayedCall(Math.max(3200, msg.length * 55), () => this.tweens.add({ targets: this.toastText, alpha: 0, duration: 400 }));
   }
 
   // ---------- Mise en page ----------
@@ -1184,13 +1184,15 @@ export class UIScene extends Phaser.Scene {
 
     // Ressources
     let x = 14;
+    const avail = c.available(); // stock + sacs des villageois
     ITEM_LIST.forEach((i, k) => {
-      const show = this.hudVisible && (i === "wood" || i === "stone" || i === "food" || c.stock.items[i] > 0);
+      const carried = (avail[i] ?? 0) - c.stock.items[i];
+      const show = this.hudVisible && (i === "wood" || i === "stone" || i === "food" || (avail[i] ?? 0) > 0);
       this.stockIcons[k].setVisible(show);
       this.stockTexts[k].setVisible(show);
       if (!show) return;
       this.stockIcons[k].setPosition(x + 8, 22);
-      this.stockTexts[k].setText(String(c.stock.items[i])).setPosition(x + 18, 13);
+      this.stockTexts[k].setText(carried > 0 ? `${c.stock.items[i]}+${carried}` : String(c.stock.items[i])).setPosition(x + 18, 13);
       x += 18 + this.stockTexts[k].width + 10;
     });
     this.capText.setText(`${c.stock.total()}/${c.stock.cap()}`).setPosition(x, 15).setColor(c.stock.free() === 0 ? "#f08a7a" : COL.muted);

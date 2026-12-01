@@ -94,7 +94,7 @@ export class Council {
     if (c.has("watchtower") && c.buildings.filter((b) => b.type === "tower" && b.owner === undefined).length < 2) want.push("tower");
     if (c.has("granary") && !own("bigstock")) want.push("bigstock");
     for (const type of want) {
-      if (!c.canBuild(type).ok || !c.stock.has(BLUEPRINTS[type].cost)) continue;
+      if (!c.canBuild(type).ok || !c.canAfford(BLUEPRINTS[type].cost)) continue;
       const spot = this.findSpot(type);
       if (!spot) continue;
       const b = c.addBuilding(type, spot.x, spot.y);

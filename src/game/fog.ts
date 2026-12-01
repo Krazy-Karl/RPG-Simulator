@@ -73,8 +73,16 @@ export class Fog {
     for (let i = 0; i < before.length; i++) {
       if (before[i] !== this.visible[i]) this.dirty.add(Math.floor(Math.floor(i / MAP_W) / CHUNK) * chunksX() + Math.floor((i % MAP_W) / CHUNK));
     }
+    // Mémoire : on ne « voit » les bâtiments des hameaux et les tanières qu'une fois passés en vue
+    for (const b of this.c.buildings) if (b.owner !== undefined && !b.seen && this.inView(b.x, b.y, b.w, b.h)) b.seen = true;
+    for (const d of this.c.dens) if (!d.seen && this.visible[d.y * MAP_W + d.x]) d.seen = true;
     if (newly.length) this.c.discover(newly);
     if (this.dirty.size) this.c.emit("fog:changed");
+  }
+
+  private inView(x: number, y: number, w: number, h: number) {
+    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (this.visible[j * MAP_W + i]) return true;
+    return false;
   }
 
   /** Sauvegarde compacte : une chaîne de 0/1 compressée en plages (« 120a35b… »). */

@@ -24,6 +24,7 @@ export const HAMLET_TIERS = ["Hameau", "Village", "Bourg"];
 /** Tanière de loups : plus elle est grosse, plus il y a de loups la nuit. Seul le joueur peut la détruire. */
 export interface Den {
   defended?: boolean;
+  seen?: boolean;
   id: number;
   x: number;
   y: number;

@@ -96,6 +96,8 @@ export interface Building {
   storage: number;
   /** Plan posé par un leader (ex. « steward »). */
   planner?: string;
+  /** Bâtiment d'un hameau déjà aperçu (sinon caché par le brouillard). */
+  seen?: boolean;
   /** Personnages qui dorment ici (un lit par étage). */
   occupant: number | null;
   sleepers?: number[];

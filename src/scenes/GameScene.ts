@@ -12,7 +12,9 @@ import { type Occupation, occupationName, type PerkId } from "../game/skills";
 import type { TechId } from "../game/tech";
 import type { Wolf } from "../game/Wolf";
 import { CHUNK, chunksX } from "../game/fog";
-import { isHarvestable, key, type WorldObject } from "../game/world";
+import { HARVEST, isHarvestable, key, skillOfItem, type WorldObject } from "../game/world";
+import { SKILLS, xpFactor } from "../game/skills";
+import { ITEMS } from "../game/items";
 
 const LONG_PRESS_MS = 350;
 const TAP_MAX_MOVE = 12;
@@ -24,7 +26,7 @@ export const ZOOM_MAX = 3;
 const ZOOM_KEY = "rpg-zoom";
 const SEASON_TINT = [0xffffff, 0xfff6dc, 0xf4e2b8, 0xe2ecf6];
 
-type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan" | "ghost" | "done"; start: Point; lastX: number; lastY: number; grab?: Point };
+type Press = { x: number; y: number; since: number; mode: "tap" | "zone" | "pan" | "ghost" | "done"; start: Point; lastX: number; lastY: number; grab?: Point; info?: boolean };
 
 export class GameScene extends Phaser.Scene {
   colony!: Colony;
@@ -178,7 +180,7 @@ export class GameScene extends Phaser.Scene {
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const i = (cy + y) * MAP_W + cx + x;
-          const a = fog.visible[i] ? 0 : fog.explored[i] ? 110 : 255;
+          const a = fog.explored[i] ? 0 : 255; // exploré : affiché normalement (seules les bêtes et étrangers hors de vue sont cachés)
           const o = (y * w + x) * 4;
           img.data[o] = 8;
           img.data[o + 1] = 10;
@@ -814,8 +816,10 @@ export class GameScene extends Phaser.Scene {
       return this.stopPlacing();
     }
     const cost = BLUEPRINTS[p.type].cost;
-    if (!this.colony.stock.has(cost)) {
-      this.game.events.emit("toast", `Il manque ${bagToString(this.colony.stock.missing(cost))} dans le stock`);
+    if (!this.colony.canAfford(cost)) {
+      const a = this.colony.available();
+      const miss = Object.fromEntries(Object.entries(cost).map(([k, n]) => [k, Math.max(0, (n ?? 0) - ((a as Record<string, number>)[k] ?? 0))]).filter(([, n]) => (n as number) > 0));
+      this.game.events.emit("toast", `Il manque ${bagToString(miss)} (stock + sacs des villageois)`);
       return;
     }
     const b = this.colony.addBuilding(p.type, p.x, p.y);
@@ -867,11 +871,30 @@ export class GameScene extends Phaser.Scene {
       if (press.mode === "ghost") return this.updateGhost();
       if (press.mode === "zone") {
         this.zoneBox.setVisible(false);
-        this.applyZone(press.start, this.worldTile(p));
+        const end = this.worldTile(p);
+        if (press.info && end.x === press.start.x && end.y === press.start.y) return; // simple consultation
+        this.applyZone(press.start, end);
       } else if (press.mode === "tap" && p.getDistance() <= TAP_MAX_MOVE) {
         this.onTap(this.worldTile(p));
       }
     });
+  }
+
+  /** Fiche d'une ressource : ce qu'elle donne, la compétence, le rang, et ce qu'en tirerait le personnage choisi. */
+  private resourceInfo(o: WorldObject) {
+    const names = { tree: "🌲 Arbre", rock: "🪨 Rocher", bush: "🍓 Buisson", iron: "⛓ Filon de fer", gold: "✨ Filon d'or" } as const;
+    const h = HARVEST[o.type];
+    const skill = skillOfItem(h.item);
+    const rank = o.type === "gold" ? 3 : o.type === "iron" ? 2 : 1;
+    const v = this.sel;
+    const lvl = v.level(skill);
+    const f = xpFactor(lvl, rank);
+    const secs = (h.ms / (v.skillMul(skill) * (this.colony.has("iron_tools") ? 1.2 : 1) * (1 + (v.cm[skill] ?? 0)))) / 1000;
+    const lines = [`${names[o.type]} : ${h.n} ${ITEMS[h.item].name} par récolte · ${SKILLS[skill].name} · rang ${rank}`];
+    if (o.type === "bush" && !o.berries) lines.push("Plus de baies : elles repoussent avec le temps");
+    lines.push(`XP pleine jusqu'au niveau ${3 * rank} ; ${v.name} (niv. ${lvl}) : ${secs.toFixed(1)} s par récolte, XP ${f >= 1 ? "pleine" : `−${Math.round((1 - f) * 100)} %`}`);
+    if (rank > 1) lines.push("Se trouve au sous-sol (mine ou grotte) ; une pioche (Mineur) aide");
+    return lines.join("\n");
   }
 
   private overUI(p: Phaser.Input.Pointer) {
@@ -1030,7 +1053,15 @@ export class GameScene extends Phaser.Scene {
         if (who?.recruited) {
           this.toggleGroup(who);
           press.mode = "done";
-        } else press.mode = "zone";
+        } else {
+          // Appui long sur une ressource : sa fiche (glisser ensuite trace quand même une zone)
+          const obj = this.colony.layer(this.viewZ).objectAt(press.start);
+          if (obj) {
+            this.game.events.emit("toast", this.resourceInfo(obj));
+            press.info = true;
+          }
+          press.mode = "zone";
+        }
       }
       if (press.mode === "ghost" && this.placing) {
         const cur = this.worldTile(p);
@@ -1065,6 +1096,22 @@ export class GameScene extends Phaser.Scene {
       if (this.sel.sprite) this.cameras.main.startFollow(this.sel.sprite, true, 0.1, 0.1);
     }
     const fog = this.colony.fog;
+    // Dernière version connue : un hameau qui grandit hors de vue n'apparaît qu'une fois revu
+    if (this.viewZ === 0) {
+      for (const [id, s] of this.bSprites) {
+        const b = this.colony.building(id);
+        if (b && b.owner !== undefined) {
+          if (!b.seen) {
+            s.img.setVisible(false);
+            s.glow?.setVisible(false);
+          } else if (!s.img.visible) {
+            s.img.setVisible(true);
+            s.glow?.setVisible(true);
+          }
+        }
+      }
+      for (const d of this.colony.dens) this.denSprites.get(d.id)?.setVisible(!!d.seen);
+    }
     // Dans le brouillard, on ne voit ni bêtes ni étrangers (seulement ce que nos villageois voient)
     for (const w of this.colony.wolves) w.sprite?.setVisible(w.z === this.viewZ && (w.z !== 0 || fog.isVisible(w.tile)));
     for (const v of this.colony.villagers) {

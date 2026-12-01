@@ -700,8 +700,9 @@ export class Villager {
       const next = this.queue.shift()!;
       if (!this.begin(next)) this.colony.emit("order:end", this, next);
     }
-    // Rien à faire mais des affaires sur soi : on va les déposer
-    if (!this.current && !this.inv.isEmpty() && this.colony.stock.acceptsAny(this.inv.slots.filter((x) => x).map((x) => x!.item)) && this.colony.nearestStorage(this.tile)) {
+    // On garde ses récoltes sur soi : dépôt seulement sac plein, ou le soir en rentrant au camp
+    const bagFull = !this.inv.slots.includes(null);
+    if (!this.current && !this.inv.isEmpty() && (bagFull || this.colony.clock.isNight()) && this.colony.stock.acceptsAny(this.inv.slots.filter((x) => x).map((x) => x!.item)) && this.colony.nearestStorage(this.tile)) {
       this.begin({ kind: "deposit" });
     }
     if (!this.current) this.think(dt);
@@ -946,7 +947,7 @@ export class Villager {
     return c.buildings.find((b) => {
       if ((b.built && !b.upgrading) || b.owner !== undefined || taken.has(b.id) || (this.badTargets.get(`b${b.id}`) ?? 0) > this.elapsed) return false;
       const need = remaining(b);
-      return bagIsEmpty(need) || !bagIsEmpty(c.stock.subset(need));
+      return bagIsEmpty(need) || !bagIsEmpty(c.stock.subset(need)) || !bagIsEmpty(this.inv.subset(need));
     });
   }
 

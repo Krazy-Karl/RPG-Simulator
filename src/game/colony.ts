@@ -453,6 +453,18 @@ export class Colony extends Phaser.Events.EventEmitter {
     return this.dens.find((d) => d.x === p.x && d.y === p.y);
   }
 
+  /** Ressources du village : le stock plus ce que les villageois portent sur eux. */
+  available(): Bag {
+    const out: Bag = { ...this.stock.items };
+    for (const v of this.villagers) if (v.recruited && !v.dead) for (const sl of v.inv.slots) if (sl) out[sl.item] = (out[sl.item] ?? 0) + sl.n;
+    return out;
+  }
+
+  canAfford(cost: Bag) {
+    const a = this.available();
+    return ITEM_LIST.every((i) => (a[i] ?? 0) >= (cost[i] ?? 0));
+  }
+
   /** Message utile mais répétitif : au plus une fois par jour. */
   notice(key: string, msg: string) {
     if (this.notices.get(key) === this.clock.day) return;
