@@ -890,8 +890,8 @@ export class GameScene extends Phaser.Scene {
     const v = this.sel;
     const lvl = v.level(skill);
     const f = xpFactor(lvl, rank);
-    const secs = (h.ms / (v.skillMul(skill) * (this.colony.has("iron_tools") ? 1.2 : 1) * (1 + (v.cm[skill] ?? 0)))) / 1000;
-    const lines = [`${names[o.type]} : ${h.n} ${ITEMS[h.item].name} par récolte · ${SKILLS[skill].name} · rang ${rank}`];
+    const secs = (h.ms / (v.skillMul(skill) * (v.has("quick") ? 1.15 : 1) * (this.colony.has("iron_tools") ? 1.2 : 1) * (1 + (v.cm[skill] ?? 0)) * (1 + (v.cm.harvest ?? 0)))) / 1000;
+    const lines = [`${names[o.type]} : ${h.n + (v.has("abundance") ? 1 : 0)} ${ITEMS[h.item].name} par récolte · ${SKILLS[skill].name} · rang ${rank}`];
     if (o.type === "bush" && !o.berries) lines.push("Plus de baies : elles repoussent avec le temps");
     lines.push(`XP pleine jusqu'au niveau ${3 * rank} ; ${v.name} (niv. ${lvl}) : ${secs.toFixed(1)} s par récolte, XP ${f >= 1 ? "pleine" : `−${Math.round((1 - f) * 100)} %`}`);
     if (rank > 1) lines.push("Se trouve au sous-sol (mine ou grotte) ; une pioche (Mineur) aide");
@@ -955,13 +955,14 @@ export class GameScene extends Phaser.Scene {
     }
 
     const den = c.denAt(tile);
-    if (den) {
+    if (den && den.seen) {
       this.selection.forEach((v) => v.enqueue({ kind: "raid", den: den.id }));
       return this.game.events.emit("toast", `${sel.name} va détruire la tanière (niveau ${den.level})`);
     }
 
     const b = c.buildingAt(tile);
     const ham = b?.owner !== undefined ? c.hamlet(b.owner) : undefined;
+    if (b && ham && !b.seen) return c.fog.isExplored(tile) ? this.moveGroup(tile, 0) : undefined; // caché par le brouillard
     if (ham) {
       const people = c.villagers.filter((v) => v.hamletId === ham.id).length;
       return this.game.events.emit("toast", `${HAMLET_TIERS[ham.tier ?? 0]} de ${ham.name} · ${ham.pop} habitants (${people} visibles)`);
@@ -1057,7 +1058,7 @@ export class GameScene extends Phaser.Scene {
         } else {
           // Appui long sur une ressource : sa fiche (glisser ensuite trace quand même une zone)
           const obj = this.colony.layer(this.viewZ).objectAt(press.start);
-          if (obj) {
+          if (obj && (this.viewZ === 1 || this.colony.fog.isExplored(press.start))) {
             this.game.events.emit("toast", this.resourceInfo(obj));
             press.info = true;
           }

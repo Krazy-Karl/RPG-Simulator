@@ -167,6 +167,9 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.council.leaders = { ...(save.leaders ?? {}) };
       if (save.explored) this.fog.load(save.explored);
       else this.fog.reveal(this.world.spawn.x, this.world.spawn.y, 30); // anciennes parties : presque tout est connu
+      // Parties d'avant la « mémoire » du brouillard : ce qui est dans la zone connue est considéré comme déjà vu
+      for (const b of this.buildings) if (b.owner !== undefined && b.seen === undefined && this.fog.isExplored(b)) b.seen = true;
+      for (const d of this.dens) if (d.seen === undefined && this.fog.isExplored(d)) d.seen = true;
       // Les bêtes restent où elles étaient (recharger ne vide plus la nuit de ses loups)
       for (const b of save.beasts ?? []) {
         const wolf = new Wolf(this, b.id, { x: b.x, y: b.y }, b.kind);

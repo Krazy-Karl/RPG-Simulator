@@ -4,7 +4,7 @@ import { BLUEPRINTS, buildingName, comfortOf, maxHp, remaining, repairCost } fro
 import { FACTION_EVENTS } from "./factions";
 import { GAME_MIN_PER_REAL_SEC } from "./clock";
 import type { Colony } from "./colony";
-import { bagIsEmpty, bagToString, Inventory, ITEM_LIST, type Slot } from "./items";
+import { type Bag, bagIsEmpty, bagToString, Inventory, type Item, ITEM_LIST, type Slot } from "./items";
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import { type ClassId, CLASSES } from "./classes";
 import { type Mods, nodeById } from "./classtree";
@@ -17,9 +17,9 @@ import { HARVEST, isHarvestable, key, type ObjType, skillOfItem } from "./world"
 /** Ordres possibles. Le joueur en donne certains ; le personnage s'en donne d'autres (manger, dormir, déposer). */
 export type Order =
   | { kind: "move"; to: Point; auto?: boolean; z?: number }
-  | { kind: "harvest"; at: Point; auto?: boolean; z?: number }
+  | { kind: "harvest"; at: Point; auto?: boolean; z?: number; deposited?: boolean }
   | { kind: "deposit" }
-  | { kind: "build"; site: number; auto?: boolean }
+  | { kind: "build"; site: number; auto?: boolean; deliverOnly?: boolean }
   | { kind: "eat"; auto?: boolean }
   | { kind: "sleep"; auto?: boolean; emptied?: boolean }
   | { kind: "attack"; wolf: number; auto?: boolean }
@@ -1167,10 +1167,16 @@ export class Villager {
         const classSpeed = 1 + ((m[skill as "wood" | "stone" | "food"] ?? 0) as number);
         const techSpeed = c.has("iron_tools") ? 1.2 : 1;
         const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0) + classBonus, ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1) * classSpeed * techSpeed * (1 + (this.cm.harvest ?? 0))) };
+        // La nuit, avec un sac bien rempli, on passe d'abord au stock (moins de pertes si un loup frappe)
+        const used = this.inv.slots.filter((x) => x).length;
+        if (c.clock.isNight() && used >= 4 && c.stock.acceptsAny([h.item]) && c.nearestStorage(this.tile) && !o.deposited) {
+          this.queue.unshift({ ...o, deposited: true });
+          return this.begin({ kind: "deposit" });
+        }
         if (!this.inv.canAdd(h.item, h.n)) {
           // Inventaire plein : d'abord déposer, puis revenir
           if (!c.nearestStorage(this.tile) || !c.stock.acceptsAny([...this.inv.slots.filter((x) => x).map((x) => x!.item), h.item])) {
-            c.toast(`${this.name} : inventaire plein et entrepôts pleins`);
+            c.notice(`full-inv-${this.id}`, `${this.name} : inventaire plein et entrepôts pleins`);
             return fail();
           }
           this.queue.unshift(o);
@@ -1219,6 +1225,7 @@ export class Villager {
           this.badTargets.set(`b${b.id}`, this.elapsed + 30000);
           return fail();
         };
+        if (o.deliverOnly && bagIsEmpty(this.inv.subset(need))) return fail(); // porteur : rien (plus) à livrer
         if (bagIsEmpty(need)) {
           this.phase = "work";
           if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return unreachable();
@@ -1254,7 +1261,7 @@ export class Villager {
                 if (n > 0) b.delivered[i] = (b.delivered[i] ?? 0) + n;
               }
               c.emit("building:changed", b);
-              this.queue.unshift(o); // on continue le chantier
+              if (!o.deliverOnly) this.queue.unshift(o); // on continue le chantier (un porteur, lui, retourne à son travail)
             },
           };
           return true;
@@ -1695,6 +1702,13 @@ export class Villager {
   private die(cause: "faim" | "loup" | "araignée" | "combat" = "faim", by?: string) {
     this.fighting = false;
     this.clear();
+    // Le sac tombe : les compagnons en récupèrent la moitié (si le stock a de la place), le reste est perdu
+    if (this.recruited) {
+      const bag = this.inv.takeAll();
+      const half: Bag = {};
+      for (const [i, n] of Object.entries(bag)) if (n) half[i as Item] = Math.floor(n / 2);
+      this.colony.stock.add(half);
+    }
     this.inv.clear();
     this.dead = true;
     const cleric = this.colony.villagers.some((v) => v !== this && v.recruited && !v.dead && v.cls === "cleric");
@@ -1702,7 +1716,7 @@ export class Villager {
     this.sprite?.setTexture("tomb").setVisible(true);
     if (this.sprite) this.sprite.angle = 0;
     const how = cause === "loup" ? "tué par un loup" : cause === "araignée" ? "tué par une araignée géante" : cause === "combat" ? `tué par ${by ?? "un ennemi"}` : "mort de faim";
-    this.colony.toast(`${this.name} est ${how}. Il reviendra au camp dans 2 h (inventaire perdu).`);
+    this.colony.toast(`${this.name} est ${how}. Il reviendra au camp dans 2 h (la moitié de son sac est perdue).`);
   }
 
   private respawn() {

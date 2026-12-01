@@ -507,14 +507,14 @@ export class UIScene extends Phaser.Scene {
       const st = c.tierStatus(nextTier);
       v.next.setText(`Prochain rang : ${st.tier.name} (équipe max ${st.tier.cap})`);
       v.reqs.setText(st.items.map((i) => `${i.have >= i.need ? "✓" : "✗"}  ${i.label} : ${i.have}/${i.need}`).join("\n"));
-      v.cost.setText(`Coût : ${bagToString(st.cost)}`).setColor(c.stock.has(st.cost) ? COL.muted : "#f08a7a");
+      v.cost.setText(`Coût : ${bagToString(st.cost)}`).setColor(c.canAfford(st.cost) ? COL.muted : "#f08a7a");
       const hall = c.hall();
       if (nextTier === 1) {
         v.upgrade.setVisible(false);
         v.hint.setVisible(true).setText(hall ? "Hôtel de ville en construction…" : "Construis l'hôtel de ville (menu Construire) pour devenir un village.");
       } else {
         v.hint.setVisible(false);
-        v.upgrade.setVisible(true).setText(`Devenir un ${st.tier.name}`).setAlpha(st.ok && c.stock.has(st.cost) ? 1 : 0.45);
+        v.upgrade.setVisible(true).setText(`Devenir un ${st.tier.name}`).setAlpha(st.ok && c.canAfford(st.cost) ? 1 : 0.45);
       }
     } else {
       v.next.setText("Rang maximal atteint");
@@ -535,7 +535,7 @@ export class UIScene extends Phaser.Scene {
       if (st === "done") cell.state.setText("✓ connu").setColor("#a8e39a");
       else if (st === "running") cell.state.setText(`${Math.round(100 * (1 - r!.left / (t.hours * MS_PER_GAME_HOUR)))} %`).setColor("#e9c46a");
       else if (st === "locked") cell.state.setText(t.requires && !c.has(t.requires) ? `🔒 ${TECHS[t.requires].name}` : `🔒 ${TIERS[t.tier].name}`).setColor(COL.muted);
-      else cell.state.setText(bagToString(t.cost)).setColor(c.stock.has(t.cost) ? "#a8e39a" : "#f08a7a");
+      else cell.state.setText(bagToString(t.cost)).setColor(c.canAfford(t.cost) ? "#a8e39a" : "#f08a7a");
     }
   }
 
@@ -590,7 +590,7 @@ export class UIScene extends Phaser.Scene {
         const cw = 200;
         const rows = FURNITURE_LIST.map((fi, r) => {
           const fd = FURNITURE[fi];
-          const ok = this.colony.stock.has(fd.cost);
+          const ok = this.colony.canAfford(fd.cost);
           const btn = this.button(`${fd.name} · ${bagToString(fd.cost)}`, () => {
             this.game.events.emit("furn:place", b.id, slot, fi);
             this.time.delayedCall(30, () => this.openInterior(id, this.interiorFloor));
@@ -642,7 +642,7 @@ export class UIScene extends Phaser.Scene {
       const d = gearInfo(g);
       const stat = "dmg" in d ? `${d.dmg} dég.${d.range > 1 ? ` · portée ${d.range}` : ""}` : `−${Math.round(d.armor * 100)} %`;
       items.push(this.text(x, y + 3, `${d.forge ? "⚒ " : ""}${d.name} ${worn(g)}+${c.armory[g]}`, 11));
-      items.push(this.text(x + 150, y + 4, `${stat} · ${bagToString(d.cost)}`, 9, c.stock.has(d.cost) ? "#a8e39a" : "#f08a7a"));
+      items.push(this.text(x + 150, y + 4, `${stat} · ${bagToString(d.cost)}`, 9, c.canAfford(d.cost) ? "#a8e39a" : "#f08a7a"));
       items.push(this.button("+", () => {
         this.toast(c.orderTool(g));
         this.openTools();
@@ -655,7 +655,7 @@ export class UIScene extends Phaser.Scene {
       const y = ty + 16 + Math.floor(i / 2) * rowH;
       const d = TOOLS[t];
       items.push(this.text(x, y + 3, `${d.name} ×${c.tools[t]}`, 11));
-      items.push(this.text(x + 130, y + 4, bagToString(d.cost), 9, c.stock.has(d.cost) ? "#a8e39a" : "#f08a7a"));
+      items.push(this.text(x + 130, y + 4, bagToString(d.cost), 9, c.canAfford(d.cost) ? "#a8e39a" : "#f08a7a"));
       items.push(this.button("+", () => {
         this.toast(c.orderTool(t));
         this.openTools();
@@ -780,7 +780,7 @@ export class UIScene extends Phaser.Scene {
       const tex = this.textures.get(bp.texture).getSourceImage() as HTMLCanvasElement;
       const icon = this.add.image(x + 22, y + ch / 2, bp.texture).setScale(Math.min(36 / tex.width, 46 / tex.height)).setAlpha(can.ok ? 1 : 0.4);
       const name = this.text(x + 44, y + 5, bp.name, 11, can.ok ? COL.text : COL.muted).setFontStyle("bold").setWordWrapWidth(cw - 48);
-      const cost = this.text(x + 44, y + 24, bagToString(bp.cost), 10, c.stock.has(bp.cost) ? "#a8e39a" : "#f08a7a").setWordWrapWidth(cw - 48);
+      const cost = this.text(x + 44, y + 24, bagToString(bp.cost), 10, c.canAfford(bp.cost) ? "#a8e39a" : "#f08a7a").setWordWrapWidth(cw - 48);
       const reason = this.text(x + 44, y + 40, can.ok ? (bp.houses ? `Maison (${bp.houses})` : "") : can.reason ?? "", 9, can.ok ? COL.muted : "#f08a7a").setWordWrapWidth(cw - 48);
       items.push(bg, icon, name, cost, reason);
     });

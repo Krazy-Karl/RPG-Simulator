@@ -168,8 +168,8 @@ export class Evolution {
         const tier = h.pop >= 9 ? 2 : h.pop >= 5 ? 1 : 0;
         if (tier > (h.tier ?? 0)) {
           h.tier = tier;
-          c.toast(`${h.name} devient un ${HAMLET_TIERS[tier].toLowerCase()} (${h.pop} habitants)`);
-        } else c.toast(`${h.name} grandit : ${h.pop} habitants`);
+          if (c.fog.isExplored(h)) c.toast(`${h.name} devient un ${HAMLET_TIERS[tier].toLowerCase()} (${h.pop} habitants)`);
+        } else if (c.fog.isVisible(h)) c.toast(`${h.name} grandit : ${h.pop} habitants`);
       }
       return;
     }
