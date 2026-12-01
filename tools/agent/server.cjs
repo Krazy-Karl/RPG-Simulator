@@ -1,0 +1,185 @@
+/**
+ * Serveur de jeu pour agents : le vrai jeu tourne dans un navigateur sans écran (Playwright),
+ * piloté par une petite API HTTP locale. Le temps est arrêté ; on l'avance avec /advance.
+ *
+ *   node tools/agent/server.cjs --port 5101 --seed 11 [--main job --job lumberjack --class warrior --evo 1] [--game http://localhost:4173]
+ *
+ * GET  /state            état compact (village, équipe, bâtiments, factions, nouveaux messages et erreurs)
+ * GET  /look?x=&y=&r=    carte ASCII autour d'un point (légende incluse)
+ * GET  /sites?type=      emplacements valides (et accessibles) pour un bâtiment, près du camp
+ * GET  /help             liste des commandes
+ * POST /cmd   {action, ...}   un ordre (voir /help)
+ * POST /advance {hours}       fait passer le temps (heures de jeu, max 48 par appel)
+ */
+const http = require('http');
+const { chromium } = require('playwright');
+
+const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, arr) => (v.startsWith('--') ? [...a, [v.slice(2), arr[i + 1]]] : a), []));
+const PORT = Number(args.port || 5101);
+const GAME = args.game || 'http://localhost:4173';
+const q = new URLSearchParams({ seed: args.seed || '11', evo: args.evo || '1', class: args.class || 'warrior', job: args.job || '', main: args.main || 'class' });
+
+const HELP = {
+  move: '{action:"move", id, x, y, z?}  aller à une case (z=1 sous-sol)',
+  harvest: '{action:"harvest", id?, x, y, z?}  récolter un arbre/rocher/buisson/filon (id absent = le plus proche)',
+  dig: '{action:"dig", id?, x, y, z?}  creuser une montagne/paroi',
+  zone: '{action:"zone", x0, y0, x1, y1, z?, ids?}  récolter/creuser toute une zone (répartie entre ids, ou toute l équipe)',
+  build: '{action:"build", type, x, y}  poser un plan (mêmes règles que le joueur : coût, accessible). Les villageois en Bâtisseur/Libre le construisent, sinon donne un ordre buildsite',
+  buildsite: '{action:"buildsite", id, site}  ordre de construire un chantier',
+  cancel: '{action:"cancel", site}  annuler un chantier / un étage',
+  floor: '{action:"floor", site}  lancer un étage',
+  furniture: '{action:"furniture", site, slot, item}  meuble (bed|chest|table|chair|fireplace)',
+  occupation: '{action:"occupation", id, occ}  wait|free|wood|stone|food|build|guard|farm|hunt|cook|smith|research|grow',
+  talk: '{action:"talk", id, npc, what}  what = chat|gift|recruit',
+  fight: '{action:"fight", id, npc}  attaquer un PNJ',
+  attack: '{action:"attack", id, beast}  attaquer un loup/araignée/cerf',
+  raid: '{action:"raid", id, den}  détruire une tanière',
+  eat: '{action:"eat", id}', sleep: '{action:"sleep", id}', clear: '{action:"clear", id}',
+  research: '{action:"research", tech}', upgrade: '{action:"upgrade"}  rang suivant du village',
+  tool: '{action:"tool", tool}  commander un outil à la forge',
+  perk: '{action:"perk", id, perk}  talent général', specperk: '{action:"specperk", id, node}  talent de spécialité (ex. "job:lumberjack:0:0" ou "warrior:0:0")',
+  save: '{action:"save"}  sauvegarde puis rechargement (vérifie la persistance)',
+};
+
+(async () => {
+  const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  const page = await (await browser.newContext({ viewport: { width: 860, height: 390 } })).newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`${e.message} @ ${(e.stack || '').split('\n')[1] || ''}`.trim()));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  const boot = async () => {
+    await page.goto(`${GAME}/?${q}`);
+    await page.waitForFunction(() => window.__colony && window.__game?.scene.getScene('ui')?.sys.isActive(), null, { timeout: 30000 });
+    await page.evaluate(() => {
+      window.__game.registry.set('speed', 0);
+      window.__msgs = [];
+      window.__game.events.on('toast', (m) => window.__msgs.push(`[${window.__colony.clock.label()}] ${m}`));
+    });
+  };
+  await boot();
+
+  const ev = (fn, a) => page.evaluate(fn, a);
+
+  const state = () => ev(() => {
+    const c = window.__colony, g = window.__game.scene.getScene('game');
+    const sp = c.world.spawn;
+    const near = { trees: 0, rocks: 0, bushes: 0 };
+    for (const o of c.world.objects.values()) if (Math.abs(o.x - sp.x) + Math.abs(o.y - sp.y) <= 15) { if (o.type === 'tree') near.trees++; else if (o.type === 'rock') near.rocks++; else if (o.type === 'bush' && o.berries) near.bushes++; }
+    const msgs = window.__msgs.splice(0);
+    return {
+      time: c.clock.label(), day: c.clock.day + 1, night: c.clock.isNight(), camp: sp,
+      village: { rank: ['Campement', 'Village', 'Bourg', 'Ville'][c.tier], team: `${c.teamSize()}/${c.teamCap()}`, houses: c.houses(), techs: c.techs, research: c.research && { id: c.research.id, hoursLeft: Math.ceil(c.research.left / 50000) }, tools: Object.fromEntries(Object.entries(c.tools).filter(([, n]) => n > 0)), craftQueue: c.craftQueue },
+      stock: { ...Object.fromEntries(Object.entries(c.stock.items).filter(([, n]) => n > 0)), cap: c.stock.cap() },
+      nearCamp: near,
+      team: c.villagers.filter((v) => v.recruited).map((v) => ({ id: v.id, name: v.name, spec: [v.specLabel(v.mainKind), v.specLabel(v.mainKind === 'class' ? 'job' : 'class')].filter(Boolean).join(' + ') + (v.affinity ? ' (affinité)' : ''), occ: v.occupation, status: v.status, tile: v.tile, z: v.z, hp: `${Math.round(v.health)}/${v.maxHealth}`, hunger: Math.round(v.hunger), energy: Math.round(v.energy), orders: v.orderCount, inv: v.inv.slots.filter(Boolean).map((s) => `${s.item}:${s.n}`).join(' '), points: { general: v.skillPoints, main: v.specPoints(v.mainKind), sub: v.specPoints(v.mainKind === 'class' ? 'job' : 'class') }, dead: v.dead })),
+      strangers: c.villagers.filter((v) => !v.recruited).map((v) => ({ id: v.id, name: v.name, spec: v.specLabel(v.mainKind), trust: v.trust, hamlet: c.hamlet(v.hamletId)?.name ?? null, hostile: c.isHostile(v), raider: v.raider, tile: v.tile })),
+      buildings: c.buildings.filter((b) => b.owner === undefined).map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, built: b.built, ...(b.upgrading ? { upgrading: true } : {}), ...(b.floors > 1 ? { floors: b.floors } : {}), ...(b.hp !== undefined ? { hp: b.hp } : {}) })),
+      factions: c.hamlets.map((h) => ({ name: h.name, rel: h.rel, pop: h.pop })),
+      threats: { wolves: c.wolves.filter((w) => w.kind === 'wolf').length, spiders: c.wolves.filter((w) => w.kind === 'spider').length, deer: c.wolves.filter((w) => w.kind === 'deer').length, dens: c.dens.length, nextRaidDay: c.nextRaidDay + 1 },
+      messages: msgs.slice(-25),
+    };
+  });
+
+  const look = (x, y, r) => ev(([x, y, r]) => {
+    const c = window.__colony, w = c.world;
+    const rows = [];
+    for (let j = y - r; j <= y + r; j++) {
+      let row = '';
+      for (let i = x - r; i <= x + r; i++) {
+        const p = { x: i, y: j };
+        if (!w.inBounds(p)) { row += ' '; continue; }
+        const v = c.villagers.find((v) => v.z === 0 && v.tile.x === i && v.tile.y === j && !v.dead);
+        const b = c.buildingAt(p); const o = w.objectAt(p); const t = w.terrain[j][i];
+        row += v ? (v.recruited ? '@' : c.isHostile(v) ? '!' : '?') : c.wolves.some((wl) => wl.z === 0 && wl.tile.x === i && wl.tile.y === j) ? 'W' : b ? (b.owner !== undefined ? 'h' : b.built ? 'B' : 'b') : c.denAt(p) ? 'D' : w.caves.some((cv) => cv.x === i && cv.y === j) ? 'C' : o ? { tree: 'T', rock: 'R', bush: o.berries ? '*' : ',' }[o.type] : w.isRamp(p) ? '/' : { water: '~', sand: ':', mountain: '^', rocky: w.heightAt(p) ? '%' : '.', grass: w.heightAt(p) ? '"' : '.' }[t];
+      }
+      rows.push(`${String(j).padStart(2)} ${row}`);
+    }
+    return { origin: { x: x - r, y: y - r }, legend: '@ toi · ? inconnu · ! hostile · W bête · B bâtiment · b chantier · h bâtiment voisin · D tanière · C grotte · T arbre · R rocher · * baies · , buisson vide · ~ eau · : sable · ^ montagne · . sol · " plateau · % rocaille haute · / rampe', rows };
+  }, [x, y, r]);
+
+  const sites = (type) => ev((type) => {
+    const c = window.__colony, g = window.__game.scene.getScene('game'), sp = c.world.spawn;
+    const out = [];
+    g.startPlacing(type);
+    if (!g.placing) return { error: window.__msgs.slice(-1)[0] || 'impossible' };
+    for (let r = 2; r <= 14 && out.length < 8; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || out.length >= 8) continue;
+      Object.assign(g.placing, { x: sp.x + dx, y: sp.y + dy, set: true }); g.updateGhost();
+      if (g.placing.valid) out.push({ x: sp.x + dx, y: sp.y + dy });
+    }
+    g.stopPlacing();
+    return { type, sites: out };
+  }, type);
+
+  const cmd = (body) => ev((b) => {
+    const c = window.__colony, g = window.__game.scene.getScene('game');
+    const V = (id) => c.villagers.find((v) => v.id === Number(id) && v.recruited);
+    const before = window.__msgs.length;
+    const res = (ok, info) => ({ ok, info: info ?? window.__msgs.slice(before).join(' | ') ?? '' });
+    const z = Number(b.z || 0);
+    switch (b.action) {
+      case 'move': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.clear(); v.enqueue({ kind: 'move', to: { x: +b.x, y: +b.y }, z }); return res(true); }
+      case 'harvest': case 'dig': {
+        const L = c.layer(z); const p = { x: +b.x, y: +b.y };
+        if (b.action === 'harvest' && !L.objectAt(p)) return res(false, 'rien à récolter ici');
+        if (b.action === 'dig' && L.terrain[p.y]?.[p.x] !== 'mountain') return res(false, 'pas de roche à creuser ici');
+        const v = b.id ? V(b.id) : c.villagers.filter((x) => x.recruited).sort((a, bb) => Math.abs(a.tile.x - p.x) + Math.abs(a.tile.y - p.y) - Math.abs(bb.tile.x - p.x) - Math.abs(bb.tile.y - p.y))[0];
+        if (!v) return res(false, 'id inconnu'); v.enqueue({ kind: b.action, at: p, z }); return res(true, `ordre donné à ${v.name}`);
+      }
+      case 'zone': { g.group = new Set((b.ids || c.villagers.filter((v) => v.recruited).map((v) => v.id)).map(Number)); g.viewZ = z; g.applyZone({ x: +b.x0, y: +b.y0 }, { x: +b.x1, y: +b.y1 }); return res(true, c.villagers.filter((v) => v.recruited).map((v) => `${v.name}:${v.orderCount}`).join(' ')); }
+      case 'build': { g.startPlacing(b.type); if (!g.placing) return res(false); Object.assign(g.placing, { x: +b.x, y: +b.y, set: true }); g.updateGhost(); const ok = g.placing.valid; if (!ok) { g.stopPlacing(); return res(false, g.placing?.reachable === false ? 'inaccessible' : 'emplacement invalide (occupé, hauteur, eau…)'); } const n = c.buildings.length; g.group = new Set(); g.selectedId = -1; g.confirmPlacing(); const site = c.buildings.length > n ? c.buildings[c.buildings.length - 1] : null; c.villagers.forEach((v) => (v.queue = v.queue.filter((o) => !(o.kind === 'build' && o.site === site?.id)))); g.selectedId = c.villagers[0].id; g.group = new Set([g.selectedId]); return res(!!site, site ? `chantier ${site.id}` : undefined); }
+      case 'buildsite': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.enqueue({ kind: 'build', site: +b.site }); return res(true); }
+      case 'cancel': { const s = c.building(+b.site); if (!s) return res(false, 'bâtiment inconnu'); return res(c.cancelSite(s)); }
+      case 'floor': { const s = c.building(+b.site); if (!s) return res(false, 'bâtiment inconnu'); return res(true, c.startFloor(s)); }
+      case 'furniture': { const s = c.building(+b.site); if (!s) return res(false, 'bâtiment inconnu'); return res(true, c.placeFurniture(s, +b.slot, b.item)); }
+      case 'occupation': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.occupation = b.occ; return res(true); }
+      case 'talk': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.enqueue({ kind: 'talk', npc: +b.npc, what: b.what }); return res(true); }
+      case 'fight': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.interrupt({ kind: 'fight', target: +b.npc }); return res(true); }
+      case 'attack': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.interrupt({ kind: 'attack', wolf: +b.beast }); return res(true); }
+      case 'raid': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.enqueue({ kind: 'raid', den: +b.den }); return res(true); }
+      case 'eat': case 'sleep': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.interrupt({ kind: b.action }); return res(true); }
+      case 'clear': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.clear(); return res(true); }
+      case 'research': return res(true, c.startResearch(b.tech));
+      case 'upgrade': return res(true, c.upgradeTier());
+      case 'tool': return res(true, c.orderTool(b.tool));
+      case 'perk': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); return res(true, v.buyPerk(b.perk)); }
+      case 'specperk': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); return res(true, v.buyClassPerk(b.node)); }
+      default: return res(false, 'action inconnue (voir /help)');
+    }
+  }, body);
+
+  const advance = async (hours) => {
+    hours = Math.max(0, Math.min(48, Number(hours) || 1));
+    const steps = Math.round((hours * 50000) / 200);
+    await ev((steps) => { const c = window.__colony; for (let i = 0; i < steps; i++) c.update(200); }, steps);
+    return state();
+  };
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', async () => {
+      try {
+        const data = body ? JSON.parse(body) : {};
+        let out;
+        if (url.pathname === '/state') out = await state();
+        else if (url.pathname === '/look') out = await look(+(url.searchParams.get('x') ?? 40), +(url.searchParams.get('y') ?? 30), Math.min(20, +(url.searchParams.get('r') ?? 10)));
+        else if (url.pathname === '/sites') out = await sites(url.searchParams.get('type'));
+        else if (url.pathname === '/help') out = HELP;
+        else if (url.pathname === '/cmd' && data.action === 'save') { await ev(() => window.__game.scene.getScene('game').save()); await page.goto(`${GAME}/`); await page.waitForFunction(() => window.__colony && window.__game?.scene.getScene('ui')?.sys.isActive()); await ev(() => { window.__game.registry.set('speed', 0); window.__msgs = []; window.__game.events.on('toast', (m) => window.__msgs.push(m)); }); out = { ok: true, info: 'sauvegardé et rechargé' }; }
+        else if (url.pathname === '/cmd') out = await cmd(data);
+        else if (url.pathname === '/advance') out = await advance(data.hours ?? url.searchParams.get('hours'));
+        else out = { error: 'route inconnue', routes: ['/state', '/look', '/sites', '/help', '/cmd', '/advance'] };
+        const errs = errors.splice(0);
+        if (errs.length) out = { ...out, JS_ERRORS: errs };
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(out));
+      } catch (e) {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: String(e.message || e), JS_ERRORS: errors.splice(0) }));
+      }
+    });
+  });
+  server.listen(PORT, () => console.log(`Serveur de jeu prêt sur http://localhost:${PORT} (monde ${q.get('seed')})`));
+})();
