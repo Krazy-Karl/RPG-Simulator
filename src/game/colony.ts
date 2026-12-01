@@ -321,8 +321,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   craftGear(g: GearId): string {
     const info = gearInfo(g);
     if (info.forge) return this.orderTool(g);
-    if (!this.stock.has(info.cost)) return `Il manque ${bagToString(this.stock.missing(info.cost))}`;
-    this.stock.take(info.cost);
+    if (!this.spend(info.cost)) return `Il manque ${bagToString(this.missingAll(info.cost))}`;
     this.armory[g]++;
     this.distributeGear();
     return `Fabriqué : ${info.name}`;
@@ -463,6 +462,30 @@ export class Colony extends Phaser.Events.EventEmitter {
   canAfford(cost: Bag) {
     const a = this.available();
     return ITEM_LIST.every((i) => (a[i] ?? 0) >= (cost[i] ?? 0));
+  }
+
+  /** Ce qui manque, stock + sacs compris. */
+  missingAll(cost: Bag): Bag {
+    const a = this.available();
+    const out: Bag = {};
+    for (const i of ITEM_LIST) {
+      const m = (cost[i] ?? 0) - (a[i] ?? 0);
+      if (m > 0) out[i] = m;
+    }
+    return out;
+  }
+
+  /** Paie un coût : d'abord le stock, puis ce que portent les villageois. */
+  spend(cost: Bag): boolean {
+    if (!this.canAfford(cost)) return false;
+    const rest = { ...cost };
+    const fromStock = this.stock.take(rest);
+    for (const i of ITEM_LIST) rest[i] = (rest[i] ?? 0) - (fromStock[i] ?? 0);
+    for (const v of this.villagers) {
+      if (!v.recruited || v.dead) continue;
+      for (const i of ITEM_LIST) if ((rest[i] ?? 0) > 0) rest[i]! -= v.inv.remove(i, rest[i]!);
+    }
+    return true;
   }
 
   /** Message utile mais répétitif : au plus une fois par jour. */
@@ -993,8 +1016,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (!Number.isInteger(slot) || slot < 0 || slot >= f.length) return "Emplacement invalide";
     if (f[slot]) return "Emplacement déjà occupé";
     const cost = FURNITURE[id].cost;
-    if (!this.stock.has(cost)) return `Il manque ${bagToString(this.stock.missing(cost))}`;
-    this.stock.take(cost);
+    if (!this.spend(cost)) return `Il manque ${bagToString(this.missingAll(cost))}`;
     f[slot] = id;
     this.emit("building:changed", b);
     return `Meuble installé : ${FURNITURE[id].name}`;
@@ -1023,7 +1045,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   startFloor(b: Building): string {
     if (!canAddFloor(b)) return `${BLUEPRINTS[b.type].name} : pas d'étage possible`;
     const cost = floorCost(b);
-    if (!this.stock.has(cost)) return `Il manque ${bagToString(this.stock.missing(cost))} pour l'étage`;
+    if (!this.canAfford(cost)) return `Il manque ${bagToString(this.missingAll(cost))} pour l'étage`;
     b.upgrading = true;
     b.delivered = {};
     this.emit("building:changed", b);
@@ -1114,8 +1136,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (next >= TIERS.length) return "Le village est déjà au rang maximal";
     const st = this.tierStatus(next);
     if (!st.ok) return `Conditions non remplies pour devenir ${st.tier.name}`;
-    if (!this.stock.has(st.cost)) return `Il manque ${bagToString(this.stock.missing(st.cost))}`;
-    this.stock.take(st.cost);
+    if (!this.spend(st.cost)) return `Il manque ${bagToString(this.missingAll(st.cost))}`;
     this.tier = next;
     return `Le village devient un ${st.tier.name} ! Équipe max : ${this.teamCap()}`;
   }
@@ -1136,8 +1157,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     const st = this.techState(id);
     if (st === "done") return `${t.name} : déjà connu`;
     if (st === "locked") return t.requires && !this.has(t.requires) ? `Il faut d'abord ${TECHS[t.requires].name}` : `Il faut un village de rang ${TIERS[t.tier].name}`;
-    if (!this.stock.has(t.cost)) return `Il manque ${bagToString(this.stock.missing(t.cost))}`;
-    this.stock.take(t.cost);
+    if (!this.spend(t.cost)) return `Il manque ${bagToString(this.missingAll(t.cost))}`;
     this.research = { id, left: t.hours * MS_PER_GAME_HOUR };
     return `Recherche lancée : ${t.name} (${t.hours} h)`;
   }

@@ -21,7 +21,7 @@ export type Order =
   | { kind: "deposit" }
   | { kind: "build"; site: number; auto?: boolean }
   | { kind: "eat"; auto?: boolean }
-  | { kind: "sleep"; auto?: boolean }
+  | { kind: "sleep"; auto?: boolean; emptied?: boolean }
   | { kind: "attack"; wolf: number; auto?: boolean }
   | { kind: "talk"; npc: number; what: "chat" | "gift" | "recruit" }
   /** Détruire une tanière : réservé aux ordres du joueur. */
@@ -655,7 +655,8 @@ export class Villager {
     const foe = this.colony.wolfNear(this.tile, range, this.z) ?? this.colony.hostileNear(this.tile, range, this.z);
     // Sans arme face à une bête : on fuit vers le feu (on ne tue pas un loup à mains nues)
     this.fleeCd -= dt;
-    if (foe && !(foe instanceof Villager) && !this.weapon && this.recruited && foe.kind !== "deer") {
+    const hurt = this.health < this.maxHealth * 0.3;
+    if (foe && !(foe instanceof Villager) && (!this.weapon || hurt) && this.recruited && foe.kind !== "deer") {
       if (this.fleeCd <= 0) {
         this.fleeCd = 4000;
         // Refuge : près d'un feu du village, sinon près du camp (une case praticable, pas le bâtiment lui-même)
@@ -671,7 +672,7 @@ export class Villager {
           this.current = { kind: "move", to: path[path.length - 1], auto: true };
           this.path = path;
           this.fighting = false;
-          if (Math.random() < 0.3) this.colony.toast(`${this.name} fuit : il lui faut une arme !`);
+          if (Math.random() < 0.3) this.colony.toast(hurt && this.weapon ? `${this.name}, blessé, se replie vers le feu` : `${this.name} fuit : il lui faut une arme !`);
         }
       }
       if (this.path.length > 0) return this.walk(dt);
@@ -800,13 +801,13 @@ export class Villager {
     const occ = this.occupation;
 
     if (occ === "guard") {
- const wolf = this.weapon && c.wolves.find((w) => !w.dead && w.kind !== "deer" && w.z === this.z && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 12);
+ const wolf = this.weapon && this.health >= this.maxHealth * 0.5 && c.wolves.find((w) => !w.dead && w.kind !== "deer" && w.z === this.z && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 12);
       if (wolf) return { kind: "attack", wolf: wolf.id, auto: true };
     }
     if (occ === "build" || occ === "free" || occ === "guard") {
       const site = this.pickSite();
       if (site) return { kind: "build", site: site.id, auto: true };
-      const broken = c.buildings.find((b) => b.owner === undefined && b.built && b.hp !== undefined && b.hp < maxHp(b) && c.stock.has(repairCost(b)));
+      const broken = c.buildings.find((b) => b.owner === undefined && b.built && b.hp !== undefined && b.hp < maxHp(b) && c.canAfford(repairCost(b)));
       if (broken && (occ === "build" || !night)) return { kind: "repair", site: broken.id, auto: true };
     }
     if (occ === "guard") {
@@ -827,7 +828,7 @@ export class Villager {
     if (occ === "smith") {
       const f = mine("forge");
       const t = c.craftQueue[0];
-      return f && t && c.stock.has(craftCost(t)) ? { kind: "work", what: "smith", site: f.id, auto: true } : null;
+      return f && t && c.canAfford(craftCost(t)) ? { kind: "work", what: "smith", site: f.id, auto: true } : null;
     }
     if (occ === "research") {
       const place = mine("library") ?? mine("hall");
@@ -976,6 +977,8 @@ export class Villager {
   private idle() {
     const c = this.colony;
     if (this.z !== 0) return void this.begin({ kind: "move", to: this.campCenter(), auto: true, z: 0 }); // remonter
+    // Rien à faire : autant déposer ce qu'on porte (le village en a peut-être besoin)
+    if (!this.inv.isEmpty() && c.stock.acceptsAny(this.inv.slots.filter((x) => x).map((x) => x!.item)) && c.nearestStorage(this.tile) && this.begin({ kind: "deposit" })) return;
     const w = c.world;
     const fire = c.clock.isNight() ? c.ownLights(this.campCenter())[0] : undefined;
     const center = fire ? { x: fire.x, y: fire.y } : this.campCenter();
@@ -1395,8 +1398,7 @@ export class Villager {
           ms = craftMs(t) / (1 + (this.cm.smith ?? 0));
           run = () => {
             const cost = craftCost(t);
-            if (c.craftQueue[0] !== t || !c.stock.has(cost)) return;
-            c.stock.take(cost);
+            if (c.craftQueue[0] !== t || !c.spend(cost)) return;
             if (cost.iron && bonus()) c.stock.add({ iron: 1 }); // talent : économise du fer
             c.craftQueue.shift();
             if (isGear(t)) c.addGear(t);
@@ -1431,8 +1433,8 @@ export class Villager {
         const b = c.building(o.site);
         if (!b || !b.built || b.hp === undefined || b.hp >= maxHp(b)) return fail();
         const cost = repairCost(b);
-        if (!c.stock.has(cost)) {
-          if (!o.auto) c.toast(`Réparation : il manque ${bagToString(c.stock.missing(cost))}`);
+        if (!c.canAfford(cost)) {
+          if (!o.auto) c.toast(`Réparation : il manque ${bagToString(c.missingAll(cost))}`);
           return fail();
         }
         if (!go(adjacentTo(b.x, b.y, b.w, b.h))) return fail();
@@ -1442,8 +1444,7 @@ export class Villager {
           left: 2500,
           wobble: true,
           run: () => {
-            if (c.building(b.id) !== b || !c.stock.has(cost)) return;
-            c.stock.take(cost);
+            if (c.building(b.id) !== b || !c.spend(cost)) return;
             b.hp = maxHp(b);
             c.emit("building:changed", b);
             this.gainXp("build", 8);
@@ -1501,6 +1502,12 @@ export class Villager {
       }
 
       case "sleep": {
+        // On vide son sac au stock avant d'aller dormir
+        if (!o.emptied && !this.inv.isEmpty() && c.stock.acceptsAny(this.inv.slots.filter((x) => x).map((x) => x!.item)) && c.nearestStorage(this.tile)) {
+          this.queue.unshift({ ...o, emptied: true });
+          if (this.begin({ kind: "deposit" })) return true;
+          this.queue.shift();
+        }
         const hut = c.freeBed(this.tile);
         if (hut && go(adjacentTo(hut.x, hut.y, hut.w, hut.h))) {
           hut.sleepers = [...(hut.sleepers ?? []), this.id];

@@ -827,8 +827,9 @@ export class GameScene extends Phaser.Scene {
     this.selection.forEach((v) => v.enqueue({ kind: "build", site: b.id }));
     // Prévenir si le stock ne couvrira pas tous les chantiers en attente
     const need = this.pendingNeeds();
-    const short = Object.entries(need).filter(([k, n]) => (this.colony.stock.items as Record<string, number>)[k] < n);
-    if (short.length) this.game.events.emit("toast", `Plan posé · le stock ne suffit pas pour tous les chantiers (manque : ${short.map(([k, n]) => `${n - (this.colony.stock.items as Record<string, number>)[k]} ${k === "wood" ? "bois" : k === "stone" ? "pierre" : k}`).join(", ")})`);
+    const have = this.colony.available() as Record<string, number>;
+    const short = Object.entries(need).filter(([k, n]) => (have[k] ?? 0) < n);
+    if (short.length) this.game.events.emit("toast", `Plan posé · stock + sacs ne suffisent pas pour tous les chantiers (manque : ${bagToString(Object.fromEntries(short.map(([k, n]) => [k, n - (have[k] ?? 0)])))})`);
     if (!again) return this.stopPlacing();
     // « Encore » : on prépare le plan suivant juste à côté
     const bp = BLUEPRINTS[p.type];
