@@ -154,6 +154,8 @@ export class Villager {
   fleeing = false;
   private huntCd = 0;
   private fleeCd = 0;
+  /** Juste revenu au camp : les bêtes l'ignorent un moment (pas de mort en boucle). */
+  graceLeft = 0;
   private breachId: number | null = null;
   private abilityCd = 3000;
   /** Expérience par compétence. */
@@ -639,6 +641,7 @@ export class Villager {
     }
     this.tickNeeds(dt);
     if (this.dead) return;
+    if (this.graceLeft > 0) this.graceLeft -= dt;
 
     if (this.sleeping) {
       const restored = this.energy >= 100 || (this.energy >= 70 && !this.colony.clock.isNight());
@@ -1729,6 +1732,7 @@ export class Villager {
     this.hunger = 50;
     this.energy = 70;
     this.health = this.maxHealth * 0.6;
+    this.graceLeft = MS_PER_GAME_HOUR; // une heure de répit pour se mettre à l'abri
     this.warnedNoFood = false;
     this.sprite?.setTexture(this.texture).setPosition(px(this.tile.x), px(this.tile.y));
     c.toast(`${this.name} est de retour au camp`);
