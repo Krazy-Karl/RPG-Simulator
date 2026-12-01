@@ -35,6 +35,7 @@ export type Order =
   | { kind: "work"; what: "tend" | "cook" | "smith" | "study" | "plant"; site: number; at?: Point; auto?: boolean };
 
 export interface VillagerSave {
+  id?: number;
   name: string;
   x: number;
   y: number;
@@ -50,6 +51,7 @@ export interface VillagerSave {
   trust?: number;
   home?: Point;
   lastChatDay?: number;
+  gifts?: [number, number];
   tint?: number;
   skin?: number;
   cls?: ClassId;
@@ -132,6 +134,8 @@ export class Villager {
   trust = 0;
   home: Point;
   lastChatDay = -1;
+  /** [jour, cadeaux reçus ce jour-là] : les cadeaux suivants comptent de moins en moins. */
+  gifts: [number, number] = [-1, 0];
   tint = 0xffffff;
   /** Apparence (numéro de personnage dans Tiny Dungeon) ; 0 = héros. */
   skin = 0;
@@ -374,6 +378,7 @@ export class Villager {
     v.trust = s.trust ?? 0;
     v.home = s.home ?? { x: s.x, y: s.y };
     v.lastChatDay = s.lastChatDay ?? -1;
+    v.gifts = s.gifts ?? [-1, 0];
     v.tint = s.tint ?? 0xffffff;
     v.skin = s.skin ?? 0;
     v.cls = s.cls ?? "warrior";
@@ -412,6 +417,7 @@ export class Villager {
       energy: this.energy,
       health: this.health,
       slots: this.inv.slots.map((s) => (s ? { ...s } : null)),
+      id: this.id,
       dead: this.dead,
       respawnLeft: this.respawnLeft,
       z: this.z,
@@ -420,6 +426,7 @@ export class Villager {
       trust: this.trust,
       home: this.home,
       lastChatDay: this.lastChatDay,
+      gifts: this.gifts,
       tint: this.tint,
       skin: this.skin,
       cls: this.cls,
@@ -513,8 +520,10 @@ export class Villager {
         return "Va manger";
       case "sleep":
         return "Va dormir";
-      case "attack":
-        return "Attaque un loup";
+      case "attack": {
+        const kind = this.colony.wolves.find((w) => w.id === o.wolf)?.kind;
+        return kind === "deer" ? "Chasse un cerf" : kind === "spider" ? "Attaque une araignée" : "Attaque un loup";
+      }
       case "raid":
         return "Détruit une tanière";
       case "dig":
@@ -740,7 +749,7 @@ export class Villager {
     const occ = this.occupation;
 
     if (occ === "guard") {
-      const wolf = c.wolves.find((w) => !w.dead && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 12);
+      const wolf = c.wolves.find((w) => !w.dead && w.kind !== "deer" && w.z === this.z && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 12);
       if (wolf) return { kind: "attack", wolf: wolf.id, auto: true };
     }
     if (occ === "build" || occ === "free" || occ === "guard") {
@@ -757,6 +766,7 @@ export class Villager {
     if (occ === "farm") {
       const fields = c.buildings.filter((b) => b.type === "field" && b.built && b.owner === undefined && c.clock.minutes - (b.tendedAt ?? -1e9) > 60);
       const f = fields.sort((a, b) => Math.abs(a.x - this.tile.x) + Math.abs(a.y - this.tile.y) - (Math.abs(b.x - this.tile.x) + Math.abs(b.y - this.tile.y)))[0];
+      if (c.stock.items.food + c.stock.items.meal >= c.stock.cap() * 0.4) return null; // assez de réserves : on laisse de la place
       return f && c.season() !== 3 ? { kind: "work", what: "tend", site: f.id, auto: true } : null;
     }
     if (occ === "cook") {
@@ -792,15 +802,18 @@ export class Villager {
     if (c.stock.free() <= 0 && !night) return null; // entrepôts pleins : rien à récolter
 
     let type: ObjType | null = null;
-    if (occ === "wood") type = "tree";
-    else if (occ === "stone") type = "rock";
-    else if (occ === "food") type = "bush";
+    // Pas plus de 40 % des entrepôts pour une seule ressource : il reste de la place pour la nourriture
+    const share = (i: "wood" | "stone") => c.stock.items[i] >= c.stock.cap() * 0.4;
+    if (occ === "wood") type = share("wood") ? null : "tree";
+    else if (occ === "stone") type = share("stone") ? null : "rock";
+    else if (occ === "food") type = c.stock.items.food + c.stock.items.meal >= c.stock.cap() * 0.4 ? null : "bush";
     else if (occ === "free" || occ === "guard") {
       const s = c.stock.items;
       type = s.food < 10 ? "bush" : s.wood < 30 ? "tree" : s.stone < 15 ? "rock" : null;
     }
     if (!type) return null;
-    const target = this.findTarget(type, camp, night);
+    // Rien à moins de 18 cases : le jour, on pousse jusqu'à 32 avant de se rabattre ailleurs.
+    const target = this.findTarget(type, camp, night) ?? (night ? null : this.findTarget(type, camp, night, 0, 32));
     if (!target && type === "rock") {
       // Plus de rochers : le mineur descend à la mine (filons, puis galeries), sinon il creuse la montagne
       for (const e of c.entrances()) {
@@ -854,14 +867,14 @@ export class Villager {
   }
 
   /** Élément récoltable le plus proche (≤ 18 cases du camp), pas déjà visé ; la nuit, seulement à la lumière. */
-  private findTarget(type: ObjType, camp: Point, night: boolean, z = 0): Point | null {
+  private findTarget(type: ObjType, camp: Point, night: boolean, z = 0, r = 18): Point | null {
     const c = this.colony;
     const claimed = c.claimedTargets();
     let best: Point | null = null;
     let bd = Infinity;
     for (const o of c.layer(z).objects.values()) {
       if (o.type !== type || !isHarvestable(o)) continue;
-      if (Math.abs(o.x - camp.x) + Math.abs(o.y - camp.y) > 18) continue;
+      if (Math.abs(o.x - camp.x) + Math.abs(o.y - camp.y) > r) continue;
       const k = `${z}:${key(o)}`;
       if (claimed.has(k) || (this.badTargets.get(k) ?? 0) > this.elapsed) continue;
       if (z === 0 && night && !c.inLight(o)) continue; // sous terre, il fait toujours noir : on travaille à la torche
@@ -879,7 +892,7 @@ export class Villager {
     const c = this.colony;
     if (this.z !== 0) return void this.begin({ kind: "move", to: this.campCenter(), auto: true, z: 0 }); // remonter
     const w = c.world;
-    const fire = c.clock.isNight() ? c.lights()[0] : undefined;
+    const fire = c.clock.isNight() ? c.ownLights(this.campCenter())[0] : undefined;
     const center = fire ? { x: fire.x, y: fire.y } : this.campCenter();
     const dist = Math.abs(center.x - this.tile.x) + Math.abs(center.y - this.tile.y);
     if (fire && dist <= 2) return;
@@ -1048,7 +1061,9 @@ export class Villager {
 
     switch (o.kind) {
       case "move":
-        return go((p) => p.x === o.to.x && p.y === o.to.y) || fail();
+        if (go((p) => p.x === o.to.x && p.y === o.to.y)) return true;
+        if (!o.auto && this.recruited) c.toast(`${this.name} ne peut pas aller là (eau, falaise, hors de portée…)`);
+        return fail();
 
       case "harvest": {
         const obj = w.objectAt(o.at);
@@ -1123,6 +1138,7 @@ export class Villager {
             run: () => {
               if (!open(b) || c.building(b.id) !== b) return; // chantier terminé ou annulé entre-temps
               if (!adjacentTo(b.x, b.y, b.w, b.h)(this.tile)) return void this.queue.unshift(o); // déplacé : on y retourne
+              if (!bagIsEmpty(remaining(b))) return void this.queue.unshift(o); // annulé puis relancé : il manque de nouveau des matériaux
               c.completeBuilding(b, this.has("thrifty"));
               this.gainXp("build", 30);
             },
@@ -1357,7 +1373,14 @@ export class Villager {
       case "talk": {
         const npc = c.villagerById(o.npc);
         if (!npc || npc.recruited) return fail();
-        if (!go(adjacentTo(npc.tile.x, npc.tile.y))) return fail();
+        if (!go(adjacentTo(npc.tile.x, npc.tile.y))) {
+          {
+            const dropped = this.queue.filter((q) => q.kind === "talk" && q.npc === o.npc).length;
+            this.queue = this.queue.filter((q) => !(q.kind === "talk" && q.npc === o.npc));
+            c.toast(`${this.name} ne trouve pas de chemin jusqu'à ${npc.name}${dropped ? ` (${dropped + 1} ordres annulés)` : ""}`);
+          }
+          return fail();
+        }
         this.action = {
           ms: 1500,
           left: 1500,
@@ -1538,7 +1561,10 @@ export class Villager {
     if (this.dead) return;
     const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (this.colony.has("forge") ? 0.85 : 1) * (1 - Math.min(0.6, this.cm.armor ?? 0));
     this.health = Math.max(0, this.health - n * armor);
-    if (this.sleeping && this.bed === null) this.wake();
+    if (this.sleeping && this.bed === null) {
+      this.wake();
+      this.energy = Math.max(this.energy, 10); // sursaut d'adrénaline : de quoi se défendre sans se rendormir aussitôt
+    }
     if (this.sprite) {
       this.sprite.setTint(0xff7070);
       this.sprite.scene.time.delayedCall(150, () => this.sprite?.clearTint());

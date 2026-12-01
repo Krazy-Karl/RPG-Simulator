@@ -67,6 +67,8 @@ export class Colony extends Phaser.Events.EventEmitter {
   villagers: Villager[] = [];
   wolves: Wolf[] = [];
   private nextId = 1;
+  /** Nombre de pillards du dernier raid (le butin total est partagé entre eux). */
+  raidSize = 3;
   private wolfTimer = 0;
   /** Vitesse d'évolution du monde sans le joueur (0 = figé). */
   evolution = 1;
@@ -116,7 +118,9 @@ export class Colony extends Phaser.Events.EventEmitter {
         this.nextId = Math.max(this.nextId, b.id + 1);
       }
       Object.assign(this.stock.items, save.stock);
-      for (const vs of save.villagers) this.villagers.push(Villager.load(this, this.nextId++, vs));
+      // Les identifiants sont conservés (anciennes sauvegardes : on en attribue de nouveaux)
+      for (const vs of save.villagers) if (vs.id !== undefined) this.nextId = Math.max(this.nextId, vs.id + 1);
+      for (const vs of save.villagers) this.villagers.push(Villager.load(this, vs.id ?? this.nextId++, vs));
       if (!save.villagers[0]?.occupation) this.villagers[0].occupation = "wait";
       this.nextStrangerDay = save.nextStrangerDay ?? this.clock.day + 1;
       this.evolution = save.evolution ?? 1;
@@ -446,8 +450,10 @@ export class Colony extends Phaser.Events.EventEmitter {
     const order = ["gold", "iron", "food", "stone", "wood"] as const;
     let room = 30;
     const stolen: Bag = {};
+    // Le raid entier emporte au plus ~25 % du stock : chaque pillard en prend sa part
+    const share = 0.25 / Math.max(1, this.raidSize);
     for (const i of order) {
-      const n = Math.min(room, Math.ceil(this.stock.items[i] * 0.25));
+      const n = Math.min(room, Math.ceil(this.stock.items[i] * share));
       if (n <= 0) continue;
       this.stock.items[i] -= n;
       stolen[i] = n;
@@ -496,6 +502,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     }
     if (!edges.length) return;
     const start = edges[Math.floor(Math.random() * edges.length)];
+    this.raidSize = n;
     for (let i = 0; i < n; i++) {
       const p = this.world.nearestWalkable({ x: start.x + (i % 3) - 1, y: start.y + Math.floor(i / 3) });
       const v = new Villager(this, this.nextId++, p, enemy ? `${enemy.name} (guerrier)` : BANDITS.slice(0, -1));
@@ -531,10 +538,12 @@ export class Colony extends Phaser.Events.EventEmitter {
         this.stock.add({ food: fromStock });
         return this.toast("Il faut 3 nourriture pour faire un cadeau");
       }
-      const gain = Math.round(15 * npc.mul("gift"));
+      if (npc.gifts[0] !== day) npc.gifts = [day, 0];
+      npc.gifts[1]++;
+      const gain = Math.max(1, Math.round((15 * npc.mul("gift")) / npc.gifts[1]));
       npc.trust = Math.min(100, npc.trust + gain);
       this.factionEvent(npc.hamletId, FACTION_EVENTS.gift, `Tu as offert un cadeau à ${npc.name}`);
-      return this.toast(`${npc.name} accepte ton cadeau (+${gain} confiance)`);
+      return this.toast(`${npc.name} accepte ton cadeau (+${gain} confiance)${npc.gifts[1] > 1 ? " — les cadeaux du jour comptent de moins en moins" : ""}`);
     }
     if (this.isHostile(npc)) return this.toast(`${npc.name} refuse : sa faction t'est hostile`);
     if (npc.trust < TRUST_TO_RECRUIT) return this.toast(`${npc.name} ne te fait pas encore assez confiance (${TRUST_TO_RECRUIT} % requis)`);
@@ -552,7 +561,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (npc.sprite) npc.sprite.angle = 0;
     npc.hunger = 70;
     npc.energy = 80;
-    npc.health = 100;
+    npc.health = npc.maxHealth;
     this.emit("villager:recruited", npc);
     this.toast(`${npc.name} rejoint le village !`);
   }
@@ -718,7 +727,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     return b;
   }
 
-  canPlace(type: BuildingType, x: number, y: number) {
+  canPlace(type: BuildingType, x: number, y: number, ignore?: Building) {
     const { w, h } = BLUEPRINTS[type];
     if (type === "stairs" && (!this.world.inBounds({ x, y }) || !this.stairsOk(x, y))) return false;
     for (let j = y; j < y + h; j++) {
@@ -728,6 +737,9 @@ export class Colony extends Phaser.Events.EventEmitter {
         if (this.world.heightAt(p) !== this.world.heightAt({ x, y })) return false; // tout le bâtiment sur la même hauteur
         if (this.world.objects.has(key(p)) || this.world.isBlocked(p)) return false;
         if (this.occupied(p)) return false;
+        if (this.world.isRamp(p) || this.world.caves.some((c) => c.x === i && c.y === j)) return false; // ne pas boucher une rampe ou une grotte
+        // Bâtiments praticables (entrée de mine, porte, champ, escalier…) : pas bloquants mais occupés
+        if (this.buildings.some((b) => b !== ignore && i >= b.x && i < b.x + b.w && j >= b.y && j < b.y + b.h)) return false;
       }
     }
     return true;
@@ -739,7 +751,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       b.delivered = {};
       b.floors = floorsOf(b) + 1;
       const bp = BLUEPRINTS[b.type];
-      if (bp.storage) b.storage = Math.round(bp.storage * (1 + 0.75 * (b.floors - 1)));
+      if (bp.storage) b.storage = Math.round((b.starter ? 100 : bp.storage) * (1 + 0.75 * (b.floors - 1)));
       this.emit("building:changed", b);
       this.toast(`Étage terminé : ${bp.name} (${b.floors} étages)`);
       return;
@@ -790,6 +802,9 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Poser un meuble dans une maison (payé sur le stock). */
   placeFurniture(b: Building, slot: number, id: FurnitureId): string {
     const f = furnitureOf(b);
+    if (!b.built || !isHouse(b)) return "Seules les maisons terminées se meublent";
+    if (!FURNITURE[id]) return "Meuble inconnu";
+    if (!Number.isInteger(slot) || slot < 0 || slot >= f.length) return "Emplacement invalide";
     if (f[slot]) return "Emplacement déjà occupé";
     const cost = FURNITURE[id].cost;
     if (!this.stock.has(cost)) return `Il manque ${bagToString(this.stock.missing(cost))}`;
@@ -887,9 +902,11 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (bp.tier && this.tier < bp.tier) return { ok: false, reason: `Rang ${TIERS[bp.tier].name} requis` };
     if (bp.workshopOf) {
       const [kind, id] = bp.workshopOf.split(":");
-      const ok = this.villagers.some((v) => v.recruited && (kind === "job" ? v.job === id && v.jobLevel() >= 2 : v.cls === id && v.classLevel() >= 2));
+      // Cuisinier et Forgeron ne progressent qu'à leur atelier : il leur suffit d'être là.
+      const need = kind === "job" && (id === "cook" || id === "smith") ? 0 : 2;
+      const ok = this.villagers.some((v) => v.recruited && (kind === "job" ? v.job === id && v.jobLevel() >= need : v.cls === id && v.classLevel() >= need));
       const label = kind === "job" ? JOBS[id as JobId].name : CLASSES_NAME[id] ?? id;
-      if (!ok) return { ok: false, reason: `Il faut un ${label} niveau 2` };
+      if (!ok) return { ok: false, reason: need ? `Il faut un ${label} niveau ${need}` : `Il faut un ${label} dans l'équipe` };
       if (this.buildings.some((b) => b.type === type && b.owner === undefined)) return { ok: false, reason: "Déjà construit" };
     }
     if (type === "hall") {
@@ -978,7 +995,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   relocate(b: Building, x: number, y: number): boolean {
     const blocks = !BLUEPRINTS[b.type].walkable;
     this.world.setBlocked(b.x, b.y, b.w, b.h, false);
-    if (!this.canPlace(b.type, x, y)) {
+    if (!this.canPlace(b.type, x, y, b)) {
       if (blocks) this.world.setBlocked(b.x, b.y, b.w, b.h, true);
       return false;
     }
@@ -1081,6 +1098,11 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   lights() {
     return this.buildings.filter((b) => b.built && BLUEPRINTS[b.type].light);
+  }
+
+  /** Feux du village (pas ceux des hameaux voisins), le plus proche de `from` en premier. */
+  ownLights(from: Point) {
+    return this.lights().filter((b) => b.owner === undefined).sort((a, b) => Math.abs(a.x - from.x) + Math.abs(a.y - from.y) - (Math.abs(b.x - from.x) + Math.abs(b.y - from.y)));
   }
 
   foodAvailable(v: Villager) {

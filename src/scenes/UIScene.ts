@@ -776,7 +776,7 @@ export class UIScene extends Phaser.Scene {
       btns.push(act("Construire", "bld:build"), act("Déplacer", "bld:move"), act("Annuler le chantier", "bld:cancel"));
     } else {
       if (b.storage > 0) btns.push(act("Déposer ici", "bld:deposit"));
-      if (b.type === "hut" || b.type === "stonehouse") btns.push(act("Dormir ici", "bld:sleep"));
+      if (isHouse(b)) btns.push(act("Dormir ici", "bld:sleep"));
       if (b.type === "hall") btns.push(this.button("Ouvrir le village", () => {
         close();
         this.openModal(this.village);

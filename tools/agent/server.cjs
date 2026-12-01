@@ -2,11 +2,13 @@
  * Serveur de jeu pour agents : le vrai jeu tourne dans un navigateur sans écran (Playwright),
  * piloté par une petite API HTTP locale. Le temps est arrêté ; on l'avance avec /advance.
  *
+ * Arrêt : pkill -f -- "--port 5101"
  *   node tools/agent/server.cjs --port 5101 --seed 11 [--main job --job lumberjack --class warrior --evo 1] [--game http://localhost:4173]
  *
  * GET  /state            état compact (village, équipe, bâtiments, factions, nouveaux messages et erreurs)
- * GET  /look?x=&y=&r=    carte ASCII autour d'un point (légende incluse)
- * GET  /sites?type=      emplacements valides (et accessibles) pour un bâtiment, près du camp
+ * GET  /look?x=&y=&r=&z= carte ASCII autour d'un point (z=1 : sous-sol ; légende incluse)
+ * GET  /sites?type=&x=&y= emplacements valides (et accessibles) pour un bâtiment, autour du camp ou de (x,y)
+ * Les messages du jeu sont livrés une seule fois : dans la réponse de /advance ou du /state suivant.
  * GET  /help             liste des commandes
  * POST /cmd   {action, ...}   un ordre (voir /help)
  * POST /advance {hours}       fait passer le temps (heures de jeu, max 48 par appel)
@@ -74,50 +76,64 @@ const HELP = {
       team: c.villagers.filter((v) => v.recruited).map((v) => ({ id: v.id, name: v.name, spec: [v.specLabel(v.mainKind), v.specLabel(v.mainKind === 'class' ? 'job' : 'class')].filter(Boolean).join(' + ') + (v.affinity ? ' (affinité)' : ''), occ: v.occupation, status: v.status, tile: v.tile, z: v.z, hp: `${Math.round(v.health)}/${v.maxHealth}`, hunger: Math.round(v.hunger), energy: Math.round(v.energy), orders: v.orderCount, inv: v.inv.slots.filter(Boolean).map((s) => `${s.item}:${s.n}`).join(' '), points: { general: v.skillPoints, main: v.specPoints(v.mainKind), sub: v.specPoints(v.mainKind === 'class' ? 'job' : 'class') }, dead: v.dead })),
       strangers: c.villagers.filter((v) => !v.recruited).map((v) => ({ id: v.id, name: v.name, spec: v.specLabel(v.mainKind), trust: v.trust, hamlet: c.hamlet(v.hamletId)?.name ?? null, hostile: c.isHostile(v), raider: v.raider, tile: v.tile })),
       buildings: c.buildings.filter((b) => b.owner === undefined).map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, built: b.built, ...(b.upgrading ? { upgrading: true } : {}), ...(b.floors > 1 ? { floors: b.floors } : {}), ...(b.hp !== undefined ? { hp: b.hp } : {}) })),
-      factions: c.hamlets.map((h) => ({ name: h.name, rel: h.rel, pop: h.pop })),
+      factions: c.hamlets.map((h) => ({ id: h.id, name: h.name, rel: h.rel, pop: h.pop, at: { x: h.x, y: h.y }, memory: (h.memory || []).slice(0, 3).map((m) => `j${m.day + 1} ${m.text} (${m.delta})`) })),
+      beasts: c.wolves.filter((w) => !w.dead).map((w) => ({ id: w.id, kind: w.kind, tile: w.tile, z: w.z })),
+      dens: c.dens.map((d) => ({ id: d.id, x: d.x, y: d.y, level: d.level })),
       threats: { wolves: c.wolves.filter((w) => w.kind === 'wolf').length, spiders: c.wolves.filter((w) => w.kind === 'spider').length, deer: c.wolves.filter((w) => w.kind === 'deer').length, dens: c.dens.length, nextRaidDay: c.nextRaidDay + 1 },
       messages: msgs.slice(-25),
     };
   });
 
-  const look = (x, y, r) => ev(([x, y, r]) => {
-    const c = window.__colony, w = c.world;
+  const look = (x, y, r, z) => ev(([x, y, r, z]) => {
+    const c = window.__colony, w = c.layer(z);
     const rows = [];
     for (let j = y - r; j <= y + r; j++) {
       let row = '';
       for (let i = x - r; i <= x + r; i++) {
         const p = { x: i, y: j };
         if (!w.inBounds(p)) { row += ' '; continue; }
-        const v = c.villagers.find((v) => v.z === 0 && v.tile.x === i && v.tile.y === j && !v.dead);
+        const v = c.villagers.find((v) => v.z === z && v.tile.x === i && v.tile.y === j && !v.dead);
         const b = c.buildingAt(p); const o = w.objectAt(p); const t = w.terrain[j][i];
-        row += v ? (v.recruited ? '@' : c.isHostile(v) ? '!' : '?') : c.wolves.some((wl) => wl.z === 0 && wl.tile.x === i && wl.tile.y === j) ? 'W' : b ? (b.owner !== undefined ? 'h' : b.built ? 'B' : 'b') : c.denAt(p) ? 'D' : w.caves.some((cv) => cv.x === i && cv.y === j) ? 'C' : o ? { tree: 'T', rock: 'R', bush: o.berries ? '*' : ',' }[o.type] : w.isRamp(p) ? '/' : { water: '~', sand: ':', mountain: '^', rocky: w.heightAt(p) ? '%' : '.', grass: w.heightAt(p) ? '"' : '.' }[t];
+        row += v ? (v.recruited ? '@' : c.isHostile(v) ? '!' : '?') : c.wolves.some((wl) => wl.z === z && wl.tile.x === i && wl.tile.y === j) ? 'W' : b && z === 0 ? (b.owner !== undefined ? 'h' : b.built ? 'B' : 'b') : z === 0 && c.denAt(p) ? 'D' : c.entrances().some((e) => e.x === i && e.y === j) ? 'E' : z === 0 && w.caves?.some((cv) => cv.x === i && cv.y === j) ? 'C' : o ? ({ tree: 'T', rock: 'R', bush: o.berries ? '*' : ',', iron: 'F', gold: 'G' }[o.type] ?? '?') : w.isRamp?.(p) ? '/' : { water: '~', sand: ':', mountain: '^', rocky: w.heightAt?.(p) ? '%' : '.', grass: w.heightAt?.(p) ? '"' : '.' }[t] ?? '.';
       }
       rows.push(`${String(j).padStart(2)} ${row}`);
     }
-    return { origin: { x: x - r, y: y - r }, legend: '@ toi · ? inconnu · ! hostile · W bête · B bâtiment · b chantier · h bâtiment voisin · D tanière · C grotte · T arbre · R rocher · * baies · , buisson vide · ~ eau · : sable · ^ montagne · . sol · " plateau · % rocaille haute · / rampe', rows };
-  }, [x, y, r]);
+    return { origin: { x: x - r, y: y - r }, legend: '@ toi · ? inconnu · ! hostile · W bête · B bâtiment · b chantier · h bâtiment voisin · D tanière · E entrée grotte/mine · C grotte · F fer · G or · T arbre · R rocher · * baies · , buisson vide · ~ eau · : sable · ^ montagne · . sol · " plateau · % rocaille haute · / rampe', rows };
+  }, [x, y, r, z]);
 
-  const sites = (type) => ev((type) => {
-    const c = window.__colony, g = window.__game.scene.getScene('game'), sp = c.world.spawn;
+  const sites = (type, cx, cy) => ev(([type, cx, cy]) => {
+    const c = window.__colony, g = window.__game.scene.getScene('game'), sp = Number.isFinite(cx) && Number.isFinite(cy) ? { x: cx, y: cy } : c.world.spawn;
     const out = [];
-    g.startPlacing(type);
+    try { g.startPlacing(type); } catch (e) { return { error: `type inconnu : ${type}` }; }
     if (!g.placing) return { error: window.__msgs.slice(-1)[0] || 'impossible' };
-    for (let r = 2; r <= 14 && out.length < 8; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    for (let r = 2; r <= 25 && out.length < 8; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || out.length >= 8) continue;
       Object.assign(g.placing, { x: sp.x + dx, y: sp.y + dy, set: true }); g.updateGhost();
       if (g.placing.valid) out.push({ x: sp.x + dx, y: sp.y + dy });
     }
     g.stopPlacing();
-    return { type, sites: out };
-  }, type);
+    return { type, center: sp, sites: out };
+  }, [type, cx, cy]);
 
   const cmd = (body) => ev((b) => {
     const c = window.__colony, g = window.__game.scene.getScene('game');
     const V = (id) => c.villagers.find((v) => v.id === Number(id) && v.recruited);
     const before = window.__msgs.length;
-    const res = (ok, info) => ({ ok, info: info ?? window.__msgs.slice(before).join(' | ') ?? '' });
+    const REFUSED = /^(Il faut|Il manque|Déjà|Pas |Plus de|Rang|Technologie|Seules|Emplacement|Meuble inconnu|Impossible|Aucun|Entrepôts pleins|Vide d'abord|Talent|Branche|Verrouill|Niveau|Points?|Pas assez|Recherche en cours|Requiert|Non )/i;
+    const res = (ok, info) => {
+      info = info ?? window.__msgs.slice(before).join(' | ') ?? '';
+      if (ok === true && typeof info === 'string' && REFUSED.test(info.replace(/^\[[^\]]*\] /, ''))) ok = false;
+      return { ok, info };
+    };
     const z = Number(b.z || 0);
-    switch (b.action) {
+    const OCC = ['wait', 'free', 'wood', 'stone', 'food', 'build', 'guard', 'farm', 'hunt', 'cook', 'smith', 'research', 'grow'];
+    const needSite = ['buildsite', 'cancel', 'floor', 'furniture'];
+    if (needSite.includes(b.action) && !c.building(+b.site)) return res(false, 'bâtiment/chantier inconnu');
+    if (['talk', 'fight'].includes(b.action) && !c.villagers.some((v) => v.id === +b.npc && !v.recruited)) return res(false, 'PNJ inconnu (ou déjà recruté)');
+    if (b.action === 'attack' && !c.wolves.some((w) => w.id === +b.beast && !w.dead)) return res(false, 'bête inconnue');
+    if (b.action === 'raid' && !c.dens.some((d) => d.id === +b.den)) return res(false, 'tanière inconnue');
+    if (b.action === 'occupation' && !OCC.includes(b.occ)) return res(false, `occupation inconnue (${OCC.join('|')})`);
+    try { switch (b.action) {
       case 'move': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.clear(); v.enqueue({ kind: 'move', to: { x: +b.x, y: +b.y }, z }); return res(true); }
       case 'harvest': case 'dig': {
         const L = c.layer(z); const p = { x: +b.x, y: +b.y };
@@ -126,7 +142,7 @@ const HELP = {
         const v = b.id ? V(b.id) : c.villagers.filter((x) => x.recruited).sort((a, bb) => Math.abs(a.tile.x - p.x) + Math.abs(a.tile.y - p.y) - Math.abs(bb.tile.x - p.x) - Math.abs(bb.tile.y - p.y))[0];
         if (!v) return res(false, 'id inconnu'); v.enqueue({ kind: b.action, at: p, z }); return res(true, `ordre donné à ${v.name}`);
       }
-      case 'zone': { g.group = new Set((b.ids || c.villagers.filter((v) => v.recruited).map((v) => v.id)).map(Number)); g.viewZ = z; g.applyZone({ x: +b.x0, y: +b.y0 }, { x: +b.x1, y: +b.y1 }); return res(true, c.villagers.filter((v) => v.recruited).map((v) => `${v.name}:${v.orderCount}`).join(' ')); }
+      case 'zone': { const W = c.layer(z).terrain, cl = (v, m) => Math.max(0, Math.min(m - 1, Math.round(+v))); b.x0 = cl(b.x0, W[0].length); b.x1 = cl(b.x1, W[0].length); b.y0 = cl(b.y0, W.length); b.y1 = cl(b.y1, W.length); const vz = g.viewZ; g.group = new Set((b.ids || c.villagers.filter((v) => v.recruited).map((v) => v.id)).map(Number)); g.viewZ = z; g.applyZone({ x: +b.x0, y: +b.y0 }, { x: +b.x1, y: +b.y1 }); g.viewZ = vz; return res(true, c.villagers.filter((v) => g.group.has(v.id)).map((v) => `${v.name}:${v.orderCount} ordres`).join(' ')); }
       case 'build': { g.startPlacing(b.type); if (!g.placing) return res(false); Object.assign(g.placing, { x: +b.x, y: +b.y, set: true }); g.updateGhost(); const ok = g.placing.valid; if (!ok) { g.stopPlacing(); return res(false, g.placing?.reachable === false ? 'inaccessible' : 'emplacement invalide (occupé, hauteur, eau…)'); } const n = c.buildings.length; g.group = new Set(); g.selectedId = -1; g.confirmPlacing(); const site = c.buildings.length > n ? c.buildings[c.buildings.length - 1] : null; c.villagers.forEach((v) => (v.queue = v.queue.filter((o) => !(o.kind === 'build' && o.site === site?.id)))); g.selectedId = c.villagers[0].id; g.group = new Set([g.selectedId]); return res(!!site, site ? `chantier ${site.id}` : undefined); }
       case 'buildsite': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.enqueue({ kind: 'build', site: +b.site }); return res(true); }
       case 'cancel': { const s = c.building(+b.site); if (!s) return res(false, 'bâtiment inconnu'); return res(c.cancelSite(s)); }
@@ -145,11 +161,11 @@ const HELP = {
       case 'perk': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); return res(true, v.buyPerk(b.perk)); }
       case 'specperk': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); return res(true, v.buyClassPerk(b.node)); }
       default: return res(false, 'action inconnue (voir /help)');
-    }
+    } } catch (e) { return res(false, `paramètre invalide : ${e.message}`); }
   }, body);
 
   const advance = async (hours) => {
-    hours = Math.max(0, Math.min(48, Number(hours) || 1));
+    hours = Number(hours); hours = Math.max(0, Math.min(48, Number.isFinite(hours) ? hours : 1));
     const steps = Math.round((hours * 50000) / 200);
     await ev((steps) => { const c = window.__colony; for (let i = 0; i < steps; i++) c.update(200); }, steps);
     return state();
@@ -164,10 +180,12 @@ const HELP = {
         const data = body ? JSON.parse(body) : {};
         let out;
         if (url.pathname === '/state') out = await state();
-        else if (url.pathname === '/look') out = await look(+(url.searchParams.get('x') ?? 40), +(url.searchParams.get('y') ?? 30), Math.min(20, +(url.searchParams.get('r') ?? 10)));
-        else if (url.pathname === '/sites') out = await sites(url.searchParams.get('type'));
+        else if (url.pathname === '/look' && ['x', 'y', 'r', 'z'].some((k) => url.searchParams.has(k) && !Number.isFinite(+url.searchParams.get(k)))) out = { error: 'x, y, r, z doivent être des nombres' };
+        else if (url.pathname === '/look') out = await look(+(url.searchParams.get('x') ?? 40), +(url.searchParams.get('y') ?? 30), Math.min(30, +(url.searchParams.get('r') ?? 10)), +(url.searchParams.get('z') ?? 0));
+        else if (url.pathname === '/sites' && !url.searchParams.get('type')) out = { error: 'paramètre type requis (ex. /sites?type=hut)' };
+        else if (url.pathname === '/sites') out = await sites(url.searchParams.get('type'), url.searchParams.has('x') ? +url.searchParams.get('x') : NaN, url.searchParams.has('y') ? +url.searchParams.get('y') : NaN);
         else if (url.pathname === '/help') out = HELP;
-        else if (url.pathname === '/cmd' && data.action === 'save') { await ev(() => window.__game.scene.getScene('game').save()); await page.goto(`${GAME}/`); await page.waitForFunction(() => window.__colony && window.__game?.scene.getScene('ui')?.sys.isActive()); await ev(() => { window.__game.registry.set('speed', 0); window.__msgs = []; window.__game.events.on('toast', (m) => window.__msgs.push(m)); }); out = { ok: true, info: 'sauvegardé et rechargé' }; }
+        else if (url.pathname === '/cmd' && data.action === 'save') { await ev(() => window.__game.scene.getScene('game').save()); await page.goto(`${GAME}/`); await page.waitForFunction(() => window.__colony && window.__game?.scene.getScene('ui')?.sys.isActive()); await ev(() => { window.__game.registry.set('speed', 0); window.__msgs = []; window.__game.events.on('toast', (m) => window.__msgs.push(`[${window.__colony.clock.label()}] ${m}`)); }); out = { ok: true, info: 'sauvegardé et rechargé' }; }
         else if (url.pathname === '/cmd') out = await cmd(data);
         else if (url.pathname === '/advance') out = await advance(data.hours ?? url.searchParams.get('hours'));
         else out = { error: 'route inconnue', routes: ['/state', '/look', '/sites', '/help', '/cmd', '/advance'] };

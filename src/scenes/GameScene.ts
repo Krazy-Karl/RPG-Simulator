@@ -711,9 +711,10 @@ export class GameScene extends Phaser.Scene {
     const bp = BLUEPRINTS[p.type];
     const moving = p.moveId !== undefined ? this.colony.building(p.moveId) : undefined;
     // Pour un déplacement, l'emplacement actuel du bâtiment ne compte pas comme occupé
+    const blocks = moving && !BLUEPRINTS[moving.type].walkable;
     if (moving) this.colony.world.setBlocked(moving.x, moving.y, moving.w, moving.h, false);
-    p.valid = p.set && this.colony.canPlace(p.type, p.x, p.y);
-    if (moving) this.colony.world.setBlocked(moving.x, moving.y, moving.w, moving.h, true);
+    p.valid = p.set && this.colony.canPlace(p.type, p.x, p.y, moving);
+    if (moving && blocks) this.colony.world.setBlocked(moving.x, moving.y, moving.w, moving.h, true);
     // Il faut aussi pouvoir l'atteindre (plateau sans rampe, forêt fermée…)
     p.reachable = true;
     if (p.valid) {

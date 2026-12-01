@@ -79,7 +79,7 @@ Décisions :
   Bûcheron/Mineur/Forgeron/Bâtisseur ↔ Guerrier · Chasseur ↔ Rôdeur · Druide/Érudit ↔ Mage · Cueilleur/Fermier/Cuisinier ↔ Clerc · Druide ↔ Clerc.
 - Vitesses de progression réglables (constantes `PROGRESSION`).
 - Chaque spécialité a son **arbre** (3-4 branches × 4 rangs). Points : principale = 1 par niveau ; secondaire = 1 tous les 2 niveaux.
-- **Ateliers et outils** : rang 1 libre ; **rang 2 : l'atelier de la spécialité** (constructible dès qu'un personnage atteint le niveau 2) ; **rangs 3-4 : l'outil** de la spécialité, fabriqué à la Forge par un Forgeron (fer, bois).
+- **Ateliers et outils** : rang 1 libre ; **rang 2 : l'atelier de la spécialité** (constructible dès qu'un personnage atteint le niveau 2 ; Forge et Cuisine dès qu'un Forgeron ou un Cuisinier est dans l'équipe, car ils ne progressent qu'à leur atelier) ; **rangs 3-4 : l'outil** de la spécialité, fabriqué à la Forge par un Forgeron (fer, bois).
 - Nouveaux métiers : Fermier (entretient les champs), Chasseur (gibier : viande, peaux), Cuisinier (repas plus nourrissants à la cuisine), Forgeron (outils à la forge), Érudit (accélère la recherche), Druide (fait pousser la nature).
 - Migration : Druide (classe) → métier Druide ; Artisan nain → métier Bâtisseur.
 - Ateliers (14) : Scierie, Taillerie, Herboristerie, Charpenterie, Grange, Pavillon de chasse, Cuisine, Forge, Bibliothèque, Cercle druidique (métiers) ; Caserne, Archerie, Tour arcanique, Chapelle (classes). Un seul de chaque.
@@ -115,7 +115,7 @@ Décisions :
 | Énergie | 100 → 0 en 18 h d'éveil ; dodo : 8 h en cabane, 12 h dehors ; à 0, il s'effondre |
 | Besoins auto | Mange sous 35 de faim ; dort sous 25 d'énergie la nuit (ou sous 10) |
 | Mort | Perte de l'inventaire, retour au camp 2 h plus tard (50 faim, 60 santé) |
-| Loups | La nuit, 1 au début puis +1 tous les 2 jours (max 5). 30 PV, morsure 8, lâchent 2 viandes |
+| Loups | La nuit, 1 au début puis +1 tous les 2 jours, +1 par tanière (max 9). 30 PV, morsure 8, lâchent 2 viandes |
 | Combat | Automatique au contact (10 dégâts / 0,9 s). Toucher un loup = ordre d'attaque |
 | Traits | Travailleur / Paresseux · Sobre / Glouton · Costaud / Peureux · Vif / Lent (2 par PNJ, jamais opposés) |
 | Métiers | Sans ordre, chaque recrue travaille seule selon son métier (Libre = nourriture < 10, puis bois < 30, puis pierre < 15, et les chantiers). La nuit, seulement à la lumière d'un feu, sinon elle reste près du feu. Le héros est en « Attente » par défaut |
@@ -136,7 +136,7 @@ Décisions :
 | Groupes | Toucher un portrait : seul ; appui long : ajouter / retirer ; « Tous ». Déplacement en formation, zone répartie (chacun prend la cible la plus proche de sa dernière), cible unique au plus proche, chantier / combat / tanière pour tous |
 | Construction | « + Encore » pose le plan et prépare le suivant à côté ; « ↶ » retire le dernier plan ; alerte si le stock ne couvre pas tous les chantiers ; plan refusé s'il est inaccessible |
 | Factions | Relation -100 à 100 : Ennemi ≤ -50, Hostile ≤ -15, Neutre, Amical ≥ 15, Allié ≥ 50. Cadeau +4, recrutement -6 (sauf allié), attaque -25, meurtre -40, loup tué près d'eux +3, tanière détruite près d'eux +10. La rancune s'estompe d'1 point par jour. Hostile : attaque à vue, refuse le recrutement. Mémoire : 6 derniers actes |
-| Raids | Dès le jour 5 (si le monde évolue), tous les 4 jours ÷ vitesse : 2 + 1 par 6 jours (max 6) pillards ; parfois un village ennemi. Ils volent 25 % du stock (max 30) puis fuient ; abattus, ils lâchent le butin |
+| Raids | Dès le jour 5 (si le monde évolue), tous les 4 jours ÷ vitesse : 2 + 1 par 6 jours (max 6) pillards ; parfois un village ennemi. Le raid entier vole au plus ~25 % du stock (partagé entre les pillards, max 30 chacun) puis fuit ; abattus, ils lâchent le butin |
 | Remparts | Palissade 60 PV, Mur de pierre 160 PV (Maçonnerie), Porte 100 PV (Palissades, franchissable par tes villageois seulement). Pillards bloqués : abattent le premier rempart (8 par coup). Réparation : ¼ du coût, les bâtisseurs réparent seuls |
 | Talents de classe | 4 branches × 4 rangs (combattants) ou 3 × 4. Rangs 3-4 : 2 points. Effets : dégâts, vitesse d'attaque, PV, armure (max 60 %), portée, fréquence et puissance de la capacité, vitesse, construction, récolte, récupération. Points partagés : 1 + ⅔ de la somme des niveaux de compétence |
 | Maisons | Cabane, Maison en pierre (2×2, 4 meubles/étage), Grande maison (3×2, 6 meubles, rang Village), Manoir (3×3, 9 meubles, rang Bourg) |
@@ -144,7 +144,7 @@ Décisions :
 | Réservé au joueur | Détruire une tanière, recruter, poser un plan de construction, dépenser des talents |
 | Classes | Guerrier (150 PV, +30 % dégâts, −15 % dégâts reçus, attire les loups) · Rôdeur (attaque à 3 cases, +15 % vitesse, +1 viande) · Mage (boule de feu 22 dégâts à 4 cases toutes les 5 s, éclaire à 3 cases) · Druide (mûrit les baies et plante des arbres toutes les 30 s, +1 nourriture) · Clerc (+6 PV aux alliés à 4 cases toutes les 4 s, retour des morts 2× plus rapide) · Artisan nain (construit +50 %, mine +30 %, +1 pierre) |
 | Inconnus | Dorment la nuit à leur campement, repartent après 7 jours sans recrutement |
-| Confiance | Départ 10-25 %. Discuter +8 (1×/jour), cadeau +15 (Glouton +24), recrutement à 60 % |
+| Confiance | Départ 10-25 %. Discuter +8 (1×/jour), cadeau +15 (Glouton +24), divisé par le nombre de cadeaux reçus le même jour (15, 8, 5…), recrutement à 60 % |
 
 ## Questions ouvertes
 
@@ -152,3 +152,13 @@ Décisions :
 - Taille du monde généré et biomes (forêt, plaine, désert, montagne, neige selon la saison ?).
 - Mort : pour l'instant, perte de l'inventaire et retour au camp (style Terraria). Mort définitive pour les PNJ recrutés ?
 - Choix de difficulté au lancement (réglages de faim, de dangers nocturnes) ?
+
+## Autonomie et garde-fous (retours des agents testeurs)
+
+- Récolte autonome dans un rayon de 18 cases autour de l'entrepôt le plus proche, puis jusqu'à 32 cases le jour s'il n'y a plus rien.
+- Bûcherons et mineurs s'arrêtent quand leur ressource occupe 40 % des entrepôts ; fermiers et cueilleurs quand nourriture + repas dépassent 40 % : il reste toujours de la place pour le reste.
+- La nuit, chacun rejoint le feu du village le plus proche (jamais celui d'un hameau).
+- On ne peut pas construire sur une rampe, une grotte, ni sur un bâtiment praticable (entrée de mine, porte, escalier, champ).
+- Un hameau vidé de ses habitants est abandonné et ne grandit plus.
+- Réveillé par une attaque, un dormeur épuisé retrouve un peu d'énergie (sursaut) au lieu de se rendormir aussitôt.
+- Les identifiants des personnages sont conservés dans la sauvegarde.

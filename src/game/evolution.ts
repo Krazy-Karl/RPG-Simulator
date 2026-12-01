@@ -124,6 +124,8 @@ export class Evolution {
 
   private growHamlet(h: Hamlet) {
     const c = this.c;
+    // Hameau vidé de ses habitants : abandonné, il ne grandit plus
+    if (h.pop <= 0 && !c.villagers.some((v) => v.hamletId === h.id)) return;
     const w = c.world;
     // Les habitants coupent un arbre ou cassent un rocher près du hameau (jamais près de ton camp)
     const claimed = c.claimedTargets();
