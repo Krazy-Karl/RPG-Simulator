@@ -23,6 +23,7 @@ export const HAMLET_TIERS = ["Hameau", "Village", "Bourg"];
 
 /** Tanière de loups : plus elle est grosse, plus il y a de loups la nuit. Seul le joueur peut la détruire. */
 export interface Den {
+  defended?: boolean;
   id: number;
   x: number;
   y: number;
@@ -177,7 +178,7 @@ export class Evolution {
     const c = this.c;
     const w = c.world;
     const max = Math.min(5, 1 + Math.floor(c.clock.day / 4));
-    if (c.dens.length < max && Math.random() < 0.1) {
+    if (c.dens.length < max && c.clock.day >= c.denCooldownDay && Math.random() < 0.1) {
       for (let tries = 0; tries < 120; tries++) {
         const p = { x: Math.floor(Math.random() * w.terrain[0].length), y: Math.floor(Math.random() * w.terrain.length) };
         if (!w.isWalkable(p) || w.terrain[p.y][p.x] === "sand" || c.inLight(p) || c.occupied(p)) continue;

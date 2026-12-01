@@ -206,7 +206,14 @@ Chacun agit environ une fois par heure, avec 45 % + 5 %/niveau de chances (× vi
 
 - Carte Normale (80×60) ou Grande (128×96, plus de grottes et jusqu'à 7 hameaux), choisie à la création.
 - Brouillard de guerre découpé en chunks de 16×16 (seuls les chunks modifiés sont redessinés) :
-  noir = inconnu, grisé = exploré, clair = en vue. Vue : 5 cases (+2 éclaireur, +2 rôdeur, +1 sur un plateau),
+  noir = inconnu, grisé = exploré, clair = en vue. Vue : 4 cases (+2 éclaireur, +2 rôdeur, +1 sur un plateau),
   feux 5, tours 9. Bêtes et étrangers ne se voient qu'en vue.
 - Occupation Éclaireur : va vers la frontière de l'inconnu le jour, rentre la nuit.
 - Alertes de découverte : hameaux, grottes, tanières.
+
+## Nuits, tanières, raids (retours des agents, v2)
+
+- Dès la 2e nuit, une meute sur deux part chasser vers le village : vers un villageois dehors (hors de la lumière), sinon vers le camp. Les feux restent un refuge.
+- Attaquer une tanière fait sortir ses gardiens (1 + niveau loups), même le jour ; elle ne tombe qu'une fois ses gardiens tués. Pas de nouvelle tanière pendant 3 jours après une destruction.
+- Un raid réveille les villageois armés qui dorment.
+- Messages une fois par jour : entrepôts pleins, plus de ressources à portée du camp.

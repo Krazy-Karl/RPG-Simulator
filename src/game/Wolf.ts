@@ -30,6 +30,10 @@ export class Wolf {
   private path: Point[] = [];
   private repath = 0;
   private biteCd = 0;
+  /** Meute en chasse : se dirige vers le village (s'arrête à la lumière des feux). */
+  prowl: Point | null = null;
+  /** Gardien de tanière : reste aussi le jour. */
+  guard = false;
   private wanderCd = 0;
 
   constructor(
@@ -116,6 +120,15 @@ export class Wolf {
       if (this.repath <= 0 || this.path.length === 0) {
         this.repath = 500;
         this.path = findPath(this.tile, adjacentTo(target.tile.x, target.tile.y), this.walkable, this.layer.canStep) ?? [];
+      }
+    } else if (this.prowl) {
+      // En chasse : on avance vers le village par étapes ; arrivée (ou lumière) : on rôde autour
+      if (Math.abs(this.prowl.x - this.tile.x) + Math.abs(this.prowl.y - this.tile.y) <= 4) this.prowl = null;
+      else if (this.path.length === 0) {
+        const goal = this.prowl;
+        const p = findPath(this.tile, (q) => Math.abs(q.x - goal.x) + Math.abs(q.y - goal.y) <= 4, this.walkable, this.layer.canStep);
+        if (p) this.path = p.slice(0, 10);
+        else this.prowl = null;
       }
     } else {
       this.wanderCd -= dt;

@@ -875,7 +875,10 @@ export class Villager {
         return { kind: "work", what: raw === "wood" ? "saw" : "cut", site: ws.id, auto: true };
       }
     }
-    if (c.stock.free() <= 0 && !night) return null; // entrepôts pleins : rien à récolter
+    if (c.stock.free() <= 0 && !night) {
+      c.notice("full", "Entrepôts pleins : les récolteurs s'arrêtent (construis un entrepôt)");
+      return null; // entrepôts pleins : rien à récolter
+    }
 
     let type: ObjType | null = null;
     // Une catégorie ne déborde pas sur plus de 40 % des entrepôts ordinaires : il reste de la place pour le reste
@@ -910,6 +913,7 @@ export class Villager {
       const t2 = this.findTarget("tree", camp, night);
       return t2 ? { kind: "harvest", at: t2, auto: true } : null;
     }
+    if (!target && !night) c.notice(`none:${type}`, `Plus de ${type === "tree" ? "arbres" : type === "rock" ? "rochers" : "baies"} à portée du camp : pose un entrepôt plus loin, ou une zone de récolte`);
     return target ? { kind: "harvest", at: target, auto: true } : null;
   }
 
@@ -1455,11 +1459,14 @@ export class Villager {
         }
         if (!den) return fail();
         if (!go(adjacentTo(den.x, den.y))) return fail();
+        c.denDefend(den);
         this.action = {
           ms: 6000,
           left: 6000,
           wobble: true,
           run: () => {
+            // Tant que ses gardiens vivent, la tanière tient : on combat d'abord
+            if (c.wolves.some((w) => w.guard && !w.dead && Math.abs(w.tile.x - den.x) + Math.abs(w.tile.y - den.y) <= 8)) return void this.queue.unshift(o);
             if (c.den(o.den)) {
               c.destroyDen(o.den);
               this.gainXp("combat", 40, 2);
@@ -1531,7 +1538,7 @@ export class Villager {
     else this.sprite.angle = 90;
   }
 
-  private wake() {
+  wake() {
     this.sleeping = false;
     this.releaseBed();
     if (this.sprite) {

@@ -78,6 +78,10 @@ export class Colony extends Phaser.Events.EventEmitter {
   villagers: Villager[] = [];
   wolves: Wolf[] = [];
   private nextId = 1;
+  /** Pas de nouvelle tanière avant ce jour (après en avoir détruit une). */
+  denCooldownDay = 0;
+  /** Messages « une fois par jour » déjà affichés. */
+  private notices = new Map<string, number>();
   /** Nombre de pillards du dernier raid (le butin total est partagé entre eux). */
   raidSize = 3;
   private wolfTimer = 0;
@@ -348,7 +352,9 @@ export class Colony extends Phaser.Events.EventEmitter {
       const owned = (Object.keys(WEAPONS) as WeaponId[]).filter((w) => this.armory[w] > 0);
       if (!owned.length) return null;
       const wantsBow = v.cls === "ranger" || (v.occupation === "hunt" && !v.hasClass);
-      owned.sort((a, b) => (wantsBow ? Number(b === "shortbow") - Number(a === "shortbow") : 0) || WEAPONS[b].dmg - WEAPONS[a].dmg);
+      // Les rôdeurs veulent l'arc ; les autres le prennent en dernier recours
+      const bowScore = (x: WeaponId) => (x === "shortbow" ? (wantsBow ? 1 : -1) : 0);
+      owned.sort((a, b) => bowScore(b) - bowScore(a) || WEAPONS[b].dmg - WEAPONS[a].dmg);
       return owned[0];
     };
     for (const v of [...team].sort((a, b) => Number(a.dead) - Number(b.dead) || prio(a) - prio(b))) {
@@ -447,10 +453,33 @@ export class Colony extends Phaser.Events.EventEmitter {
     return this.dens.find((d) => d.x === p.x && d.y === p.y);
   }
 
+  /** Message utile mais répétitif : au plus une fois par jour. */
+  notice(key: string, msg: string) {
+    if (this.notices.get(key) === this.clock.day) return;
+    this.notices.set(key, this.clock.day);
+    this.toast(msg);
+  }
+
+  /** On approche d'une tanière : ses loups sortent la défendre, même le jour (une fois). */
+  denDefend(d: Den) {
+    if (d.defended) return;
+    d.defended = true;
+    for (let i = 0; i < 1 + d.level; i++) {
+      const p = this.world.nearestWalkable({ x: d.x + (i % 2 ? 1 : -1), y: d.y + (i > 1 ? 1 : -1) });
+      const wolf = new Wolf(this, this.nextId++, p);
+      wolf.guard = true;
+      this.wolves.push(wolf);
+      this.emit("wolf:added", wolf);
+    }
+    this.toast("Les loups sortent défendre leur tanière !");
+  }
+
   destroyDen(id: number) {
     const d = this.den(id);
     if (!d) return;
     this.dens = this.dens.filter((x) => x !== d);
+    this.denCooldownDay = this.clock.day + 3; // pas de nouvelle tanière avant 3 jours
+    for (const w of this.wolves) if (w.guard) w.guard = false;
     this.world.setBlocked(d.x, d.y, 1, 1, false);
     this.emit("den:removed", d);
     this.toast("Tanière détruite ! Les nuits seront plus calmes");
@@ -626,6 +655,8 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (!edges.length) return;
     const start = edges[Math.floor(Math.random() * edges.length)];
     this.raidSize = n;
+    // L'alerte réveille ceux qui sont armés
+    for (const v of this.villagers) if (v.recruited && v.sleeping && v.weapon) v.wake();
     for (let i = 0; i < n; i++) {
       const p = this.world.nearestWalkable({ x: start.x + (i % 3) - 1, y: start.y + Math.floor(i / 3) });
       const v = new Villager(this, this.nextId++, p, enemy ? `${enemy.name} (guerrier)` : BANDITS.slice(0, -1));
@@ -720,7 +751,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     const night = this.clock.isNight();
     if (!night) {
       // Au lever du jour, les loups repartent
-      for (const w of [...this.wolves]) if (w.z === 0 && w.kind === "wolf") this.removeWolf(w);
+      for (const w of [...this.wolves]) if (w.z === 0 && w.kind === "wolf" && !w.guard) this.removeWolf(w);
       this.updateDeer(dt);
       this.wolfTimer = 0;
       return;
@@ -747,9 +778,14 @@ export class Colony extends Phaser.Events.EventEmitter {
       if (!den && ours.every((v) => Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) > 30)) continue;
       // Les loups chassent en meute : seuls au début, jusqu'à 4 ensemble plus tard
       const pack = Math.min(4, 1 + Math.floor(this.clock.day / 4), this.maxWolves() - this.wolves.filter((x) => x.kind === "wolf").length);
+      // Une meute sur deux part chasser vers le village (dès la 2e nuit) : un villageois dehors, sinon le camp
+      const outside = ours.filter((v) => v.z === 0 && !v.dead && !v.sheltered && !this.inLight(v.tile));
+      const prey = outside.sort((a, b) => Math.abs(a.tile.x - p.x) + Math.abs(a.tile.y - p.y) - (Math.abs(b.tile.x - p.x) + Math.abs(b.tile.y - p.y)))[0];
+      const prowl = this.clock.day >= 1 && Math.random() < 0.5 ? (prey ? { ...prey.tile } : { ...w.spawn }) : null;
       for (let i = 0; i < Math.max(1, pack); i++) {
         const q = i === 0 ? p : w.nearestWalkable({ x: p.x + (i % 2 ? 1 : -1), y: p.y + (i > 1 ? 1 : 0) });
         const wolf = new Wolf(this, this.nextId++, q);
+        wolf.prowl = prowl && { ...prowl };
         this.wolves.push(wolf);
         this.emit("wolf:added", wolf);
       }
