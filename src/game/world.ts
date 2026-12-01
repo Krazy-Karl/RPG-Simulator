@@ -118,7 +118,8 @@ export class World {
         if (this.terrain[y - 1][x] === "mountain") spots.push(p);
       }
     }
-    for (let i = 0; i < 3 && spots.length; i++) {
+    const caveCount = Math.round(3 * Math.max(1, (MAP_W * MAP_H) / 4800)); // plus de grottes sur une grande carte
+    for (let i = 0; i < caveCount && spots.length; i++) {
       const p = spots.splice(Math.floor(rand() * spots.length), 1)[0];
       if (this.caves.some((c) => Math.abs(c.x - p.x) + Math.abs(c.y - p.y) < 15)) continue;
       this.caves.push(p);

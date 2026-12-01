@@ -83,7 +83,7 @@ export const PERKS: Record<PerkId, Perk> = {
 export const PERK_LIST = Object.keys(PERKS) as PerkId[];
 
 /** Ce que fait un villageois quand il n'a pas d'ordre. */
-export type Occupation = "wait" | "free" | "wood" | "stone" | "food" | "build" | "guard" | "farm" | "hunt" | "cook" | "smith" | "research" | "grow";
+export type Occupation = "wait" | "free" | "wood" | "stone" | "food" | "build" | "guard" | "farm" | "hunt" | "cook" | "smith" | "research" | "grow" | "explore";
 export const OCCUPATIONS: { id: Occupation; name: string; desc: string }[] = [
   { id: "free", name: "Libre", desc: "Fait ce dont le village a le plus besoin" },
   { id: "wood", name: "Bûcheron", desc: "Coupe des arbres près du camp" },
@@ -97,6 +97,7 @@ export const OCCUPATIONS: { id: Occupation; name: string; desc: string }[] = [
   { id: "smith", name: "Forgeron", desc: "Fabrique les outils commandés à la forge" },
   { id: "research", name: "Érudit", desc: "Accélère la recherche en cours" },
   { id: "grow", name: "Druide", desc: "Fait pousser arbres et baies près du camp" },
+  { id: "explore", name: "Éclaireur", desc: "Explore la carte le jour et signale ses découvertes" },
   { id: "wait", name: "Attente", desc: "Ne fait rien sans ordre" },
 ];
 export const occupationName = (o: Occupation) => OCCUPATIONS.find((x) => x.id === o)!.name;

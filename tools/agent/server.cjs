@@ -73,7 +73,10 @@ const HELP = {
       village: { rank: ['Campement', 'Village', 'Bourg', 'Ville'][c.tier], team: `${c.teamSize()}/${c.teamCap()}`, houses: c.houses(), techs: c.techs, research: c.research && { id: c.research.id, hoursLeft: Math.ceil(c.research.left / 50000) }, tools: Object.fromEntries(Object.entries(c.tools).filter(([, n]) => n > 0)), craftQueue: c.craftQueue },
       stock: { ...Object.fromEntries(Object.entries(c.stock.items).filter(([, n]) => n > 0)), cap: c.stock.cap() },
       nearCamp: near,
-      team: c.villagers.filter((v) => v.recruited).map((v) => ({ id: v.id, name: v.name, spec: [v.specLabel(v.mainKind), v.specLabel(v.mainKind === 'class' ? 'job' : 'class')].filter(Boolean).join(' + ') + (v.affinity ? ' (affinité)' : ''), occ: v.occupation, status: v.status, tile: v.tile, z: v.z, hp: `${Math.round(v.health)}/${v.maxHealth}`, hunger: Math.round(v.hunger), energy: Math.round(v.energy), orders: v.orderCount, inv: v.inv.slots.filter(Boolean).map((s) => `${s.item}:${s.n}`).join(' '), points: { general: v.skillPoints, main: v.specPoints(v.mainKind), sub: v.specPoints(v.mainKind === 'class' ? 'job' : 'class') }, dead: v.dead })),
+      explored: `${Math.round((c.fog.explored.reduce((n, x) => n + x, 0) / c.fog.explored.length) * 100)} %`,
+      leaders: Object.fromEntries(Object.entries(c.council.leaders).map(([r, id]) => [r, c.villagers.find((v) => v.id === id)?.name])),
+      armory: Object.fromEntries(Object.entries(c.armory).filter(([, n]) => n > 0)),
+      team: c.villagers.filter((v) => v.recruited).map((v) => ({ id: v.id, name: v.name, spec: [v.specLabel(v.mainKind), v.specLabel(v.mainKind === 'class' ? 'job' : 'class')].filter(Boolean).join(' + ') + (v.affinity ? ' (affinité)' : ''), occ: v.occupation, status: v.status, tile: v.tile, z: v.z, hp: `${Math.round(v.health)}/${v.maxHealth}`, hunger: Math.round(v.hunger), energy: Math.round(v.energy), orders: v.orderCount, gear: [v.weapon, v.armor].filter(Boolean).join('+') || 'aucun', inv: v.inv.slots.filter(Boolean).map((s) => `${s.item}:${s.n}`).join(' '), points: { general: v.skillPoints, main: v.specPoints(v.mainKind), sub: v.specPoints(v.mainKind === 'class' ? 'job' : 'class') }, dead: v.dead })),
       strangers: c.villagers.filter((v) => !v.recruited).map((v) => ({ id: v.id, name: v.name, spec: v.specLabel(v.mainKind), trust: v.trust, hamlet: c.hamlet(v.hamletId)?.name ?? null, hostile: c.isHostile(v), raider: v.raider, tile: v.tile })),
       buildings: c.buildings.filter((b) => b.owner === undefined).map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, built: b.built, ...(b.upgrading ? { upgrading: true } : {}), ...(b.floors > 1 ? { floors: b.floors } : {}), ...(b.hp !== undefined ? { hp: b.hp } : {}) })),
       factions: c.hamlets.map((h) => ({ id: h.id, name: h.name, rel: h.rel, pop: h.pop, at: { x: h.x, y: h.y }, memory: (h.memory || []).slice(0, 3).map((m) => `j${m.day + 1} ${m.text} (${m.delta})`) })),
@@ -92,13 +95,14 @@ const HELP = {
       for (let i = x - r; i <= x + r; i++) {
         const p = { x: i, y: j };
         if (!w.inBounds(p)) { row += ' '; continue; }
+        if (z === 0 && !c.fog.isExplored(p)) { row += '#'; continue; }
         const v = c.villagers.find((v) => v.z === z && v.tile.x === i && v.tile.y === j && !v.dead);
         const b = c.buildingAt(p); const o = w.objectAt(p); const t = w.terrain[j][i];
         row += v ? (v.recruited ? '@' : c.isHostile(v) ? '!' : '?') : c.wolves.some((wl) => wl.z === z && wl.tile.x === i && wl.tile.y === j) ? 'W' : b && z === 0 ? (b.owner !== undefined ? 'h' : b.built ? 'B' : 'b') : z === 0 && c.denAt(p) ? 'D' : c.entrances().some((e) => e.x === i && e.y === j) ? 'E' : z === 0 && w.caves?.some((cv) => cv.x === i && cv.y === j) ? 'C' : o ? ({ tree: 'T', rock: 'R', bush: o.berries ? '*' : ',', iron: 'F', gold: 'G' }[o.type] ?? '?') : w.isRamp?.(p) ? '/' : { water: '~', sand: ':', mountain: '^', rocky: w.heightAt?.(p) ? '%' : '.', grass: w.heightAt?.(p) ? '"' : '.' }[t] ?? '.';
       }
       rows.push(`${String(j).padStart(2)} ${row}`);
     }
-    return { origin: { x: x - r, y: y - r }, legend: '@ toi · ? inconnu · ! hostile · W bête · B bâtiment · b chantier · h bâtiment voisin · D tanière · E entrée grotte/mine · C grotte · F fer · G or · T arbre · R rocher · * baies · , buisson vide · ~ eau · : sable · ^ montagne · . sol · " plateau · % rocaille haute · / rampe', rows };
+    return { origin: { x: x - r, y: y - r }, legend: '@ toi · ? inconnu · ! hostile · W bête · B bâtiment · b chantier · h bâtiment voisin · D tanière · E entrée grotte/mine · C grotte · F fer · G or · T arbre · R rocher · * baies · , buisson vide · ~ eau · : sable · ^ montagne · . sol · " plateau · % rocaille haute · / rampe · # inexploré', rows };
   }, [x, y, r, z]);
 
   const sites = (type, cx, cy) => ev(([type, cx, cy]) => {
@@ -126,7 +130,7 @@ const HELP = {
       return { ok, info };
     };
     const z = Number(b.z || 0);
-    const OCC = ['wait', 'free', 'wood', 'stone', 'food', 'build', 'guard', 'farm', 'hunt', 'cook', 'smith', 'research', 'grow'];
+    const OCC = ['wait', 'free', 'wood', 'stone', 'food', 'build', 'guard', 'farm', 'hunt', 'cook', 'smith', 'research', 'grow', 'explore'];
     const needSite = ['buildsite', 'cancel', 'floor', 'furniture'];
     if (needSite.includes(b.action) && !c.building(+b.site)) return res(false, 'bâtiment/chantier inconnu');
     if (['talk', 'fight'].includes(b.action) && !c.villagers.some((v) => v.id === +b.npc && !v.recruited)) return res(false, 'PNJ inconnu (ou déjà recruté)');
@@ -155,6 +159,7 @@ const HELP = {
       case 'raid': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.enqueue({ kind: 'raid', den: +b.den }); return res(true); }
       case 'eat': case 'sleep': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.interrupt({ kind: b.action }); return res(true); }
       case 'clear': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.clear(); return res(true); }
+      case 'leader': { if (!['steward', 'sage', 'captain', 'artisan'].includes(b.role)) return res(false, 'rôle inconnu'); if (b.id !== null && !V(b.id)) return res(false, 'id inconnu'); c.council.appoint(b.role, b.id === null ? null : +b.id); return res(true, `leaders : ${JSON.stringify(c.council.leaders)}`); }
       case 'research': return res(true, c.startResearch(b.tech));
       case 'upgrade': return res(true, c.upgradeTier());
       case 'tool': return res(true, c.orderTool(b.tool));

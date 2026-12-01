@@ -838,6 +838,20 @@ export class Villager {
       }
       return null;
     }
+    if (occ === "explore") {
+      if (night || this.z !== 0) return null; // la nuit, l'éclaireur rentre au feu
+      const fog = c.fog;
+      const w = c.world;
+      // Case praticable la plus proche qui borde l'inconnu (à moins de 2 cases)
+      const frontier = (p: Point) => {
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (w.inBounds({ x: p.x + dx, y: p.y + dy }) && !fog.isExplored({ x: p.x + dx, y: p.y + dy })) return true;
+        return false;
+      };
+      const path = findPath(this.tile, frontier, (q) => w.isWalkable(q), w.canStep);
+      if (!path || !path.length) return null;
+      const to = path[path.length - 1];
+      return { kind: "move", to, auto: true };
+    }
     if (occ === "hunt") {
       if (night || !this.weapon) return null; // pas de chasse sans arme
       const deer = c.wolves.filter((w) => w.kind === "deer" && !w.dead && Math.abs(w.tile.x - camp.x) + Math.abs(w.tile.y - camp.y) <= 30);

@@ -115,7 +115,7 @@ Décisions :
 | Énergie | 100 → 0 en 18 h d'éveil ; dodo : 8 h en cabane, 12 h dehors ; à 0, il s'effondre |
 | Besoins auto | Mange sous 35 de faim ; dort sous 25 d'énergie la nuit (ou sous 10) |
 | Mort | Perte de l'inventaire, retour au camp 2 h plus tard (50 faim, 60 santé) |
-| Loups | La nuit, 1 au début puis +1 tous les 2 jours, +1 par tanière (max 9). 30 PV, morsure 8, lâchent 2 viandes |
+| Loups | La nuit, 1 au début puis +1 tous les 2 jours, +1 par tanière (+2 après le jour 5), max 12, en meutes de 1 à 4. 45 PV, morsure 12, lâchent viande et peau |
 | Combat | Automatique au contact (10 dégâts / 0,9 s). Toucher un loup = ordre d'attaque |
 | Traits | Travailleur / Paresseux · Sobre / Glouton · Costaud / Peureux · Vif / Lent (2 par PNJ, jamais opposés) |
 | Métiers | Sans ordre, chaque recrue travaille seule selon son métier (Libre = nourriture < 10, puis bois < 30, puis pierre < 15, et les chantiers). La nuit, seulement à la lumière d'un feu, sinon elle reste près du feu. Le héros est en « Attente » par défaut |
@@ -162,3 +162,51 @@ Décisions :
 - Un hameau vidé de ses habitants est abandonné et ne grandit plus.
 - Réveillé par une attaque, un dormeur épuisé retrouve un peu d'énergie (sursaut) au lieu de se rendormir aussitôt.
 - Les identifiants des personnages sont conservés dans la sauvegarde.
+
+## Progression (façon Albion)
+
+- XP du niveau n+1 = 60 × 1,35ⁿ (60, 81, 109… 893) : niveau 10 ≈ 3 270 XP.
+- Rang des tâches : 1 (bois, pierre, baies, cerf), 2 (fer, loup, araignée, tanière), 3 (or, pillards).
+  Au-delà de 3 × rang en niveau, −12 % d'XP par niveau (minimum 20 %).
+- Apprentissage : +25 % d'XP près (≤ 6 cases) d'un villageois qui a 2 niveaux de plus.
+
+## Équipement et combat
+
+| Arme | Dégâts | Cadence | Portée | Coût |
+|---|---|---|---|---|
+| Mains nues | 3 | 0,9 s | 1 | — (on fuit les bêtes) |
+| Gourdin | 7 | 1 s | 1 | 6 bois |
+| Lance | 10 | 1 s | 1 | 5 bois, 3 pierre |
+| Arc court | 8 | 1,1 s | 4 (+1 rôdeur) | 8 bois, 1 peau |
+| Épée de fer ⚒ | 15 | 0,9 s | 1 | 4 fer, 2 bois |
+| Hache de guerre ⚒ | 21 | 1,3 s | 1 | 5 fer, 3 bois |
+
+Armures : peau −20 % (3 peaux), mailles −40 % ⚒ (6 fer), plates −55 % ⚒ (10 fer, 1 or).
+⚒ = forgé à la Forge, avec la technologie Forge. Le reste se fabrique tout de suite.
+L'équipement est réparti automatiquement : gardes et combattants d'abord, les rôdeurs préfèrent l'arc.
+Sans arme : pas de chasse, pas de garde, pas de tanière, et on fuit loups et araignées vers le feu.
+Le héros commence avec un gourdin. Les pillards viennent armés (mieux après le jour 15).
+
+## Stocks
+
+- Entrepôt, grand entrepôt, coffres : tout. Bûcher (bois, planches), Dépôt de pierre (pierre, pierre taillée),
+  Grenier (nourriture, repas ; rien n'y pourrit), Réserve (fer, or, peaux). Chaque catégorie remplit d'abord
+  ses entrepôts spécialisés, puis déborde dans les ordinaires.
+- Planches (Scierie) et pierre taillée (Taillerie) : 3 bruts → 1, fabriqués par le Bûcheron/Mineur quand le stock
+  brut déborde. Exigés par la Grande maison, le Manoir et le Mur de pierre.
+- Hors du grenier, la nourriture pourrit : 5 %/jour (repas 2 %).
+
+## Conseil (hôtel de ville)
+
+Intendant (plans : feu, maisons, entrepôts, champs), Savant (recherches, +10 % +3 %/niveau),
+Capitaine (fabrique armes/peaux, nomme des gardes : 1 pour 4), Maître artisan (outils des métiers, équipement en fer).
+Chacun agit environ une fois par heure, avec 45 % + 5 %/niveau de chances (× vitesse d'évolution du monde).
+
+## Exploration
+
+- Carte Normale (80×60) ou Grande (128×96, plus de grottes et jusqu'à 7 hameaux), choisie à la création.
+- Brouillard de guerre découpé en chunks de 16×16 (seuls les chunks modifiés sont redessinés) :
+  noir = inconnu, grisé = exploré, clair = en vue. Vue : 5 cases (+2 éclaireur, +2 rôdeur, +1 sur un plateau),
+  feux 5, tours 9. Bêtes et étrangers ne se voient qu'en vue.
+- Occupation Éclaireur : va vers la frontière de l'inconnu le jour, rentre la nuit.
+- Alertes de découverte : hameaux, grottes, tanières.

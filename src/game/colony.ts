@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { MAP_H, MAP_W, type MapSize } from "../config";
 import { BLUEPRINTS, bedsOf, type Building, type BuildingType, canAddFloor, countFurniture, floorCost, floorsOf, FURNITURE, type FurnitureId, furnitureOf, isHouse, remaining } from "./buildings";
 import { GameClock } from "./clock";
 import { type Bag, bagIsEmpty, bagToString, type Caps, ITEM_LIST, Stock } from "./items";
@@ -12,6 +13,7 @@ import { type TechId, TECHS, TIERS } from "./tech";
 import { BANDITS, FACTION_EVENTS, RELATION, relationLabel } from "./factions";
 import { JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST } from "./jobs";
 import { Council, type LeaderRole } from "./leaders";
+import { Fog } from "./fog";
 import { ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
 import { CLASS_LIST, CLASSES } from "./classes";
 const CLASSES_NAME: Record<string, string> = Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, v.name]));
@@ -44,11 +46,15 @@ export interface ColonySave {
   craftQueue?: (ToolId | GearId)[];
   armory?: Partial<Record<GearId, number>>;
   leaders?: Partial<Record<LeaderRole, number>>;
+  explored?: string;
+  mapW?: number;
+  mapH?: number;
   beasts?: { id: number; kind: "wolf" | "spider" | "deer"; x: number; y: number; z: number; hp: number }[];
 }
 
 export interface NewGameOptions {
   evolution: number;
+  mapSize?: MapSize;
   /** Classe du héros (« commoner » = aucune). */
   heroClass: ClassId;
   /** Métier du héros (ou aucun). */
@@ -97,6 +103,8 @@ export class Colony extends Phaser.Events.EventEmitter {
   armory: Record<GearId, number> = emptyArmory();
   /** Leaders nommés à l'hôtel de ville. */
   council = new Council(this);
+  /** Brouillard de guerre (surface). */
+  fog = new Fog(this);
   /** Jour du prochain raid de pillards. */
   nextRaidDay = 5;
   private raidHour = 14;
@@ -153,6 +161,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.craftQueue = save.craftQueue ?? [];
       Object.assign(this.armory, save.armory ?? {});
       this.council.leaders = { ...(save.leaders ?? {}) };
+      if (save.explored) this.fog.load(save.explored);
+      else this.fog.reveal(this.world.spawn.x, this.world.spawn.y, 30); // anciennes parties : presque tout est connu
       // Les bêtes restent où elles étaient (recharger ne vide plus la nuit de ses loups)
       for (const b of save.beasts ?? []) {
         const wolf = new Wolf(this, b.id, { x: b.x, y: b.y }, b.kind);
@@ -189,6 +199,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     hero.health = hero.maxHealth;
     hero.occupation = "wait"; // le héros attend tes ordres ; les recrues travaillent seules
     this.villagers.push(hero);
+    this.fog.reveal(s.x, s.y, 10); // on ne connaît que les environs du camp
     this.spawnStranger(); // un premier inconnu dès le début, pas trop loin
     this.nextStrangerDay = 3;
   }
@@ -207,6 +218,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.evo.update(dt);
     this.updateVillage(dt);
     this.council.update(dt);
+    this.fog.update(dt);
     // Un inconnu ignoré trop longtemps finit par repartir
     for (const v of [...this.villagers]) {
       if (!v.recruited && v.hamletId === null && this.clock.day - v.arrivedDay >= 7) {
@@ -545,6 +557,21 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (!bagIsEmpty(stolen)) this.toast(`Des pillards ont volé : ${bagToString(stolen)} !`);
   }
 
+  /** Cases tout juste explorées : alertes de découverte (hameaux, grottes, tanières, filons visibles). */
+  discover(points: Point[]) {
+    const seen = new Set(points.map((p) => `${p.x},${p.y}`));
+    const at = (x: number, y: number) => seen.has(`${x},${y}`);
+    const who = (p: Point) => this.villagers.filter((v) => v.recruited && v.z === 0).sort((a, b) => Math.abs(a.tile.x - p.x) + Math.abs(a.tile.y - p.y) - (Math.abs(b.tile.x - p.x) + Math.abs(b.tile.y - p.y)))[0]?.name ?? "Quelqu'un";
+    for (const h of this.hamlets) if (at(h.x, h.y)) this.alert(`${who(h)} a découvert le hameau ${h.name}`, h);
+    for (const cv of this.world.caves) if (at(cv.x, cv.y)) this.alert(`${who(cv)} a découvert une grotte`, cv);
+    for (const d of this.dens) if (at(d.x, d.y)) this.alert(`${who(d)} a repéré une tanière de loups !`, d);
+  }
+
+  private alert(msg: string, p: Point) {
+    this.toast(`🔭 ${msg}`);
+    this.emit("discovery", p);
+  }
+
   /** Chaque jour, la nourriture qui n'est pas au grenier s'abîme un peu (5 % ; les repas, 2 %). */
   private rotFood() {
     const excess = this.stock.used("food") - this.stock.caps().food;
@@ -669,7 +696,8 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Nombre maximal de loups : augmente avec les jours, plafonné. */
   private maxWolves() {
     const dens = this.dens.reduce((n, d) => n + d.level, 0);
-    return Math.min(12, 1 + Math.floor(this.clock.day / 2) + dens * 2);
+    // Les tanières pèsent double une fois la première semaine passée
+    return Math.min(12, 1 + Math.floor(this.clock.day / 2) + dens * (this.clock.day >= 5 ? 2 : 1));
   }
 
   private updateWolves(dt: number) {
@@ -1239,6 +1267,9 @@ export class Colony extends Phaser.Events.EventEmitter {
       craftQueue: [...this.craftQueue],
       armory: { ...this.armory },
       leaders: { ...this.council.leaders },
+      explored: this.fog.serialize(),
+      mapW: MAP_W,
+      mapH: MAP_H,
       beasts: this.wolves.filter((w) => !w.dead).map((w) => ({ id: w.id, kind: w.kind, x: w.tile.x, y: w.tile.y, z: w.z, hp: w.hp })),
     };
   }

@@ -1,4 +1,7 @@
-# Prochains changements (notés, pas encore faits)
+# Prochains changements
+
+✅ Faits (1-6) : progression Albion, équipement et difficulté, stocks spécialisés, conseil de leaders, brouillard de guerre par chunks et taille de carte, sauvegarde des ordres et des bêtes.
+Restent : rangs de ressources (chêne, bois ancien, acier), blessures longues et infirmerie, carte infinie générée à la volée.
 
 ## 1. Difficulté réaliste + équipement
 - Combat à mains nues très faible : un loup (≈ 40 PV, morsure 10-14, rapide) ne se tue pas à mains nues ; il faut une arme.

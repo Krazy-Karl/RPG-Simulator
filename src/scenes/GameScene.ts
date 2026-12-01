@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { MAP_H, MAP_W, TILE } from "../config";
+import { MAP_H, MAP_SIZES, MAP_W, type MapSize, setMapSize, TILE } from "../config";
 import { BLUEPRINTS, type Building, type BuildingType, buildingTexture, floorCost, type FurnitureId, remaining } from "../game/buildings";
 import { CLASSES, type ClassId } from "../game/classes";
 import { type JobId, JOBS } from "../game/jobs";
@@ -11,6 +11,7 @@ import type { Order, Villager } from "../game/Villager";
 import { type Occupation, occupationName, type PerkId } from "../game/skills";
 import type { TechId } from "../game/tech";
 import type { Wolf } from "../game/Wolf";
+import { CHUNK, chunksX } from "../game/fog";
 import { isHarvestable, key, type WorldObject } from "../game/world";
 
 const LONG_PRESS_MS = 350;
@@ -64,6 +65,9 @@ export class GameScene extends Phaser.Scene {
   private saveTimer = 0;
   private freshStart = false;
   private newOpts: NewGameOptions | null = null;
+  /** Brouillard : une texture d'1 pixel par case, étirée sur la carte (redessinée par chunks). */
+  private fogTex!: Phaser.Textures.CanvasTexture;
+  private fogImg!: Phaser.GameObjects.Image;
   private newSeed = 0;
   private denSprites = new Map<number, Phaser.GameObjects.Image>();
 
@@ -159,9 +163,39 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Affiche la surface ou le sous-sol. */
+  /** Redessine seulement les chunks modifiés du brouillard. */
+  private drawFog() {
+    const fog = this.colony.fog;
+    if (!this.fogTex || !fog.dirty.size) return;
+    const ctx = this.fogTex.getContext();
+    for (const c of fog.dirty) {
+      const cx = (c % chunksX()) * CHUNK;
+      const cy = Math.floor(c / chunksX()) * CHUNK;
+      const w = Math.min(CHUNK, MAP_W - cx);
+      const h = Math.min(CHUNK, MAP_H - cy);
+      if (w <= 0 || h <= 0) continue;
+      const img = ctx.createImageData(w, h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (cy + y) * MAP_W + cx + x;
+          const a = fog.visible[i] ? 0 : fog.explored[i] ? 110 : 255;
+          const o = (y * w + x) * 4;
+          img.data[o] = 8;
+          img.data[o + 1] = 10;
+          img.data[o + 2] = 18;
+          img.data[o + 3] = a;
+        }
+      }
+      ctx.putImageData(img, cx, cy);
+    }
+    fog.dirty.clear();
+    this.fogTex.refresh();
+  }
+
   setView(z: number) {
     this.viewZ = z;
     const top = z === 0;
+    this.fogImg?.setVisible(top);
     this.layer.setVisible(top);
     this.relief.setVisible(top);
     for (const r of this.rampSprites) r.setVisible(top);
@@ -228,6 +262,12 @@ export class GameScene extends Phaser.Scene {
     this.ring = this.add.ellipse(0, 0, 24, 9, 0xffe066, 0.55).setDepth(1);
     for (const v of this.colony.villagers) this.addVillager(v);
     for (const w of this.colony.wolves) w.attach(this);
+    if (this.textures.exists("fog")) this.textures.remove("fog");
+    this.fogTex = this.textures.createCanvas("fog", MAP_W, MAP_H)!;
+    this.fogImg = this.add.image(0, 0, "fog").setOrigin(0).setScale(TILE).setDepth(99);
+    this.fogImg.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    for (let i = 0; i < chunksX() * Math.ceil(MAP_H / CHUNK); i++) this.colony.fog.dirty.add(i);
+    this.drawFog();
 
     this.moveMarker = this.add.rectangle(0, 0, TILE, TILE).setOrigin(0).setStrokeStyle(2, 0xffffff, 0.9).setDepth(500).setVisible(false);
     this.zoneBox = this.add.rectangle(0, 0, TILE, TILE, 0xffe066, 0.22).setOrigin(0).setStrokeStyle(2, 0xffe066, 1).setDepth(600).setVisible(false);
@@ -253,13 +293,18 @@ export class GameScene extends Phaser.Scene {
   private loadOrCreate(): Colony {
     const params = new URLSearchParams(location.search);
     const urlSeed = Number(params.get("seed"));
+    const size = (o?: { mapSize?: MapSize }) => setMapSize(MAP_SIZES[o?.mapSize ?? "normal"].w, MAP_SIZES[o?.mapSize ?? "normal"].h);
+    if (this.newOpts) size(this.newOpts);
     if (this.newOpts) return new Colony(this.newSeed || Math.floor(Math.random() * 1e9), undefined, this.newOpts);
     if (!this.freshStart && !urlSeed) {
       try {
         const raw = localStorage.getItem(SAVE_KEY);
         if (raw) {
           const save = JSON.parse(raw) as ColonySave;
-          if (save.v === 1) return new Colony(save.seed, save);
+          if (save.v === 1) {
+            setMapSize(save.mapW ?? 80, save.mapH ?? 60);
+            return new Colony(save.seed, save);
+          }
         }
       } catch {
         /* sauvegarde illisible ou stockage indisponible : nouvelle partie */
@@ -268,7 +313,10 @@ export class GameScene extends Phaser.Scene {
     const seed = urlSeed || Math.floor(Math.random() * 1e9);
     const cls = (params.get("class") as ClassId) || "warrior";
     const job = (params.get("job") as JobId) || null;
+    const mapSize: MapSize = params.get("size") === "large" ? "large" : "normal";
+    size({ mapSize });
     return new Colony(seed, undefined, {
+      mapSize,
       evolution: Number(params.get("evo") ?? 1),
       heroClass: CLASSES[cls] ? cls : "warrior",
       heroJob: job && JOBS[job] ? job : null,
@@ -542,6 +590,7 @@ export class GameScene extends Phaser.Scene {
     });
     c.on("toast", (msg: string) => this.game.events.emit("toast", msg));
     c.on("wolf:added", (w: Wolf) => w.attach(this));
+    c.on("fog:changed", () => this.drawFog());
     c.on("villager:added", (v: Villager) => this.addVillager(v));
     c.on("villager:left", (v: Villager) => {
       v.sprite?.destroy();
@@ -1015,11 +1064,13 @@ export class GameScene extends Phaser.Scene {
       this.setView(this.sel.z);
       if (this.sel.sprite) this.cameras.main.startFollow(this.sel.sprite, true, 0.1, 0.1);
     }
-    for (const w of this.colony.wolves) w.sprite?.setVisible(w.z === this.viewZ);
+    const fog = this.colony.fog;
+    // Dans le brouillard, on ne voit ni bêtes ni étrangers (seulement ce que nos villageois voient)
+    for (const w of this.colony.wolves) w.sprite?.setVisible(w.z === this.viewZ && (w.z !== 0 || fog.isVisible(w.tile)));
     for (const v of this.colony.villagers) {
       const sp = v.sprite;
       if (!sp) continue;
-      sp.setVisible(v.z === this.viewZ && !v.sheltered);
+      sp.setVisible(v.z === this.viewZ && !v.sheltered && (v.recruited || v.z !== 0 || fog.isVisible(v.tile)));
       sp.setDepth(sp.y / TILE + 0.5);
       const label = this.labels.get(v.id);
       const zoom = this.cameras.main.zoom;

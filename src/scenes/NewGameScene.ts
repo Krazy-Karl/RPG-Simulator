@@ -1,3 +1,4 @@
+import { MAP_SIZES, type MapSize } from "../config";
 import Phaser from "phaser";
 import { CLASS_LIST, CLASSES, type ClassId, EVOLUTIONS } from "../game/classes";
 import { hasAffinity, JOB_LIST, type JobId, JOBS } from "../game/jobs";
@@ -12,6 +13,7 @@ export class NewGameScene extends Phaser.Scene {
   private main: Spec = { kind: "class", id: "warrior" };
   private sub: Spec | null = null;
   private evolution = 1;
+  private mapSize: MapSize = "normal";
   private seed = Math.floor(Math.random() * 1e9);
   private root?: Phaser.GameObjects.Container;
 
@@ -96,6 +98,12 @@ export class NewGameScene extends Phaser.Scene {
     });
     items.push(this.text(10, ey + 56, EVOLUTIONS.find((e) => e.value === this.evolution)!.desc, 11, COL.muted));
     items.push(this.text(470, ey + 26, `Monde n° ${this.seed}`, 12, COL.muted));
+    (Object.keys(MAP_SIZES) as MapSize[]).forEach((k, i) => {
+      items.push(...this.chip(600 + i * 76, ey + 4, 70, 24, MAP_SIZES[k].name, "", k === this.mapSize, false, () => {
+        this.mapSize = k;
+        this.draw();
+      }));
+    });
     const other = this.text(470, ey + 50, "Autre monde", 12).setBackgroundColor("#243329").setPadding(10, 6, 10, 6).setInteractive({ useHandCursor: true });
     other.on("pointerdown", () => {
       this.seed = Math.floor(Math.random() * 1e9);
@@ -119,6 +127,6 @@ export class NewGameScene extends Phaser.Scene {
   private start() {
     const cls: ClassId = this.main.kind === "class" ? this.main.id : this.sub?.kind === "class" ? this.sub.id : "commoner";
     const job: JobId | null = this.main.kind === "job" ? this.main.id : this.sub?.kind === "job" ? this.sub.id : null;
-    this.scene.start("game", { fresh: true, seed: this.seed, opts: { evolution: this.evolution, heroClass: cls, heroJob: job, heroMain: this.main.kind } });
+    this.scene.start("game", { fresh: true, seed: this.seed, opts: { evolution: this.evolution, mapSize: this.mapSize, heroClass: cls, heroJob: job, heroMain: this.main.kind } });
   }
 }

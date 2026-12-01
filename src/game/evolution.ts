@@ -87,7 +87,8 @@ export class Evolution {
 
   private hamlets() {
     const c = this.c;
-    const max = Math.min(4, 1 + Math.floor(c.clock.day / 5));
+    const big = c.world.terrain.length * c.world.terrain[0].length > 6000;
+    const max = Math.min(big ? 7 : 4, 1 + Math.floor(c.clock.day / (big ? 3 : 5)));
     if (c.hamlets.length < max && Math.random() < 0.12) this.foundHamlet();
     for (const h of c.hamlets) this.growHamlet(h);
     // Les habitants des hameaux progressent aussi sans toi
@@ -118,7 +119,8 @@ export class Evolution {
       fire.owner = h.id;
       c.emit("building:changed", fire);
       c.spawnResident(h);
-      c.toast(`Un hameau, ${name}, s'est installé ${this.direction(p)}`);
+      // Dans le brouillard, on ne le saura qu'en le découvrant
+      if (c.fog.isExplored(p)) c.toast(`Un hameau, ${name}, s'est installé ${this.direction(p)}`);
       return;
     }
   }
