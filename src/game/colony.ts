@@ -351,7 +351,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       owned.sort((a, b) => (wantsBow ? Number(b === "shortbow") - Number(a === "shortbow") : 0) || WEAPONS[b].dmg - WEAPONS[a].dmg);
       return owned[0];
     };
-    for (const v of [...team].sort((a, b) => prio(a) - prio(b))) {
+    for (const v of [...team].sort((a, b) => Number(a.dead) - Number(b.dead) || prio(a) - prio(b))) {
       const w = pickWeapon(v);
       if (w) {
         this.armory[w]--;
@@ -576,10 +576,10 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Chaque jour, la nourriture qui n'est pas au grenier s'abîme un peu (5 % ; les repas, 2 %). */
   private rotFood() {
     const excess = this.stock.used("food") - this.stock.caps().food;
-    if (excess <= 10) return;
+    if (excess <= 0) return;
     const share = excess / this.stock.used("food");
     const food = Math.ceil(this.stock.items.food * share * 0.05);
-    const meal = Math.floor(this.stock.items.meal * share * 0.02);
+    const meal = Math.ceil(this.stock.items.meal * share * 0.02);
     this.stock.take({ food, meal });
     const n = food + meal;
     if (n > 0) this.toast(`${n} nourriture ${n > 1 ? "ont" : "a"} pourri hors du grenier`);
@@ -689,6 +689,11 @@ export class Colony extends Phaser.Events.EventEmitter {
     npc.hunger = 70;
     npc.energy = 80;
     npc.health = npc.maxHealth;
+    if (npc.weapon) this.armory[npc.weapon]++;
+    if (npc.armor) this.armory[npc.armor]++;
+    npc.weapon = null;
+    npc.armor = null;
+    this.distributeGear();
     this.emit("villager:recruited", npc);
     this.toast(`${npc.name} rejoint le village !`);
   }
@@ -955,8 +960,11 @@ export class Colony extends Phaser.Events.EventEmitter {
     const cost = FURNITURE[id].cost;
     const total = Object.values(cost).reduce((n, x) => n + (x ?? 0), 0);
     if (total > this.stock.free() && id !== "chest") return "Entrepôts pleins : impossible de reprendre le meuble";
-    if (id === "chest" && this.stock.total() > this.stock.cap() - 40) return "Vide d'abord un peu le stock : ce coffre est plein";
     f[slot] = null;
+    if (this.stock.overflowing() || !this.stock.fits(cost)) {
+      f[slot] = id;
+      return id === "chest" ? "Vide d'abord un peu le stock : ce coffre est plein" : "Entrepôts pleins : impossible de reprendre le meuble";
+    }
     this.stock.add(cost);
     if (id === "bed") b.sleepers = (b.sleepers ?? []).slice(0, bedsOf(b));
     this.emit("building:changed", b);
@@ -1171,8 +1179,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Annule un chantier : les matériaux livrés retournent au stock. */
   cancelSite(b: Building): boolean {
     // Pas de place pour reprendre les matériaux : on refuse plutôt que de les perdre
-    const back = Object.values(b.delivered).reduce((n, x) => n + (x ?? 0), 0);
-    if (back > this.stock.free()) return false;
+    if (!this.stock.fits(b.delivered)) return false;
     if (b.upgrading) {
       // Annuler un étage : les matériaux livrés reviennent, le bâtiment reste
       this.stock.add(b.delivered);

@@ -7,7 +7,7 @@ import { BLUEPRINTS, type BuildingType, WORKSHOPS } from "./buildings";
 import { adjacentTo, findPath } from "./pathfinding";
 import { TECH_LIST, TECHS } from "./tech";
 import { JOBS } from "./jobs";
-import { GEAR_LIST, gearInfo, WEAPONS } from "./gear";
+import { ARMOR_LIST as ARMOR_IDS, GEAR_LIST, gearInfo, WEAPON_LIST as WEAPON_IDS, WEAPONS } from "./gear";
 import { bagIsEmpty } from "./items";
 import type { Villager } from "./Villager";
 
@@ -79,7 +79,7 @@ export class Council {
     const team = c.villagers.filter((x) => x.recruited).length;
     const want: BuildingType[] = [];
     if (!c.buildings.some((b) => b.type === "campfire" && b.owner === undefined)) want.push("campfire");
-    if (c.houses() < team + 1) want.push(c.has("masonry") ? "stonehouse" : "hut");
+    if (c.houses() < team + 1 && !c.buildings.some((b) => b.owner === undefined && !b.built && BLUEPRINTS[b.type].houses)) want.push(c.has("masonry") ? "stonehouse" : "hut");
     if (c.stock.crowded("food") && c.has("agriculture")) want.push("granary");
     if (c.stock.crowded("wood")) want.push("woodpile");
     if (c.stock.crowded("stone")) want.push("stoneyard");
@@ -144,6 +144,11 @@ export class Council {
     const team = c.villagers.filter((x) => x.recruited && !x.dead);
     // Armer ceux qui n'ont rien (le plus efficace d'abord, selon le stock)
     const unarmed = team.filter((x) => !x.weapon).length;
+    // De l'équipement dort en réserve : on le distribue d'abord
+    if ((unarmed > 0 && WEAPON_IDS.some((g) => c.armory[g] > 0)) || (team.some((x) => !x.armor) && ARMOR_IDS.some((g) => c.armory[g] > 0))) {
+      c.distributeGear();
+      return;
+    }
     if (unarmed > 0) {
       for (const g of ["spear", "club"] as const) {
         if (c.stock.has(gearInfo(g).cost) && c.armory[g] === 0) {

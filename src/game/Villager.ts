@@ -524,6 +524,8 @@ export class Villager {
     }
     if (this.phase === "travel") return this.orderZ(o) === 1 ? "Descend sous terre" : "Remonte à la surface";
     const auto = "auto" in o && o.auto;
+    if (o.kind === "move" && auto && this.fleeCd > 0 && !this.weapon && this.fleeCd > 3000) return "Fuit vers le feu !";
+    if (o.kind === "move" && auto && this.occupation === "explore" && !this.colony.clock.isNight()) return "Explore";
     if (o.kind === "move" && auto) return this.colony.clock.isNight() ? "Reste près du feu" : "Flâne au camp";
     return this.orderLabel(o) + (auto ? " (de lui-même)" : "");
   }
@@ -656,17 +658,20 @@ export class Villager {
     if (foe && !(foe instanceof Villager) && !this.weapon && this.recruited && foe.kind !== "deer") {
       if (this.fleeCd <= 0) {
         this.fleeCd = 4000;
-        const fire = this.colony.ownLights(this.tile)[0];
-        const to = this.z === 0 && fire ? { x: fire.x, y: fire.y + 1 } : this.campCenter();
-        if (Math.abs(to.x - this.tile.x) + Math.abs(to.y - this.tile.y) > 2) {
-          if (this.current && this.current.kind !== "move") this.queue.unshift(this.current);
-          this.current = null;
-          this.path = [];
+        // Refuge : près d'un feu du village, sinon près du camp (une case praticable, pas le bâtiment lui-même)
+        const fire = this.z === 0 ? this.colony.ownLights(this.tile)[0] : undefined;
+        const center = fire ? { x: fire.x, y: fire.y } : this.campCenter();
+        const w = this.colony.layer(this.z);
+        const far = Math.abs(center.x - this.tile.x) + Math.abs(center.y - this.tile.y) > 2;
+        const path = far ? findPath(this.tile, (p) => Math.abs(p.x - center.x) + Math.abs(p.y - center.y) <= 2, (q) => w.isWalkable(q), w.canStep) : null;
+        if (path && path.length) {
+          // l'ordre en cours (même un déplacement donné par le joueur) attend la fin de la fuite
+          if (this.current && !("auto" in this.current && this.current.auto)) this.queue.unshift(this.current);
           this.action = null;
-          if (this.begin({ kind: "move", to, auto: true, z: 0 })) {
-            this.fighting = false;
-            if (Math.random() < 0.3) this.colony.toast(`${this.name} fuit : il lui faut une arme !`);
-          }
+          this.current = { kind: "move", to: path[path.length - 1], auto: true };
+          this.path = path;
+          this.fighting = false;
+          if (Math.random() < 0.3) this.colony.toast(`${this.name} fuit : il lui faut une arme !`);
         }
       }
       if (this.path.length > 0) return this.walk(dt);
@@ -696,7 +701,7 @@ export class Villager {
       if (!this.begin(next)) this.colony.emit("order:end", this, next);
     }
     // Rien à faire mais des affaires sur soi : on va les déposer
-    if (!this.current && !this.inv.isEmpty() && this.colony.stock.free() > 0 && this.colony.nearestStorage(this.tile)) {
+    if (!this.current && !this.inv.isEmpty() && this.colony.stock.acceptsAny(this.inv.slots.filter((x) => x).map((x) => x!.item)) && this.colony.nearestStorage(this.tile)) {
       this.begin({ kind: "deposit" });
     }
     if (!this.current) this.think(dt);
@@ -847,8 +852,12 @@ export class Villager {
         for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (w.inBounds({ x: p.x + dx, y: p.y + dy }) && !fog.isExplored({ x: p.x + dx, y: p.y + dy })) return true;
         return false;
       };
+      if ((this.badTargets.get("explore") ?? 0) > this.elapsed) return null;
       const path = findPath(this.tile, frontier, (q) => w.isWalkable(q), w.canStep);
-      if (!path || !path.length) return null;
+      if (!path || !path.length) {
+        this.badTargets.set("explore", this.elapsed + 120000); // plus rien d'accessible : on réessaiera plus tard
+        return null;
+      }
       const to = path[path.length - 1];
       return { kind: "move", to, auto: true };
     }
@@ -1148,7 +1157,7 @@ export class Villager {
         const h = { ...base, n: base.n + (this.has("abundance") ? 1 : 0) + classBonus, ms: base.ms / (this.skillMul(skill) * (this.has("quick") ? 1.15 : 1) * classSpeed * techSpeed * (1 + (this.cm.harvest ?? 0))) };
         if (!this.inv.canAdd(h.item, h.n)) {
           // Inventaire plein : d'abord déposer, puis revenir
-          if (!c.nearestStorage(this.tile) || c.stock.free() <= 0) {
+          if (!c.nearestStorage(this.tile) || !c.stock.acceptsAny([...this.inv.slots.filter((x) => x).map((x) => x!.item), h.item])) {
             c.toast(`${this.name} : inventaire plein et entrepôts pleins`);
             return fail();
           }
@@ -1305,7 +1314,7 @@ export class Villager {
       case "dig": {
         if (w.terrain[o.at.y]?.[o.at.x] !== "mountain") return fail();
         if (!this.inv.canAdd("stone", 3)) {
-          if (!c.nearestStorage(this.tile) || c.stock.free() <= 0) return fail();
+          if (!c.nearestStorage(this.tile) || !c.stock.acceptsAny([...this.inv.slots.filter((x) => x).map((x) => x!.item), "stone"])) return fail();
           this.queue.unshift(o);
           return this.begin({ kind: "deposit" });
         }

@@ -189,6 +189,25 @@ export class Stock {
     return this.freeFor(i) <= 0 || Math.max(0, this.used(k) - c[k]) >= c.general * 0.4;
   }
 
+  /** Les catégories débordent plus que les places ordinaires (stock au-delà de sa capacité). */
+  overflowing() {
+    const c = this.capacity();
+    return STORE_KINDS.reduce((n, k) => n + Math.max(0, this.used(k) - c[k]), 0) > c.general;
+  }
+
+  /** Un lot rentre-t-il entièrement ? */
+  fits(bag: Bag) {
+    const saved = { ...this.items };
+    const left = this.add(bag);
+    this.items = saved;
+    return bagIsEmpty(left);
+  }
+
+  /** Au moins une de ces ressources a encore de la place. */
+  acceptsAny(items: Item[]) {
+    return items.some((i) => this.freeFor(i) > 0);
+  }
+
   free() {
     const c = this.capacity();
     return STORE_KINDS.reduce((n, k) => n + Math.max(0, c[k] - this.used(k)), 0) + this.generalFree(c);
