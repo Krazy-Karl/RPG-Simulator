@@ -1,9 +1,9 @@
 name: Déployer sur GitHub Pages
 
-# Lancement manuel uniquement (onglet Actions → « Run workflow »), tant que GitHub Pages
-# n'est pas activé (Settings → Pages → Source : GitHub Actions). Ensuite, on pourra remettre
-# le déclenchement automatique à chaque push :  push: { branches: [main] }
+# Déploiement automatique à chaque push sur main (et lancement manuel possible).
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
