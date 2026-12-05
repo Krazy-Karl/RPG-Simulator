@@ -2,7 +2,7 @@ import Phaser from "phaser";
 import { MAP_H, MAP_W, type MapSize } from "../config";
 import { BLUEPRINTS, UPGRADES, bedsOf, type Building, type BuildingType, canAddFloor, comfortOf, countFurniture, floorCost, floorsOf, FURNITURE, type FurnitureId, furnitureOf, isHouse, remaining } from "./buildings";
 import { GameClock } from "./clock";
-import { type Bag, bagIsEmpty, bagToString, type Caps, type Item, ITEM_LIST, Stock } from "./items";
+import { type Bag, bagIsEmpty, bagToString, type Caps, ITEM_LIST, Stock } from "./items";
 import { findPath, type Point } from "./pathfinding";
 import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
 import { type Beast, Wolf } from "./Wolf";
@@ -15,7 +15,7 @@ import { CLASS_GEAR, JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST, TOOLS }
 import { Council, type LeaderRole } from "./leaders";
 import { Fog } from "./fog";
 import { LORE, type LoreId } from "./lore";
-import { BAGS, type BagId, type TrinketId, TRINKETS, ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
+import { BAGS, type BagId, type Enchant, type TrinketId, TRINKETS, ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
 import { CLASS_LIST, CLASSES } from "./classes";
 const CLASSES_NAME: Record<string, string> = Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, v.name]));
 import { NAMES, rollTraits, TRAITS } from "./traits";
@@ -46,10 +46,13 @@ export interface ColonySave {
   tools?: Partial<Record<ToolId, number>>;
   craftQueue?: (ToolId | GearId)[];
   armory?: Partial<Record<GearId, number>>;
+  spareState?: Partial<Record<GearId, { wear: number; enchant?: Enchant | null; ward?: boolean }>>;
   leaders?: Partial<Record<LeaderRole, number>>;
   explored?: string;
   sites?: Site[];
   blessUntil?: number;
+  werewolfNight?: number;
+  trollTimer?: number;
   mapW?: number;
   mapH?: number;
   beasts?: { id: number; kind: Beast; x: number; y: number; z: number; hp: number }[];
@@ -183,8 +186,11 @@ export class Colony extends Phaser.Events.EventEmitter {
       Object.assign(this.tools, save.tools ?? {});
       this.craftQueue = save.craftQueue ?? [];
       Object.assign(this.armory, save.armory ?? {});
+      this.spareState = { ...(save.spareState ?? {}) };
       this.council.leaders = { ...(save.leaders ?? {}) };
       this.blessUntil = save.blessUntil ?? 0;
+      this.werewolfNight = save.werewolfNight ?? -1;
+      this.trollTimer = save.trollTimer ?? 0;
       if (save.sites) this.sites = save.sites;
       else this.placeSites();
       for (const st of this.sites) this.world.setBlocked(st.x, st.y, 1, 1, true);
@@ -361,68 +367,86 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.distributeGear();
   }
 
+  /** État d'une pièce rangée en réserve après usage (usure, enchantement) : elle le garde quand on la reprend. */
+  spareState: Partial<Record<GearId, { wear: number; enchant?: Enchant | null; ward?: boolean }>> = {};
+
+  /** Range la pièce portée par un villageois (avec son usure et son enchantement). */
+  stow(v: Villager, part: "weapon" | "armor" | "bag" | "trinket") {
+    const id = v[part];
+    if (!id) return;
+    this.armory[id]++;
+    if (part === "weapon" && (v.weaponWear < 100 || v.enchant)) this.spareState[id] = { wear: v.weaponWear, enchant: v.enchant };
+    if (part === "armor" && (v.armorWear < 100 || v.ward)) this.spareState[id] = { wear: v.armorWear, ward: v.ward };
+    if (part === "weapon") {
+      v.weaponWear = 100;
+      v.enchant = null;
+    }
+    if (part === "armor") {
+      v.armorWear = 100;
+      v.ward = false;
+    }
+    (v as unknown as Record<string, string | null>)[part] = null;
+  }
+
+  /** Donne une pièce de la réserve (si une pièce usée de ce type y attend, c'est elle). */
+  equip(v: Villager, part: "weapon" | "armor" | "bag" | "trinket", id: GearId) {
+    this.armory[id]--;
+    (v as unknown as Record<string, string | null>)[part] = id;
+    const st = this.spareState[id];
+    if (st && (part === "weapon" || part === "armor")) {
+      if (part === "weapon") {
+        v.weaponWear = st.wear;
+        v.enchant = st.enchant ?? null;
+      } else {
+        v.armorWear = st.wear;
+        v.ward = st.ward ?? false;
+      }
+      delete this.spareState[id];
+    }
+  }
+
   /**
-   * Répartit tout l'équipement du village : combattants et gardes d'abord, puis chasseurs, puis les autres.
-   * Les rôdeurs préfèrent l'arc, les autres la meilleure arme de mêlée.
+   * Répartit l'équipement de la réserve, sans rien retirer à personne (sauf pour une arme ou une armure
+   * nettement meilleure) : combattants et gardes d'abord ; les rôdeurs préfèrent l'arc.
+   * Les sacs et bijoux déjà portés restent à leur porteur.
    */
   distributeGear() {
     const team = this.villagers.filter((v) => v.recruited);
     const locked = (v: Villager) => v.gearLock;
-    for (const v of team) {
-      if (locked(v)) continue; // équipement choisi à la main : on n'y touche pas
-      if (v.weapon) this.armory[v.weapon]++;
-      if (v.armor) this.armory[v.armor]++;
-      if (v.bag) this.armory[v.bag]++;
-      if (v.trinket) this.armory[v.trinket]++;
-      v.weapon = null;
-      v.armor = null;
-      v.bag = null;
-      v.trinket = null;
-    }
     const fighter = (v: Villager) => v.hasClass && v.cls !== "mage" && v.cls !== "cleric";
     const prio = (v: Villager) => (v.occupation === "guard" ? 0 : fighter(v) && v.mainKind === "class" ? 1 : fighter(v) ? 1.5 : v.occupation === "hunt" ? 2 : 3);
-    const pickWeapon = (v: Villager) => {
-      const owned = (Object.keys(WEAPONS) as WeaponId[]).filter((w) => this.armory[w] > 0);
-      if (!owned.length) return null;
+    const order = [...team].filter((v) => !locked(v)).sort((a, b) => Number(a.dead) - Number(b.dead) || prio(a) - prio(b));
+    // Bijoux : les travailleurs avant les gardes pour le charme ; sinon par priorité de combat
+    const wScore = (v: Villager, x: WeaponId) => {
       const wantsBow = v.cls === "ranger" || (v.occupation === "hunt" && !v.hasClass);
-      // Les rôdeurs veulent l'arc ; les autres le prennent en dernier recours
-      const bowScore = (x: WeaponId) => (x === "shortbow" ? (wantsBow ? 1 : -1) : 0);
-      owned.sort((a, b) => bowScore(b) - bowScore(a) || WEAPONS[b].dmg - WEAPONS[a].dmg);
-      return owned[0];
+      return WEAPONS[x].dmg + (x === "shortbow" ? (wantsBow ? 100 : -100) : 0);
     };
-    for (const v of [...team].sort((a, b) => Number(a.dead) - Number(b.dead) || prio(a) - prio(b))) {
-      if (locked(v)) continue;
-      const w = pickWeapon(v);
-      if (w) {
-        this.armory[w]--;
-        v.weapon = w;
+    for (const v of order) {
+      const best = (Object.keys(WEAPONS) as WeaponId[]).filter((w) => this.armory[w] > 0).sort((a, b) => wScore(v, b) - wScore(v, a))[0];
+      if (best && (!v.weapon || wScore(v, best) > wScore(v, v.weapon) + 2)) {
+        this.stow(v, "weapon");
+        this.equip(v, "weapon", best);
       }
       const a = (Object.keys(ARMORS) as ArmorId[]).filter((x) => this.armory[x] > 0).sort((x, y) => ARMORS[y].armor - ARMORS[x].armor)[0];
-      if (a) {
-        this.armory[a]--;
-        v.armor = a;
+      if (a && (!v.armor || ARMORS[a].armor > ARMORS[v.armor].armor)) {
+        this.stow(v, "armor");
+        this.equip(v, "armor", a);
       }
     }
-    // Sacs : d'abord ceux qui récoltent ; la besace de mineur aux mineurs, les provisions aux éclaireurs et chasseurs
+    // Sacs (seulement à ceux qui n'en ont pas) : récolteurs d'abord ; besace de mineur aux mineurs, provisions aux éclaireurs/chasseurs
     const carrier = (v: Villager) => (["wood", "stone", "food", "hunt", "explore", "free"].includes(v.occupation) ? 0 : 1);
     const fit = (v: Villager, b: BagId) => (b === "minerbag" ? (v.occupation === "stone" ? 3 : -1) : b === "provisions" ? (["explore", "hunt", "guard"].includes(v.occupation) ? 2 : 0) : 0) + BAGS[b].slots;
-    for (const v of [...team].filter((x) => !locked(x)).sort((a, b) => carrier(a) - carrier(b))) {
-      const owned = (Object.keys(BAGS) as BagId[]).filter((b) => this.armory[b] > 0);
-      const best = owned.sort((a, b) => fit(v, b) - fit(v, a))[0];
-      if (best) {
-        this.armory[best]--;
-        v.bag = best;
-      }
+    for (const v of [...order].sort((a, b) => carrier(a) - carrier(b))) {
+      if (v.bag) continue;
+      const best = (Object.keys(BAGS) as BagId[]).filter((b) => this.armory[b] > 0).sort((a, b) => fit(v, b) - fit(v, a))[0];
+      if (best) this.equip(v, "bag", best);
     }
-    // Bijoux : amulette aux combattants, anneau aux gardes, charme aux travailleurs
+    // Bijoux (seulement à ceux qui n'en ont pas) : amulette aux combattants, anneau aux gardes, charme aux travailleurs
     const want = (v: Villager, t: TrinketId) => (t === "fangamulet" ? (fighter(v) ? 3 : 0) : t === "gemring" ? (v.occupation === "guard" ? 3 : 1) : !fighter(v) ? 2 : 0);
-    for (const v of [...team].filter((x) => !locked(x)).sort((a, b) => prio(a) - prio(b))) {
-      const owned = (Object.keys(TRINKETS) as TrinketId[]).filter((t) => this.armory[t] > 0);
-      const best = owned.sort((a, b) => want(v, b) - want(v, a))[0];
-      if (best) {
-        this.armory[best]--;
-        v.trinket = best;
-      }
+    for (const v of order) {
+      if (v.trinket) continue;
+      const best = (Object.keys(TRINKETS) as TrinketId[]).filter((t) => this.armory[t] > 0 && want(v, t) > 0).sort((a, b) => want(v, b) - want(v, a))[0];
+      if (best) this.equip(v, "trinket", best);
     }
     for (const v of team) v.applyPerks();
   }
@@ -574,13 +598,20 @@ export class Colony extends Phaser.Events.EventEmitter {
     const can = this.canBuild(info.target);
     if (!can.ok) return `${BLUEPRINTS[info.target].name} : ${can.reason}`;
     if (!this.canAfford(info.cost)) return `Il manque ${bagToString(this.missingAll(info.cost))}`;
-    if (BLUEPRINTS[b.type].storage) {
-      // Un entrepôt en travaux ne stocke plus : il faut que le reste tienne ailleurs
-      b.built = false;
-      const over = this.stock.overflowing();
-      b.built = true;
-      if (over) return "Vide d'abord un peu le stock : cet entrepôt est plein";
+    // En travaux, il ne stocke plus rien (entrepôt, coffres) : il faut que le reste tienne ailleurs
+    b.built = false;
+    const over = this.stock.overflowing();
+    b.built = true;
+    if (over) return "Vide d'abord un peu le stock : ce bâtiment contient des réserves";
+    // Ce que l'ancien bâtiment avait en plus est récupéré (ex. le bois de la palissade)
+    const refund: Bag = {};
+    for (const i of ITEM_LIST) {
+      const n = (BLUEPRINTS[b.type].cost[i] ?? 0) - (info.credit[i] ?? 0);
+      if (n > 0) refund[i] = n;
     }
+    this.stock.add(refund);
+    b.upgradeRefund = refund;
+    delete b.starter;
     b.upgradeFrom = b.type;
     b.upgradeCredit = info.credit;
     b.type = info.target;
@@ -589,7 +620,6 @@ export class Colony extends Phaser.Events.EventEmitter {
     b.sleepers = [];
     b.occupant = null;
     const bp = BLUEPRINTS[b.type];
-    if (bp.hp) b.hp = bp.hp;
     this.emit("building:changed", b);
     return `Amélioration lancée : ${BLUEPRINTS[b.upgradeFrom].name} → ${bp.name} (reste ${bagToString(info.cost)})`;
   }
@@ -621,14 +651,14 @@ export class Colony extends Phaser.Events.EventEmitter {
     const name = SITE_NAMES[st.kind];
     if (st.kind === "ruin") {
       if (st.looted) return this.toast(`${name} : déjà fouillées`);
-      st.looted = true;
       const loot: Bag = { gold: 2 + Math.floor(Math.random() * 3) };
       const pick = Math.floor(Math.random() * 5);
       if (pick === 0) loot.gem = 2;
       else if (pick === 1) loot.mana = 2;
       else if (pick === 2) loot.resin = 3;
-      const left = this.stock.add(loot);
-      for (const [i, n] of Object.entries(left)) if (n) v.inv.add(i as Item, n);
+      if (!this.stock.fits(loot)) return this.toast(`${name} : pas assez de place au stock pour emporter le butin`);
+      st.looted = true;
+      this.stock.add(loot);
       let extra = "";
       if (pick === 3) {
         this.addGear(Math.random() < 0.5 ? "blade" : "fangamulet");
@@ -649,6 +679,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     }
     if (!this.clock.fullMoon || !this.clock.isNight()) return this.toast(`${name} : les pierres restent muettes… (une nuit de pleine lune, peut-être)`);
     if (st.lastUse === this.clock.day) return this.toast(`${name} : sa magie est épuisée pour cette lune`);
+    if (!this.stock.fits({ mana: 3 })) return this.toast(`${name} : pas de place au stock pour les cristaux`);
     st.lastUse = this.clock.day;
     this.stock.add({ mana: 3 });
     for (const x of this.villagers) if (x.recruited && !x.dead) x.energy = 100;
@@ -910,7 +941,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     if (this.tier >= 1) out.push({ label: "Des défenses (tour, remparts ou gardes)", ok: own("tower") || own("palisade") || own("stonewall") || this.villagers.some((v) => v.recruited && v.occupation === "guard") });
     const mainWs = npc.mainKind === "job" && npc.job ? JOBS[npc.job].workshop : npc.hasClass ? CLASS_GEAR[npc.cls as Exclude<ClassId, "commoner">].workshop : null;
     if (mainWs) out.push({ label: `Un atelier pour lui : ${BLUEPRINTS[mainWs].name}`, ok: own(mainWs) });
-    if (npc.job) out.push({ label: `L'outil de son métier : ${TOOLS[JOBS[npc.job].tool].name}`, ok: this.tools[JOBS[npc.job].tool] > 0 });
+    if (npc.job && own("forge")) out.push({ label: `L'outil de son métier : ${TOOLS[JOBS[npc.job].tool].name}`, ok: this.tools[JOBS[npc.job].tool] > 0 });
     if (npc.traits.includes("glutton")) out.push({ label: "De bons repas (Glouton)", ok: this.stock.items.meal >= 5 });
     if (npc.traits.includes("lazy")) out.push({ label: "Du confort : des meubles (Paresseux)", ok: this.buildings.some((b) => b.owner === undefined && comfortOf(b) > 0) });
     if (npc.traits.includes("coward")) out.push({ label: "Des gardes armés (Peureux)", ok: this.villagers.some((v) => v.recruited && v.occupation === "guard" && v.weapon) });
@@ -923,13 +954,13 @@ export class Colony extends Phaser.Events.EventEmitter {
     return n.filter((x) => x.ok).length / n.length;
   }
 
-  /** Confiance requise pour recruter : 75 % si rien ne lui convient, 40 % si tout lui convient. */
+  /** Confiance requise pour recruter : 70 % si rien ne lui convient, 40 % si tout lui convient. */
   recruitThreshold(npc: Villager) {
-    return Math.round(75 - 35 * this.satisfaction(npc));
+    return Math.round(70 - 30 * this.satisfaction(npc));
   }
 
   interact(by: Villager, npc: Villager, what: "chat" | "gift" | "recruit") {
-    const need = 0.5 + this.satisfaction(npc); // ×0,5 à ×1,5 selon ses besoins
+    const need = 0.75 + 0.75 * this.satisfaction(npc); // ×0,75 à ×1,5 selon ses besoins
     const day = this.clock.day;
     if (what === "chat") {
       if (npc.lastChatDay === day) return this.toast(`${npc.name} a déjà discuté avec toi aujourd'hui`);
@@ -950,11 +981,12 @@ export class Colony extends Phaser.Events.EventEmitter {
       }
       if (npc.gifts[0] !== day) npc.gifts = [day, 0];
       npc.gifts[1]++;
-      const gain = Math.max(1, Math.round((15 * npc.mul("gift") * need) / npc.gifts[1]));
+      const gain = Math.max(1, Math.round((10 * npc.mul("gift") * need) / npc.gifts[1]));
       npc.trust = Math.min(100, npc.trust + gain);
       this.factionEvent(npc.hamletId, FACTION_EVENTS.gift, `Tu as offert un cadeau à ${npc.name}`);
       return this.toast(`${npc.name} accepte ton cadeau (+${gain} confiance)${npc.gifts[1] > 1 ? " — les cadeaux du jour comptent de moins en moins" : ""}`);
     }
+    if (npc.recruited) return;
     if (this.isHostile(npc)) return this.toast(`${npc.name} refuse : sa faction t'est hostile`);
     if (npc.trust < this.recruitThreshold(npc)) return this.toast(`${npc.name} ne te fait pas encore assez confiance (${this.recruitThreshold(npc)} % requis : réponds à ses besoins pour l'abaisser)`);
     if (this.teamSize() >= this.teamCap()) {
@@ -1264,9 +1296,11 @@ export class Colony extends Phaser.Events.EventEmitter {
       // Amélioration terminée : nouvelle capacité, plus de trace de l'ancien type
       const bp = BLUEPRINTS[b.type];
       if (bp.storage) b.storage = Math.round(bp.storage * (1 + 0.75 * (floorsOf(b) - 1)));
+      if (bp.hp) b.hp = bp.hp;
       this.toast(`Amélioration terminée : ${bp.name}`);
       delete b.upgradeFrom;
       delete b.upgradeCredit;
+      delete b.upgradeRefund;
     }
     if (b.type === "mine") {
       this.under.carve(b);
@@ -1417,9 +1451,10 @@ export class Colony extends Phaser.Events.EventEmitter {
       const [kind, id] = bp.workshopOf.split(":");
       // Cuisinier et Forgeron ne progressent qu'à leur atelier : il leur suffit d'être là.
       const need = kind === "job" && (id === "cook" || id === "smith") ? 0 : 2;
-      const ok = this.villagers.some((v) => v.recruited && (kind === "job" ? v.job === id && v.jobLevel() >= need : v.cls === id && v.classLevel() >= need));
+      // …ou un inconnu de cette spécialité qui nous fait déjà un peu confiance (on lui prépare son atelier)
+      const ok = this.villagers.some((v) => (v.recruited || (!v.raider && v.trust >= 25)) && (kind === "job" ? v.job === id && (v.jobLevel() >= need || !v.recruited) : v.cls === id && (v.classLevel() >= need || !v.recruited)));
       const label = kind === "job" ? JOBS[id as JobId].name : CLASSES_NAME[id] ?? id;
-      if (!ok) return { ok: false, reason: need ? `Il faut un ${label} niveau ${need}` : `Il faut un ${label} dans l'équipe` };
+      if (!ok) return { ok: false, reason: need ? `Il faut un ${label} niveau ${need} (ou un ${label} inconnu à 25 % de confiance)` : `Il faut un ${label} dans l'équipe` };
       if (this.buildings.some((b) => b.type === type && b.owner === undefined)) return { ok: false, reason: "Déjà construit" };
     }
     if (type === "hall") {
@@ -1505,6 +1540,7 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   /** Déplace un chantier, ou un bâtiment déplaçable (il redevient un chantier, matériaux déjà sur place). */
   relocate(b: Building, x: number, y: number): boolean {
+    if (b.upgradeFrom) return false; // pas pendant une amélioration
     const blocks = !BLUEPRINTS[b.type].walkable;
     this.world.setBlocked(b.x, b.y, b.w, b.h, false);
     if (!this.canPlace(b.type, x, y, b)) {
@@ -1556,14 +1592,15 @@ export class Colony extends Phaser.Events.EventEmitter {
         if (n > 0) extra[i] = n;
       }
       if (!this.stock.fits(extra)) return false;
+      // Les matériaux récupérés reprennent leur place dans l'ancien bâtiment
+      if (b.upgradeRefund && !this.spend(b.upgradeRefund)) return false;
       this.stock.add(extra);
       b.type = b.upgradeFrom;
       b.built = true;
       b.delivered = {};
-      const hp = BLUEPRINTS[b.type].hp;
-      if (hp) b.hp = hp;
       delete b.upgradeFrom;
       delete b.upgradeCredit;
+      delete b.upgradeRefund;
       this.emit("building:changed", b);
       return true;
     }
@@ -1665,10 +1702,13 @@ export class Colony extends Phaser.Events.EventEmitter {
       tools: { ...this.tools },
       craftQueue: [...this.craftQueue],
       armory: { ...this.armory },
+      spareState: { ...this.spareState },
       leaders: { ...this.council.leaders },
       explored: this.fog.serialize(),
       sites: this.sites.map((x) => ({ ...x })),
       blessUntil: this.blessUntil,
+      werewolfNight: this.werewolfNight,
+      trollTimer: this.trollTimer,
       mapW: MAP_W,
       mapH: MAP_H,
       beasts: this.wolves.filter((w) => !w.dead).map((w) => ({ id: w.id, kind: w.kind, x: w.tile.x, y: w.tile.y, z: w.z, hp: w.hp })),

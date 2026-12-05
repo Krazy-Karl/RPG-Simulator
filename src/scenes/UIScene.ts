@@ -695,14 +695,11 @@ export class UIScene extends Phaser.Scene {
       const cur = v[sl.part] as string | null;
       items.push(this.text(14, y + 4, `${sl.label} : ${cur ? sl.name(cur) : "—"}${sl.extra}`, 12).setWordWrapWidth(440));
       items.push(this.button("Changer ▸", () => {
-        // Rendre la pièce actuelle et prendre la suivante disponible (ou rien)
-        const options = [...sl.list.filter((id) => c.armory[id as GearId] > 0 && id !== cur), null];
-        if (cur) c.armory[cur as GearId]++;
-        const next = options[0] ?? null;
-        if (next) c.armory[next as GearId]--;
-        (v as unknown as Record<string, string | null>)[sl.part] = next;
-        if (sl.part === "weapon") { v.enchant = null; v.weaponWear = 100; }
-        if (sl.part === "armor") { v.ward = false; v.armorWear = 100; }
+        // Faire défiler : rien → chaque pièce disponible (la pièce rangée garde son usure)
+        const states: (string | null)[] = [null, ...sl.list.filter((id) => id === cur || c.armory[id as GearId] > 0)];
+        const next = states[(states.indexOf(cur) + 1) % states.length];
+        c.stow(v, sl.part);
+        if (next) c.equip(v, sl.part, next as GearId);
         v.gearLock = true;
         v.applyPerks();
         this.openGear();

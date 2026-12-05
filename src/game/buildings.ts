@@ -99,6 +99,7 @@ export interface Building {
   /** Amélioration sur place en cours : type d'origine et matériaux repris de l'ancien bâtiment. */
   upgradeFrom?: BuildingType;
   upgradeCredit?: Partial<Record<Item, number>>;
+  upgradeRefund?: Partial<Record<Item, number>>;
   /** Bâtiment d'un hameau déjà aperçu (sinon caché par le brouillard). */
   seen?: boolean;
   /** Personnages qui dorment ici (un lit par étage). */

@@ -229,7 +229,7 @@ Chacun agit environ une fois par heure, avec 45 % + 5 %/niveau de chances (× vi
 - Un débutant ne tire d'une ressource que l'essentiel. En progressant, il débloque les sous-produits :
   Dépeçage (Chasseur niv. 3 ou Combat 6) → peaux ; Trophées (Chasseur 6) → crocs ; Saignée (Bûcheron 4 ou Bûcheronnage 7) → résine 1/3 ;
   Œil du mineur (Mineur 4 ou Minage 7) → gemmes 1/8 ; Veines de mana (Mineur 6) → cristaux de mana 1/5 au sous-sol ;
-  Herboristerie (Cueilleur 3 ou Cueillette 6) → herbes 1/3.
+  Herboristerie (Cueilleur ou Druide niv. 3, ou Cueillette 6) → herbes 1/3. Creuser la roche donne aussi gemmes (et mana sous terre) au mineur expérimenté.
 - Appui long : sans la connaissance (Bûcheronnage/Minage/Cueillette niv. 2, Combat 2 pour les bêtes), la fiche reste vague ;
   avec, elle donne les chiffres et indique les savoir-faire encore inconnus et comment les acquérir.
 
@@ -237,7 +237,7 @@ Chacun agit environ une fois par heure, avec 45 % + 5 %/niveau de chances (× vi
 
 Chaque inconnu a ses besoins : un lit, des réserves de nourriture, un feu de camp, (village fondé) des défenses, l'atelier de sa spécialité,
 l'outil de son métier, et selon ses traits (Glouton : repas ; Paresseux : meubles ; Peureux : gardes armés).
-Satisfaction s (0 à 1) : confiance gagnée × (0,5 + s) ; seuil de recrutement = 75 − 35 × s (de 75 % à 40 %).
+Satisfaction s (0 à 1) : confiance gagnée × (0,75 + 0,75 s) ; seuil = 70 − 30 s (de 70 % à 40 %). Cadeau de base +10. L’outil n’est demandé qu’une fois la forge bâtie ; l’atelier d’un inconnu peut être bâti dès qu’il nous fait 25 % de confiance.
 
 ## Sacs, bijoux, usure, enchantements
 

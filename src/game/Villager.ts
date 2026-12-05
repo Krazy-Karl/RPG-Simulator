@@ -381,14 +381,25 @@ export class Villager {
   applyPerks() {
     // Taille du sac : 8 places, +3 (talent Sac à dos), + le sac porté
     const size = 8 + (this.has("backpack") ? 3 : 0) + (this.bag ? BAGS[this.bag].slots : 0);
-    while (this.inv.slots.length < size) this.inv.slots.push(null);
-    if (this.inv.slots.length > size) {
-      // Sac plus petit : ce qui dépasse part au stock
-      const extra = this.inv.slots.splice(size);
-      for (const sl of extra) if (sl) this.colony.stock.add({ [sl.item]: sl.n });
-    }
     this.inv.stackMul = this.has("carrier") ? 1.5 : 1;
     this.inv.itemMul = this.bag === "minerbag" ? { stone: 2, iron: 2, gold: 2, gem: 2, mana: 2, block: 2 } : {};
+    while (this.inv.slots.length < size) this.inv.slots.push(null);
+    // Sac plus petit ou piles plus courtes : on range tout à nouveau ; le surplus part au stock,
+    // et ce qui ne tient nulle part reste dans des places en plus (rien n'est jamais perdu)
+    const tooBig = this.inv.slots.some((sl) => sl && sl.n > this.inv.stack(sl.item));
+    if (this.inv.slots.length > size || tooBig) {
+      const all = this.inv.takeAll();
+      this.inv.slots = Array.from({ length: size }, () => null);
+      for (const [it, n] of Object.entries(all)) {
+        let left = this.inv.add(it as Item, n!);
+        if (left > 0) left = this.colony.stock.add({ [it]: left })[it as Item] ?? 0;
+        while (left > 0) {
+          const k = Math.min(left, this.inv.stack(it as Item));
+          this.inv.slots.push({ item: it as Item, n: k });
+          left -= k;
+        }
+      }
+    }
   }
 
   gainXp(s: SkillId, n: number, rank = 1) {
@@ -1154,7 +1165,7 @@ export class Villager {
       this.releaseBed();
       this.resetMotion();
       this.startSleep();
-      this.colony.toast(`${this.name} s'effondre de fatigue`);
+      this.colony.notice(`collapse-${this.id}`, `${this.name} s'effondre de fatigue`);
     }
   }
 
@@ -1433,6 +1444,11 @@ export class Villager {
               this.inv.add("stone", 3);
               // Sous terre, une galerie révèle parfois du fer
               if (this.z === 1 && Math.random() < 0.2) this.inv.add("iron", 1);
+              // Savoir-faire du mineur : gemmes (et mana sous terre) aussi en creusant
+              for (const [it, n] of Object.entries(byproducts(this, this.z === 1 ? "iron" : "rock", this.z))) {
+                const left = this.inv.add(it as Item, n!);
+                if (left) c.stock.add({ [it]: left });
+              }
               this.gainXp("stone", 12);
             }
           },
@@ -1803,7 +1819,7 @@ export class Villager {
   hurt(n: number, cause: "faim" | "loup" | "araignée" | "combat", by?: string) {
     if (this.dead) return;
     const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (1 - (this.armor ? ARMORS[this.armor].armor : 0)) * (this.ward ? 0.85 : 1) * (1 - Math.min(0.6, this.cm.armor ?? 0));
-    if (this.armor && this.recruited) {
+    if (this.armor && this.recruited && cause !== "faim") {
       this.armorWear -= 0.5;
       if (this.armorWear <= 0) {
         this.colony.toast(`${this.name} : ${ARMORS[this.armor].name} hors d'usage !`);

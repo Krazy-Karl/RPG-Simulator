@@ -146,7 +146,7 @@ export class Council {
 
   private captain(v: Villager) {
     const c = this.c;
-    const team = c.villagers.filter((x) => x.recruited && !x.dead);
+    const team = c.villagers.filter((x) => x.recruited && !x.dead && !x.gearLock);
     // Armer ceux qui n'ont rien (le plus efficace d'abord, selon le stock)
     const unarmed = team.filter((x) => !x.weapon).length;
     // De l'équipement dort en réserve : on le distribue d'abord
@@ -163,8 +163,9 @@ export class Council {
         }
       }
     }
-    const noArmor = team.filter((x) => !x.armor).length;
-    if (noArmor > 0 && c.canAfford(gearInfo("hidearmor").cost) && c.armory.hidearmor === 0) {
+    // Armures de peau seulement pour gardes et combattants, et en gardant 3 peaux pour le reste (sacs…)
+    const noArmor = team.filter((x) => !x.armor && (x.occupation === "guard" || (x.hasClass && x.cls !== "mage" && x.cls !== "cleric"))).length;
+    if (noArmor > 0 && c.canAfford({ hide: 6 }) && c.armory.hidearmor === 0) {
       c.craftGear("hidearmor");
       c.toast(`${v.name} (Capitaine) a fait fabriquer : Armure de peau`);
       return;
