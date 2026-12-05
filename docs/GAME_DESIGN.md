@@ -285,3 +285,10 @@ Palissade → Mur de pierre, Cabane → Maison en pierre, Entrepôt → Grand en
 - Menu 👥 Villageois (bouton en bas à droite ou volet ☰) : la liste de l'équipe avec santé, faim, énergie, occupation et état ;
   un toucher ouvre la fiche du personnage. Les morts sont rappelés en bas.
 - Tant qu'une fenêtre ou le volet est ouvert, la carte ne réagit plus au doigt (ni glisser, ni pincer, ni molette).
+
+## Armes de prédilection et journal
+
+- Affinités d'armes : Guerrier (épée, hache de guerre, lance), Rôdeur et Chasseur (arc ; lance pour le chasseur), Clerc (gourdin),
+  Mage (lance), Bûcheron (hache de guerre), Forgeron (gourdin, hache de guerre), Mineur (gourdin). Le village leur donne ces armes
+  en priorité, et elles frappent +15 % entre leurs mains (indiqué « affinité ✓ » dans l'équipement du personnage).
+- 📜 Journal (volet ☰, ou toucher le message en bas de l'écran) : les 150 derniers messages, avec l'heure du jeu.

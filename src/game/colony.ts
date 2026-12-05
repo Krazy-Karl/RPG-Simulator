@@ -15,7 +15,7 @@ import { CLASS_GEAR, JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST, TOOLS }
 import { Council, type LeaderRole } from "./leaders";
 import { Fog } from "./fog";
 import { LORE, type LoreId } from "./lore";
-import { BAGS, type BagId, type Enchant, type TrinketId, TRINKETS, ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
+import { weaponAffinity, BAGS, type BagId, type Enchant, type TrinketId, TRINKETS, ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
 import { CLASS_LIST, CLASSES } from "./classes";
 const CLASSES_NAME: Record<string, string> = Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, v.name]));
 import { NAMES, rollTraits, TRAITS } from "./traits";
@@ -428,9 +428,11 @@ export class Colony extends Phaser.Events.EventEmitter {
     const prio = (v: Villager) => (v.occupation === "guard" ? 0 : fighter(v) && v.mainKind === "class" ? 1 : fighter(v) ? 1.5 : v.occupation === "hunt" ? 2 : 3);
     const order = [...team].filter((v) => !locked(v)).sort((a, b) => Number(a.dead) - Number(b.dead) || prio(a) - prio(b));
     // Bijoux : les travailleurs avant les gardes pour le charme ; sinon par priorité de combat
+    // Chacun préfère les armes liées à sa classe ou à son métier ; l'arc reste réservé aux tireurs
     const wScore = (v: Villager, x: WeaponId) => {
-      const wantsBow = v.cls === "ranger" || (v.occupation === "hunt" && !v.hasClass);
-      return WEAPONS[x].dmg + (x === "shortbow" ? (wantsBow ? 100 : -100) : 0);
+      const aff = weaponAffinity(v.cls, v.job, x);
+      const wantsBow = v.cls === "ranger" || v.job === "hunter" || v.occupation === "hunt";
+      return WEAPONS[x].dmg * (aff ? 1.15 : 1) + (aff ? 6 : 0) + (x === "shortbow" ? (wantsBow ? 100 : -100) : 0);
     };
     for (const v of order) {
       const best = (Object.keys(WEAPONS) as WeaponId[]).filter((w) => this.armory[w] > 0).sort((a, b) => wScore(v, b) - wScore(v, a))[0];

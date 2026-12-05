@@ -54,6 +54,24 @@ export const ENCHANTS: Record<Enchant, { name: string; desc: string; cost: Bag }
 };
 export const WARD = { name: "Garde runique", desc: "dégâts reçus −15 %", cost: { mana: 2 } as Bag };
 export const WEAPON_LIST = Object.keys(WEAPONS) as WeaponId[];
+
+/**
+ * Armes de prédilection selon la classe et le métier : le village les leur donne en priorité,
+ * et elles frappent 15 % plus fort entre leurs mains.
+ */
+export const WEAPON_AFFINITY: Record<string, WeaponId[]> = {
+  warrior: ["blade", "waraxe", "spear"],
+  ranger: ["shortbow"],
+  cleric: ["club"],
+  mage: ["spear"],
+  hunter: ["shortbow", "spear"],
+  lumberjack: ["waraxe"],
+  smith: ["club", "waraxe"],
+  miner: ["club"],
+};
+export function weaponAffinity(cls: string, job: string | null, w: WeaponId) {
+  return (WEAPON_AFFINITY[cls] ?? []).includes(w) || (!!job && (WEAPON_AFFINITY[job] ?? []).includes(w));
+}
 export const ARMOR_LIST = Object.keys(ARMORS) as ArmorId[];
 export const GEAR_LIST: GearId[] = [...WEAPON_LIST, ...ARMOR_LIST, ...BAG_LIST, ...TRINKET_LIST];
 export const isWeapon = (g: string): g is WeaponId => g in WEAPONS;

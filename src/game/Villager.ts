@@ -8,7 +8,7 @@ import { type Bag, bagIsEmpty, bagToString, Inventory, type Item, ITEM_LIST, typ
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import { type ClassId, CLASSES } from "./classes";
 import { type Mods, nodeById } from "./classtree";
-import { ARMORS, type ArmorId, type BagId, BAGS, type Enchant, type TrinketId, TRINKETS, craftCost, craftMs, craftName, isGear, UNARMED, type WeaponId, WEAPONS } from "./gear";
+import { weaponAffinity, ARMORS, type ArmorId, type BagId, BAGS, type Enchant, type TrinketId, TRINKETS, craftCost, craftMs, craftName, isGear, UNARMED, type WeaponId, WEAPONS } from "./gear";
 import { CLASS_GEAR, hasAffinity, JOB_SKILL, jobNode, type JobId, JOBS, PROGRESSION, SYNERGY, TOOLS as TOOLS_DATA } from "./jobs";
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS, xpFactor } from "./skills";
 import { TRAITS, type TraitId } from "./traits";
@@ -783,7 +783,7 @@ export class Villager {
       if (this.fightCd <= 0) {
         this.fightCd = wpn.ms / (1 + (this.cm.atkSpeed ?? 0));
         const night = !(foe instanceof Villager) && NOCTURNAL.has(foe.kind);
-        const ench = this.enchant === "flame" ? 1.3 : this.enchant === "light" ? (night ? 2 : 1.1) : 1;
+        const ench = (this.enchant === "flame" ? 1.3 : this.enchant === "light" ? (night ? 2 : 1.1) : 1) * (this.weapon && weaponAffinity(this.cls, this.job, this.weapon) ? 1.15 : 1);
         if (this.weapon) this.wearWeapon();
         const dmg = ench * wpn.dmg * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (1 + (this.cm.dmg ?? 0));
         if (baseRange > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile, z: this.z });

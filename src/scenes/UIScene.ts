@@ -9,7 +9,7 @@ import type { Colony } from "../game/colony";
 import { HAMLET_TIERS } from "../game/evolution";
 import { bagIsEmpty, bagToString, ITEM_LIST, ITEMS } from "../game/items";
 import { LEADER_ROLES, leaderLevel, LEADERS } from "../game/leaders";
-import { ARMOR_LIST, ARMORS, type ArmorId, BAG_LIST, type BagId, BAGS, craftName, type Enchant, ENCHANTS, GEAR_LIST, type GearId, gearInfo, TRINKET_LIST, type TrinketId, TRINKETS, WARD, WEAPON_LIST, type WeaponId, WEAPONS } from "../game/gear";
+import { ARMOR_LIST, ARMORS, type ArmorId, BAG_LIST, type BagId, BAGS, craftName, type Enchant, ENCHANTS, GEAR_LIST, type GearId, gearInfo, TRINKET_LIST, type TrinketId, TRINKETS, WARD, weaponAffinity, WEAPON_LIST, type WeaponId, WEAPONS } from "../game/gear";
 import { LORE, LORE_LIST } from "../game/lore";
 import { BRANCHES, levelOf, levelProgress, MAX_LEVEL, OCCUPATIONS, occupationName, PERK_LIST, PERKS, type PerkId, SKILL_LIST, SKILLS } from "../game/skills";
 import { TECH_LIST, TECHS, type TechId, TIERS } from "../game/tech";
@@ -172,7 +172,8 @@ export class UIScene extends Phaser.Scene {
     this.createTalents();
     this.createFactions();
 
-    this.toastText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setDepth(90).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false);
+    this.toastText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setDepth(90).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false).setInteractive({ useHandCursor: true });
+    this.onTap(this.toastText, () => this.openLog()); // toucher un message : le journal
     this.hint = this.text(0, 0, "Touche un arbre, un rocher, un buisson : il le récolte · Appui long + glisser : une zone\nGlisser : déplacer la vue · Pincer ou − / + : zoom · Appui long sur un portrait : groupe · 👁 : masquer l'interface", 12)
       .setOrigin(0.5)
       .setAlign("center")
@@ -223,7 +224,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Une fenêtre (ou le volet) est ouverte : la carte ne doit plus réagir au doigt. */
   isModalOpen() {
-    return this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox || !!this.strangersBox || !!this.drawer || !!this.peopleBox || !!this.councilBox || !!this.bldPanel;
+    return this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox || !!this.strangersBox || !!this.drawer || !!this.peopleBox || !!this.councilBox || !!this.bldPanel || !!this.logBox;
   }
 
   /** Un « tap » : appui puis relâché sans glisser (on peut faire défiler une liste sans rien sélectionner). */
@@ -737,7 +738,7 @@ export class UIScene extends Phaser.Scene {
     const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, `Équipement de ${v.name}`, 16).setFontStyle("bold")];
     items.push(this.text(14, 36, v.gearLock ? "Choisi à la main (la répartition automatique ne le touche plus)" : "Réparti automatiquement par le village", 10, COL.muted));
     const slots: { label: string; part: "weapon" | "armor" | "bag" | "trinket"; list: string[]; name: (id: string) => string; extra: string }[] = [
-      { label: "Arme", part: "weapon", list: WEAPON_LIST, name: (id) => WEAPONS[id as WeaponId].name, extra: v.weapon ? ` · usure ${Math.round(v.weaponWear)} %${v.enchant ? ` · ✦ ${ENCHANTS[v.enchant].name}` : ""}` : "" },
+      { label: "Arme", part: "weapon", list: WEAPON_LIST, name: (id) => WEAPONS[id as WeaponId].name, extra: v.weapon ? `${weaponAffinity(v.cls, v.job, v.weapon) ? " · affinité ✓ (+15 %)" : ""} · usure ${Math.round(v.weaponWear)} %${v.enchant ? ` · ✦ ${ENCHANTS[v.enchant].name}` : ""}` : "" },
       { label: "Armure", part: "armor", list: ARMOR_LIST, name: (id) => ARMORS[id as ArmorId].name, extra: v.armor ? ` · usure ${Math.round(v.armorWear)} %${v.ward ? " · ✦ Garde runique" : ""}` : "" },
       { label: "Sac", part: "bag", list: BAG_LIST, name: (id) => BAGS[id as BagId].name, extra: v.bag ? ` · ${BAGS[v.bag].desc}` : "" },
       { label: "Bijou", part: "trinket", list: TRINKET_LIST, name: (id) => TRINKETS[id as TrinketId].name, extra: v.trinket ? ` · ${TRINKETS[v.trinket].desc}` : "" },
@@ -1274,7 +1275,13 @@ export class UIScene extends Phaser.Scene {
 
   // ---------- Messages ----------
 
+  /** Journal des notifications (les 150 dernières, avec l'heure du jeu). */
+  private log: { at: string; msg: string }[] = [];
+
   toast(msg: string) {
+    this.log.unshift({ at: this.colony?.clock.label().replace(/ \S+$/, "") ?? "", msg });
+    if (this.log.length > 150) this.log.length = 150;
+    if (this.logBox) this.openLog();
     this.toastText.setText(msg).setVisible(true).setAlpha(1);
     this.toastTimer?.remove();
     this.toastTimer = this.time.delayedCall(Math.max(3200, msg.length * 55), () => this.tweens.add({ targets: this.toastText, alpha: 0, duration: 400 }));
@@ -1431,6 +1438,7 @@ export class UIScene extends Phaser.Scene {
       ["🤝", "Relations", () => this.openFactions()],
       ["❔", "Inconnus rencontrés", () => this.openStrangers()],
       ["👥", "Villageois", () => this.openPeople()],
+      ["📜", "Journal des messages", () => this.openLog()],
       ["👤", "Fiche du personnage", () => this.openModal(this.sheet)],
     ];
     const rowH = 36;
@@ -1448,6 +1456,31 @@ export class UIScene extends Phaser.Scene {
     this.drawer = this.add.container(0, 0, items).setDepth(70).setSize(w, h);
     const sc = Math.min(1, (H - 60) / h);
     this.drawer.setScale(sc).setPosition(W - w * sc - 8, Math.max(44, H - 56 - h * sc));
+  }
+
+  /** Journal : historique des notifications du jeu (toucher un message en bas de l'écran l'ouvre aussi). */
+  private logBox: Box | null = null;
+
+  openLog() {
+    const keepY = this.logBox?.y;
+    this.logBox?.destroy();
+    const w = 620;
+    const rowH = 30;
+    const shown = this.log.slice(0, 80);
+    const h = 52 + Math.max(1, shown.length) * rowH + 8;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, "📜 Journal", 16).setFontStyle("bold")];
+    if (!shown.length) items.push(this.text(14, 50, "Aucun message pour l'instant.", 11, COL.muted));
+    shown.forEach((e, i) => {
+      const y = 44 + i * rowH;
+      items.push(this.text(14, y, e.at, 9, COL.muted), this.text(14, y + 11, e.msg.replace(/\n/g, " · "), 11).setWordWrapWidth(w - 28).setMaxLines(1));
+    });
+    items.push(this.button("✕", () => {
+      this.logBox?.destroy();
+      this.logBox = null;
+    }, 13, w - 36, 8));
+    this.logBox = this.add.container(0, 0, items).setDepth(69).setSize(w, h);
+    this.fit(this.logBox);
+    if (keepY !== undefined && this.logBox.getData("scroll")) this.logBox.y = keepY;
   }
 
   /** Gestion des personnages : tous les villageois ; un toucher ouvre sa fiche. */
