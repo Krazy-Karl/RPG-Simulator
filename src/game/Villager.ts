@@ -12,6 +12,7 @@ import { ARMORS, type ArmorId, craftCost, craftMs, craftName, isGear, UNARMED, t
 import { CLASS_GEAR, hasAffinity, JOB_SKILL, jobNode, type JobId, JOBS, PROGRESSION, SYNERGY, TOOLS as TOOLS_DATA } from "./jobs";
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS, xpFactor } from "./skills";
 import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
+import { byproducts } from "./lore";
 import { HARVEST, isHarvestable, key, type ObjType, skillOfItem } from "./world";
 
 /** Ordres possibles. Le joueur en donne certains ; le personnage s'en donne d'autres (manger, dormir, déposer). */
@@ -1193,6 +1194,11 @@ export class Villager {
           run: () => {
             if (isHarvestable(w.objectAt(o.at)) && this.inv.canAdd(h.item, h.n)) {
               this.inv.add(h.item, h.n);
+              // Savoir-faire : sous-produits (résine, gemmes, mana, herbes) ; ce qui ne rentre pas va au stock
+              for (const [it, n] of Object.entries(byproducts(this, obj!.type, this.z))) {
+                const left = this.inv.add(it as Item, n!);
+                if (left) c.stock.add({ [it]: left });
+              }
               c.harvest(o.at, this.z);
               this.gainXp(skill, 10, h.item === "gold" ? 3 : h.item === "iron" ? 2 : 1);
             }

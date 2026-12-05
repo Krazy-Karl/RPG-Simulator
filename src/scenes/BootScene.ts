@@ -194,6 +194,15 @@ export class BootScene extends Phaser.Scene {
     });
     for (const f of SKINS) this.fromSheet(`char-${f}`, "dungeon", [[f]]);
     this.fromSheet("villager", "dungeon", [[HERO_SKIN]]);
+    this.pixelArt("werewolf", [
+      "................", "....o.o.........", "...oGoGo........", "...oGGGGo.......", "...oGRGRo.......", "...oGGWWo.......", "..ooGGGGoo......", ".oGGGGGGGGo.....", "oGGoGGGGoGGo....", "oGo.GLLLG.oGo...", "oWo.GLLLG..oWo..", "....GGGGG.......", "...oGGoGGo......", "...oGo.oGo......", "...oWo.oWo......", "................"
+    ], { o: "#1d1418", G: "#5b4a52", L: "#8a7680", R: "#ff3b2f", W: "#e8e0d0" });
+    this.pixelArt("wisp", [
+      "................", "................", ".......o........", "......oCo.......", ".....oCcCo......", "....oCcWcCo.....", "....oCWWWCo.....", "....oCcWcCo.....", ".....oCcCo......", "......oCo.......", ".....o.C.o......", "......o.o.......", ".......o........", "................", "................", "................"
+    ], { o: "#2a5a6a", C: "#7fe8ff", c: "#c8f8ff", W: "#ffffff" });
+    this.pixelArt("troll", [
+      "....oooooo......", "...oGGGGGGo.....", "..oGGRGGRGGo....", "..oGGGGGGGGo....", "..oGGoWWoGGo....", ".ooGGGGGGGGoo...", "oGGGGGGGGGGGGo..", "oGGoGGGGGGoGGo..", "oGo.oGGGGo.oGo..", "oBo.oGGGGo.oBo..", "....oGGGGo......", "...oGGooGGo.....", "...oGGo.oGGo....", "...oGo...oGo....", "..oBBo...oBBo...", "................"
+    ], { o: "#1e2a1a", G: "#6b8a4a", R: "#e8d040", W: "#f0f0e0", B: "#4a3a2a" });
     this.pixelArt("wolf", [
       "................",
       "................",
@@ -521,6 +530,24 @@ export class BootScene extends Phaser.Scene {
       "..oSssssssssSo..", "..oSssssssssSo..", "..oSssssssssSo..", "..oSssssssssSo..", "..oSSSSSSSSSSo..",
       "...oooooooooo...", "................", "................", "................", "................", "................",
     ], { o: "#3e2d3c", S: "#d5d9de", s: "#a9afb6" }, 1, 16);
+    this.pixelArt("icon-fang", [
+      "................", "................", "...o......o.....", "..oWo....oWo....", "..oWWo..oWWo....", "...oWo..oWo.....", "...oWWooWWo.....", "....oWWWWo......", "....oWddWo......", ".....oWWo.......", "......oo........", "................", "................", "................", "................", "................"
+    ], { o: "#3e2d3c", W: "#f4ecd8", d: "#c9b896" }, 1, 16);
+    this.pixelArt("icon-resin", [
+      "................", "................", "......oo........", ".....oYYo.......", "....oYyyYo......", "....oYyyYo......", "...oYyyyyYo.....", "...oYyyyyyo.....", "...oYyyyyYo.....", "....oYyyYo......", ".....oooo.......", "................", "................", "................", "................", "................"
+    ], { o: "#3e2d3c", Y: "#f2b33c", y: "#d9861f" }, 1, 16);
+    this.pixelArt("icon-gem", [
+      "................", "................", "................", "....oooooo......", "...oCCcCCco.....", "..oCCccccCCo....", "..ooooooooooo...", "...oCccccCo.....", "....oCcccCo.....", ".....oCcCo......", "......oCo.......", ".......o........", "................", "................", "................", "................"
+    ], { o: "#3e2d3c", C: "#7fe0d0", c: "#2fb59f" }, 1, 16);
+    this.pixelArt("icon-mana", [
+      "................", "......o.........", ".....oMo........", "....oMmMo.......", "....oMmMo....o..", "...oMmmmMo..oMo.", "...oMmmmMo..oMo.", "...oMmmmMo...o..", "....oMmMo.......", "....oMmMo.......", ".....ooo........", "................", "................", "................", "................", "................"
+    ], { o: "#2a1d3c", M: "#c9a2ff", m: "#7b4fe0" }, 1, 16);
+    this.pixelArt("icon-herb", [
+      "................", "................", ".......o........", "......oGo.......", "..o..oGGo..o....", ".oGo.oGGo.oGo...", ".oGGooGGooGGo...", "..oGGoGGoGGo....", "...oGGGGGGo.....", "....ooGGoo......", "......oo........", "......oBo.......", ".......o........", "................", "................", "................"
+    ], { o: "#1e3a1e", G: "#6cc35a", B: "#7a5230" }, 1, 16);
+    this.pixelArt("icon-potion", [
+      "................", "................", "......oo........", "......oWo.......", "......oWo.......", ".....oooo.......", "....oRRRRo......", "...oRrRRRRo.....", "...oRRRRRRo.....", "...oRRRRrRo.....", "....oRRRRo......", ".....oooo.......", "................", "................", "................", "................"
+    ], { o: "#3e2d3c", W: "#d8c8a8", R: "#e0505a", r: "#ffb0b0" }, 1, 16);
     this.pixelArt("icon-hide", [
       "................", "................", "...oo......oo...", "..oHHoooooooHHo.", "..oHHHHHHHHHHHo.",
       "...oHHhHHHhHHo..", "...oHHHHHHHHHo..", "...oHhHHHHHhHo..", "...oHHHHHHHHHo..", "..oHHHHHHHHHHHo.",

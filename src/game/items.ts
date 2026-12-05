@@ -1,5 +1,5 @@
-export type Item = "wood" | "stone" | "food" | "iron" | "gold" | "meal" | "hide" | "plank" | "block";
-export const ITEM_LIST: Item[] = ["wood", "plank", "stone", "block", "food", "meal", "iron", "gold", "hide"];
+export type Item = "wood" | "stone" | "food" | "iron" | "gold" | "meal" | "hide" | "plank" | "block" | "fang" | "resin" | "gem" | "mana" | "herb" | "potion";
+export const ITEM_LIST: Item[] = ["wood", "plank", "stone", "block", "food", "meal", "iron", "gold", "hide", "fang", "resin", "herb", "potion", "gem", "mana"];
 
 export const ITEMS: Record<Item, { name: string; icon: string; stack: number }> = {
   wood: { name: "bois", icon: "icon-wood", stack: 20 },
@@ -11,6 +11,12 @@ export const ITEMS: Record<Item, { name: string; icon: string; stack: number }> 
   hide: { name: "peaux", icon: "icon-hide", stack: 20 },
   plank: { name: "planches", icon: "icon-plank", stack: 20 },
   block: { name: "pierre taillée", icon: "icon-block", stack: 20 },
+  fang: { name: "crocs", icon: "icon-fang", stack: 20 },
+  resin: { name: "résine", icon: "icon-resin", stack: 20 },
+  gem: { name: "gemmes", icon: "icon-gem", stack: 10 },
+  mana: { name: "cristaux de mana", icon: "icon-mana", stack: 10 },
+  herb: { name: "herbes médicinales", icon: "icon-herb", stack: 20 },
+  potion: { name: "potions de soin", icon: "icon-potion", stack: 10 },
 };
 
 /**
@@ -148,7 +154,7 @@ export class Inventory {
  * Une catégorie remplit d'abord ses entrepôts spécialisés, puis déborde dans les ordinaires.
  */
 export class Stock {
-  items: Record<Item, number> = { wood: 0, stone: 0, food: 0, iron: 0, gold: 0, meal: 0, hide: 0, plank: 0, block: 0 };
+  items: Record<Item, number> = Object.fromEntries(ITEM_LIST.map((i) => [i, 0])) as Record<Item, number>;
 
   constructor(private capacity: () => Caps) {}
 

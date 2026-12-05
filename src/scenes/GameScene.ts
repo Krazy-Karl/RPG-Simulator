@@ -10,7 +10,8 @@ import { adjacentTo, findPath, type Point } from "../game/pathfinding";
 import type { Order, Villager } from "../game/Villager";
 import { type Occupation, occupationName, type PerkId } from "../game/skills";
 import type { TechId } from "../game/tech";
-import type { Wolf } from "../game/Wolf";
+import { NOCTURNAL, type Wolf } from "../game/Wolf";
+import { LORE, type LoreId } from "../game/lore";
 import { CHUNK, chunksX } from "../game/fog";
 import { HARVEST, isHarvestable, key, skillOfItem, type WorldObject } from "../game/world";
 import { SKILLS, xpFactor } from "../game/skills";
@@ -881,20 +882,42 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  /** Fiche d'une ressource : ce qu'elle donne, la compétence, le rang, et ce qu'en tirerait le personnage choisi. */
+  /**
+   * Fiche d'une ressource : l'essentiel pour tous ; les chiffres et les sous-produits seulement
+   * si quelqu'un au village a la connaissance (sinon un indice sur la compétence à acquérir).
+   */
   private resourceInfo(o: WorldObject) {
+    const c = this.colony;
     const names = { tree: "🌲 Arbre", rock: "🪨 Rocher", bush: "🍓 Buisson", iron: "⛓ Filon de fer", gold: "✨ Filon d'or" } as const;
     const h = HARVEST[o.type];
+    const lore = o.type === "tree" ? "woodlore" : o.type === "bush" ? "plantlore" : "stonelore";
+    if (!c.knows(lore)) return `${names[o.type]} : donne du ${ITEMS[h.item].name}.\nPersonne n'en sait plus (il faut ${LORE[lore].how}).`;
     const skill = skillOfItem(h.item);
     const rank = o.type === "gold" ? 3 : o.type === "iron" ? 2 : 1;
     const v = this.sel;
     const lvl = v.level(skill);
     const f = xpFactor(lvl, rank);
-    const secs = (h.ms / (v.skillMul(skill) * (v.has("quick") ? 1.15 : 1) * (this.colony.has("iron_tools") ? 1.2 : 1) * (1 + (v.cm[skill] ?? 0)) * (1 + (v.cm.harvest ?? 0)))) / 1000;
+    const secs = (h.ms / (v.skillMul(skill) * (v.has("quick") ? 1.15 : 1) * (c.has("iron_tools") ? 1.2 : 1) * (1 + (v.cm[skill] ?? 0)) * (1 + (v.cm.harvest ?? 0)))) / 1000;
     const lines = [`${names[o.type]} : ${h.n + (v.has("abundance") ? 1 : 0)} ${ITEMS[h.item].name} par récolte · ${SKILLS[skill].name} · rang ${rank}`];
     if (o.type === "bush" && !o.berries) lines.push("Plus de baies : elles repoussent avec le temps");
-    lines.push(`XP pleine jusqu'au niveau ${3 * rank} ; ${v.name} (niv. ${lvl}) : ${secs.toFixed(1)} s par récolte, XP ${f >= 1 ? "pleine" : `−${Math.round((1 - f) * 100)} %`}`);
-    if (rank > 1) lines.push("Se trouve au sous-sol (mine ou grotte) ; une pioche (Mineur) aide");
+    lines.push(`XP pleine jusqu'au niveau ${3 * rank} ; ${v.name} (niv. ${lvl}) : ${secs.toFixed(1)} s, XP ${f >= 1 ? "pleine" : `−${Math.round((1 - f) * 100)} %`}`);
+    const extras = { tree: ["sap"], rock: ["gems"], iron: ["gems", "mana"], gold: ["gems", "mana"], bush: ["herbs"] }[o.type] as LoreId[];
+    lines.push(extras.map((id) => (c.knows(id) ? `✓ ${LORE[id].desc}` : `? Un expert en tirerait plus (${LORE[id].how})`)).join("\n"));
+    return lines.join("\n");
+  }
+
+  /** Fiche d'une bête (appui long) : détaillée avec la connaissance des bêtes. */
+  private beastInfo(w: Wolf) {
+    const c = this.colony;
+    const names: Record<string, string> = { wolf: "🐺 Loup", deer: "🦌 Cerf", spider: "🕷 Araignée géante", werewolf: "🐺 Loup-garou", wisp: "✧ Feu follet", troll: "👹 Troll des cavernes" };
+    if (!c.knows("beastlore")) return `${names[w.kind]}. Personne ne connaît bien cette bête (il faut ${LORE.beastlore.how}).`;
+    const st = w.stats;
+    const lines = [`${names[w.kind]} : ${Math.round(w.hp)}/${st.hp} PV${st.bite ? ` · morsure ${st.bite}` : st.drain ? ` · aspire ${st.drain} d'énergie` : " · inoffensif"}${st.fearsLight ? " · craint le feu" : ""}`];
+    const drops: Record<string, string> = { wolf: "viande", deer: "viande", werewolf: "or", wisp: "cristal de mana", troll: "or, gemmes, viande", spider: "rien" };
+    lines.push(`Donne : ${drops[w.kind]}`);
+    if (w.kind === "wolf" || w.kind === "deer" || w.kind === "werewolf") lines.push(c.knows("skinning") ? "✓ Dépeçage : la peau" : `? Dépeçage inconnu (${LORE.skinning.how})`);
+    if (w.kind === "wolf" || w.kind === "werewolf") lines.push(c.knows("fangs") ? "✓ Trophées : des crocs" : `? Trophées inconnus (${LORE.fangs.how})`);
+    if (NOCTURNAL.has(w.kind)) lines.push("Créature de la nuit : la lumière (mage, arme enchantée) la blesse doublement");
     return lines.join("\n");
   }
 
@@ -1058,7 +1081,11 @@ export class GameScene extends Phaser.Scene {
         } else {
           // Appui long sur une ressource : sa fiche (glisser ensuite trace quand même une zone)
           const obj = this.colony.layer(this.viewZ).objectAt(press.start);
-          if (obj && (this.viewZ === 1 || this.colony.fog.isExplored(press.start))) {
+          const beast = this.colony.wolves.find((w) => !w.dead && w.z === this.viewZ && Math.abs(w.tile.x - press.start.x) + Math.abs(w.tile.y - press.start.y) <= 1 && w.sprite?.visible);
+          if (beast) {
+            this.game.events.emit("toast", this.beastInfo(beast));
+            press.info = true;
+          } else if (obj && (this.viewZ === 1 || this.colony.fog.isExplored(press.start))) {
             this.game.events.emit("toast", this.resourceInfo(obj));
             press.info = true;
           }

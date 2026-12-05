@@ -5,7 +5,7 @@ import { GameClock } from "./clock";
 import { type Bag, bagIsEmpty, bagToString, type Caps, ITEM_LIST, Stock } from "./items";
 import { findPath, type Point } from "./pathfinding";
 import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
-import { Wolf } from "./Wolf";
+import { type Beast, Wolf } from "./Wolf";
 import { SKINS } from "./appearance";
 import type { ClassId } from "./classes";
 import { type Den, Evolution, type Hamlet } from "./evolution";
@@ -14,6 +14,7 @@ import { BANDITS, FACTION_EVENTS, RELATION, relationLabel } from "./factions";
 import { JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST } from "./jobs";
 import { Council, type LeaderRole } from "./leaders";
 import { Fog } from "./fog";
+import { LORE, type LoreId } from "./lore";
 import { ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
 import { CLASS_LIST, CLASSES } from "./classes";
 const CLASSES_NAME: Record<string, string> = Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, v.name]));
@@ -49,7 +50,7 @@ export interface ColonySave {
   explored?: string;
   mapW?: number;
   mapH?: number;
-  beasts?: { id: number; kind: "wolf" | "spider" | "deer"; x: number; y: number; z: number; hp: number }[];
+  beasts?: { id: number; kind: Beast; x: number; y: number; z: number; hp: number }[];
 }
 
 export interface NewGameOptions {
@@ -497,6 +498,11 @@ export class Colony extends Phaser.Events.EventEmitter {
     return findPath(w.spawn, (q) => Math.abs(q.x - p.x) + Math.abs(q.y - p.y) <= 1, (q) => w.isWalkable(q), w.canStep) !== null;
   }
 
+  /** Quelqu'un au village maîtrise-t-il ce savoir-faire ? (débloque aussi les fiches détaillées) */
+  knows(id: LoreId) {
+    return this.villagers.some((v) => v.recruited && !v.dead && LORE[id].test(v));
+  }
+
   /** Message utile mais répétitif : au plus une fois par jour. */
   notice(key: string, msg: string) {
     if (this.notices.get(key) === this.clock.day) return;
@@ -778,8 +784,9 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Nombre maximal de loups : augmente avec les jours, plafonné. */
   private maxWolves() {
     const dens = this.dens.reduce((n, d) => n + d.level, 0);
-    // Les tanières pèsent double une fois la première semaine passée
-    return Math.min(12, 1 + Math.floor(this.clock.day / 2) + dens * (this.clock.day >= 5 ? 2 : 1));
+    // Les tanières pèsent double une fois la première semaine passée ; la nouvelle lune est plus calme
+    const n = Math.min(12, 1 + Math.floor(this.clock.day / 2) + dens * (this.clock.day >= 5 ? 2 : 1));
+    return this.clock.newMoon ? Math.ceil(n / 2) : n;
   }
 
   private updateWolves(dt: number) {
@@ -796,17 +803,19 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.spawnSpider();
     }
     for (const w of this.wolves) if (w.z === 1) w.update(dt);
+    this.updateTroll(dt);
 
     const night = this.clock.isNight();
     if (!night) {
       // Au lever du jour, les loups repartent
-      for (const w of [...this.wolves]) if (w.z === 0 && w.kind === "wolf" && !w.guard) this.removeWolf(w);
+      for (const w of [...this.wolves]) if (w.z === 0 && (w.kind === "wolf" || w.kind === "werewolf" || w.kind === "wisp") && !w.guard) this.removeWolf(w);
       for (const w of this.wolves) if (w.z === 0 && w.guard) w.update(dt); // les gardiens de tanière veillent aussi le jour
       this.updateDeer(dt);
       this.wolfTimer = 0;
       return;
     }
     for (const w of this.wolves) if (w.z === 0) w.update(dt);
+    this.updateNightCreatures(dt);
     this.wolfTimer -= dt;
     if (this.wolfTimer <= 0 && this.wolves.filter((w) => w.kind === "wolf").length < this.maxWolves()) {
       this.wolfTimer = 25000 + Math.random() * 20000;
@@ -862,6 +871,70 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.emit("wolf:added", deer);
       return;
     }
+  }
+
+  private wispTimer = 0;
+  private werewolfNight = -1;
+
+  /** Pleine lune : des loups-garous viennent au village. Près des forêts : des feux follets. */
+  private updateNightCreatures(dt: number) {
+    const day = this.clock.day;
+    if (this.clock.fullMoon && this.clock.day >= 3 && this.werewolfNight !== day && this.clock.hour >= 22) {
+      this.werewolfNight = day;
+      const n = Math.min(3, 1 + Math.floor(day / 12));
+      for (let i = 0; i < n; i++) this.spawnBeastFar("werewolf", 25, true);
+      this.toast(`🌕 Pleine lune : ${n > 1 ? `${n} loups-garous rôdent` : "un loup-garou rôde"} ! Le feu ne les arrête pas`);
+    }
+    this.wispTimer -= dt;
+    if (this.wispTimer <= 0) {
+      this.wispTimer = 40000 + Math.random() * 40000;
+      if (this.wolves.filter((w) => w.kind === "wisp").length < 3) this.spawnBeastFar("wisp", 12, false, true);
+    }
+  }
+
+  /** Une créature loin des villageois (en forêt pour les feux follets), éventuellement en chasse vers le camp. */
+  spawnBeastFar(kind: Beast, minDist: number, prowl: boolean, forest = false) {
+    const w = this.world;
+    const ours = this.villagers.filter((v) => v.recruited && !v.dead);
+    for (let tries = 0; tries < 120; tries++) {
+      const p = { x: Math.floor(Math.random() * w.terrain[0].length), y: Math.floor(Math.random() * w.terrain.length) };
+      if (!w.isWalkable(p) || this.inLight(p)) continue;
+      if (ours.some((v) => Math.abs(v.tile.x - p.x) + Math.abs(v.tile.y - p.y) < minDist)) continue;
+      if (forest && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.objectAt({ x: p.x + dx, y: p.y + dy })?.type === "tree")) continue;
+      if (!this.reachableFromCamp(p)) continue;
+      const b = new Wolf(this, this.nextId++, p, kind);
+      if (prowl) b.prowl = { ...w.spawn };
+      this.wolves.push(b);
+      this.emit("wolf:added", b);
+      return b;
+    }
+    return null;
+  }
+
+  private trollTimer = 0;
+
+  /** Un troll garde le fond du sous-sol (dès qu'une mine est ouverte) ; il revient 5 jours après sa mort. */
+  private updateTroll(dt: number) {
+    if (!this.entrances().length || this.wolves.some((w) => w.kind === "troll")) return;
+    this.trollTimer -= dt;
+    if (this.trollTimer > 0) return;
+    this.trollTimer = MS_PER_GAME_HOUR * 24 * 5;
+    const u = this.under;
+    let best: Point | null = null;
+    let bd = 0;
+    for (let tries = 0; tries < 300; tries++) {
+      const p = { x: Math.floor(Math.random() * u.terrain[0].length), y: Math.floor(Math.random() * u.terrain.length) };
+      if (!u.isWalkable(p)) continue;
+      const d = Math.min(...this.entrances().map((e) => Math.abs(e.x - p.x) + Math.abs(e.y - p.y)));
+      if (d > bd) {
+        bd = d;
+        best = p;
+      }
+    }
+    if (!best || bd < 15) return;
+    const t = new Wolf(this, this.nextId++, best, "troll");
+    this.wolves.push(t);
+    this.emit("wolf:added", t);
   }
 
   private spawnSpider() {

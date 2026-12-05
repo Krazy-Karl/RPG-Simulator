@@ -4,6 +4,8 @@ import type { Colony } from "./colony";
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import type { Villager } from "./Villager";
 import { FACTION_EVENTS } from "./factions";
+import { bagIsEmpty, bagToString, type Item } from "./items";
+import { LORE } from "./lore";
 
 const STATS = {
   // Loup : surface, la nuit, craint le feu. Un peu plus lent qu'un villageois : on peut fuir
@@ -12,8 +14,16 @@ const STATS = {
   spider: { speed: 72, sight: 7, bite: 10, biteMs: 1100, hp: 32, meat: 0, texture: "spider", fearsLight: false },
   // Cerf : gibier paisible (fuit les personnages), viande et peaux pour le chasseur
   deer: { speed: 70, sight: 6, bite: 0, biteMs: 1e9, hp: 18, meat: 3, texture: "deer", fearsLight: false },
-};
-export type Beast = keyof typeof STATS;
+  // Loup-garou : nuits de pleine lune ; le feu ne l'arrête pas
+  werewolf: { speed: 92, sight: 10, bite: 18, biteMs: 1000, hp: 110, meat: 0, texture: "werewolf", fearsLight: false },
+  // Feu follet : la nuit près des forêts ; ne mord pas mais aspire l'énergie
+  wisp: { speed: 100, sight: 6, bite: 0, biteMs: 900, hp: 12, meat: 0, texture: "wisp", fearsLight: false, drain: 10 },
+  // Troll des cavernes : garde le fond du sous-sol (or, gemmes)
+  troll: { speed: 55, sight: 7, bite: 28, biteMs: 1600, hp: 320, meat: 4, texture: "troll", fearsLight: false },
+} as Record<string, { speed: number; sight: number; bite: number; biteMs: number; hp: number; meat: number; texture: string; fearsLight: boolean; drain?: number }>;
+/** Créatures de la nuit : une arme de lumière (enchantement) ou un mage leur font double dégâts. */
+export const NOCTURNAL = new Set(["werewolf", "wisp"]);
+export type Beast = "wolf" | "spider" | "deer" | "werewolf" | "wisp" | "troll";
 export const WOLF_HP = STATS.wolf.hp;
 
 const px = (t: number) => t * TILE + TILE / 2;
@@ -43,7 +53,7 @@ export class Wolf {
     readonly kind: Beast = "wolf",
   ) {
     this.tile = { ...start };
-    this.z = kind === "spider" ? 1 : 0;
+    this.z = kind === "spider" || kind === "troll" ? 1 : 0;
     this.hp = STATS[kind].hp;
   }
 
@@ -112,7 +122,8 @@ export class Wolf {
       this.biteCd -= dt;
       if (this.biteCd <= 0) {
         this.biteCd = this.stats.biteMs;
-        target.hurt(this.stats.bite, this.kind === "spider" ? "araignée" : "loup");
+        if (this.stats.drain) target.energy = Math.max(0, target.energy - this.stats.drain); // feu follet : épuise
+        else target.hurt(this.stats.bite, this.kind === "spider" ? "araignée" : "loup");
         if (this.sprite) this.sprite.setFlipX(target.tile.x < this.tile.x);
       }
     } else if (target) {
@@ -187,22 +198,36 @@ export class Wolf {
     this.sprite?.scene.time.delayedCall(120, () => this.sprite?.clearTint());
     if (this.hp <= 0) {
       this.dead = true;
-      const meat = this.stats.meat ? this.stats.meat + (by?.has("hunter") ? 2 : 0) + (by?.cls === "ranger" ? 1 : 0) : 0;
-      const extra = by && this.kind === "deer" && Math.random() < (by.cm.yield ?? 0) ? 1 : 0;
-      const meatN = meat + extra;
-      const pocketLeft = by ? by.inv.add("food", meatN) : meatN;
-      const left = this.colony.stock.add({ food: pocketLeft }).food ?? 0;
-      if (this.kind === "deer") {
-        const hide = by ? by.inv.add("hide", 1) : 1;
-        this.colony.stock.add({ hide });
-        if (by?.job === "hunter") by.gainJobXp(20);
-      } else {
-        by?.gainXp("combat", 20, 2);
-        if (this.kind === "wolf") this.colony.stock.add({ hide: by ? by.inv.add("hide", 1) : 1 }); // peau de loup
+      const c = this.colony;
+      const k = this.kind;
+      // Butin : la viande pour tous ; peaux et crocs seulement avec le savoir-faire du chasseur
+      const loot: Partial<Record<Item, number>> = {};
+      const meat = this.stats.meat ? this.stats.meat + (by?.has("hunter") ? 2 : 0) + (by?.cls === "ranger" ? 1 : 0) + (by && k === "deer" && Math.random() < (by.cm.yield ?? 0) ? 1 : 0) : 0;
+      if (meat) loot.food = meat;
+      const skilled = (id: "skinning" | "fangs") => !!by && LORE[id].test(by);
+      if ((k === "wolf" || k === "deer" || k === "werewolf") && skilled("skinning")) loot.hide = k === "werewolf" ? 2 : 1;
+      if (k === "wolf" && skilled("fangs")) loot.fang = 1 + (Math.random() < 0.4 ? 1 : 0);
+      if (k === "werewolf") {
+        loot.fang = skilled("fangs") ? 3 : 1;
+        loot.gold = 1;
       }
-      if (this.z === 0 && this.kind === "wolf") this.colony.helpNear(this.tile, FACTION_EVENTS.defend, "Tu les as défendus contre un loup");
-      const name = this.kind === "spider" ? "Araignée géante abattue" : this.kind === "deer" ? "Cerf chassé" : "Loup abattu";
-      this.colony.toast(`${name}${meatN && left < meatN ? ` : +${meatN - left} viande${this.kind === "deer" ? ", +1 peau" : ""}` : ""}`);
+      if (k === "wisp") loot.mana = 1;
+      if (k === "troll") {
+        loot.gold = 4;
+        loot.gem = 2;
+      }
+      const got: Partial<Record<Item, number>> = {};
+      for (const [it, n] of Object.entries(loot)) {
+        const inPocket = by ? n! - by.inv.add(it as Item, n!) : 0;
+        const stored = n! - inPocket - (c.stock.add({ [it]: n! - inPocket })[it as Item] ?? 0);
+        if (inPocket + stored > 0) got[it as Item] = inPocket + stored;
+      }
+      if (k === "deer") {
+        if (by?.job === "hunter") by.gainJobXp(20);
+      } else by?.gainXp("combat", k === "troll" ? 60 : k === "werewolf" ? 40 : 20, k === "troll" || k === "werewolf" ? 3 : 2);
+      if (this.z === 0 && (k === "wolf" || k === "werewolf")) c.helpNear(this.tile, FACTION_EVENTS.defend, "Tu les as défendus contre une bête");
+      const NAMES: Record<string, string> = { spider: "Araignée géante abattue", deer: "Cerf chassé", wolf: "Loup abattu", werewolf: "Loup-garou terrassé !", wisp: "Feu follet dissipé", troll: "Troll des cavernes vaincu !" };
+      c.toast(`${NAMES[k]}${bagIsEmpty(got) ? "" : ` : +${bagToString(got)}`}${(k === "wolf" || k === "deer") && !skilled("skinning") ? " (sans dépeçage : pas de peau)" : ""}`);
       this.colony.removeWolf(this);
     }
   }

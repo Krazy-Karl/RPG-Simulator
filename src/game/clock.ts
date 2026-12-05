@@ -59,9 +59,23 @@ export class GameClock {
     return this.darkness() > 0.5;
   }
 
+  /** Lune : cycle de 8 jours (0 = nouvelle lune, 4 = pleine lune). */
+  get moon() {
+    return this.day % 8;
+  }
+
+  get fullMoon() {
+    return this.moon === 4;
+  }
+
+  get newMoon() {
+    return this.moon === 0;
+  }
+
   label() {
     const hh = String(Math.floor(this.hour)).padStart(2, "0");
     const mm = String(Math.floor(this.minutes % 60)).padStart(2, "0");
-    return `${SEASONS[this.season]} · jour ${this.dayOfSeason} · ${hh}:${mm}`;
+    const moon = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"][this.moon];
+    return `${SEASONS[this.season]} · jour ${this.dayOfSeason} · ${hh}:${mm} ${moon}`;
   }
 }
