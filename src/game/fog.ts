@@ -45,7 +45,8 @@ export class Fog {
 
   /** Portée de vue d'un villageois : 4 cases, +2 pour un éclaireur ou un rôdeur, +1 sur un plateau. */
   sight(v: { occupation: string; cls: string; tile: Point }) {
-    return 4 + (v.occupation === "explore" ? 1 : 0) + (v.cls === "ranger" ? 2 : 0) + this.c.world.heightAt(v.tile);
+    // En hauteur (plateau, colline), on voit bien plus loin
+    return 4 + (v.occupation === "explore" ? 1 : 0) + (v.cls === "ranger" ? 2 : 0) + 3 * this.c.world.heightAt(v.tile);
   }
 
   update(dt: number) {
@@ -61,9 +62,10 @@ export class Fog {
       this.reveal(v.tile.x, v.tile.y, r, this.visible);
       newly.push(...this.reveal(v.tile.x, v.tile.y, r));
     }
+    // Zone du village : les abords de chaque bâtiment restent toujours en vue
     for (const b of this.c.buildings) {
       if (!b.built || b.owner !== undefined) continue;
-      const r = b.type === "tower" ? 9 : b.type === "campfire" ? 5 : 0;
+      const r = this.c.villageRadius(b);
       if (r) {
         this.reveal(b.x, b.y, r, this.visible);
         newly.push(...this.reveal(b.x, b.y, r));
@@ -72,6 +74,12 @@ export class Fog {
     // Ce qui sort de la vue redevient grisé : chunks à redessiner
     for (let i = 0; i < before.length; i++) {
       if (before[i] !== this.visible[i]) this.dirty.add(Math.floor(Math.floor(i / MAP_W) / CHUNK) * chunksX() + Math.floor((i % MAP_W) / CHUNK));
+    }
+    // Inconnus en vue : on les a rencontrés, on retient où on les a vus
+    for (const v of this.c.villagers) {
+      if (v.recruited || v.raider || v.z !== 0 || !this.visible[v.tile.y * MAP_W + v.tile.x]) continue;
+      v.met = true;
+      v.lastSeen = { ...v.tile };
     }
     // Mémoire : on ne « voit » les bâtiments des hameaux et les tanières qu'une fois passés en vue
     for (const b of this.c.buildings) if (b.owner !== undefined && !b.seen && this.inView(b.x, b.y, b.w, b.h)) b.seen = true;

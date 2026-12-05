@@ -257,6 +257,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.updateVillage(dt);
     this.council.update(dt);
     this.fog.update(dt);
+    this.updateVisitors();
     // Un inconnu ignoré trop longtemps finit par repartir
     for (const v of [...this.villagers]) {
       if (!v.recruited && v.hamletId === null && this.clock.day - v.arrivedDay >= 7) {
@@ -687,6 +688,55 @@ export class Colony extends Phaser.Events.EventEmitter {
     return this.toast(`🌕 Le ${name.toLowerCase()} s'illumine : +3 cristaux de mana, le village est revigoré`);
   }
 
+  /**
+   * Centre du village : l'hôtel de ville, sinon le feu de camp le plus proche du départ, sinon la caisse de départ.
+   * La zone du village est une bulle autour de chacun de ses bâtiments (voir villageRadius).
+   */
+  villageCenter(): Point {
+    const own = this.buildings.filter((b) => b.owner === undefined && b.built);
+    const hall = own.find((b) => b.type === "hall");
+    if (hall) return { x: hall.x + 1, y: hall.y + 1 };
+    const sp = this.world.spawn;
+    const fire = own.filter((b) => b.type === "campfire").sort((a, b) => Math.abs(a.x - sp.x) + Math.abs(a.y - sp.y) - (Math.abs(b.x - sp.x) + Math.abs(b.y - sp.y)))[0];
+    if (fire) return { x: fire.x, y: fire.y };
+    const start = own.find((b) => b.starter) ?? own[0];
+    return start ? { x: start.x, y: start.y } : sp;
+  }
+
+  /** Rayon de la zone du village autour d'un bâtiment : toujours visible, défendue par les gardes. */
+  villageRadius(b: Building) {
+    return b.type === "hall" ? 12 : b.type === "tower" ? 10 : b.type === "campfire" ? 8 : 5;
+  }
+
+  inVillage(p: Point) {
+    return this.buildings.some((b) => b.owner === undefined && b.built && Math.abs(b.x - p.x) + Math.abs(b.y - p.y) <= this.villageRadius(b));
+  }
+
+  /** Visiteurs curieux : un habitant d'un hameau ami vient parfois voir le village (de quoi faire connaissance). */
+  private visitorDay = -1;
+  private updateVisitors() {
+    const day = this.clock.day;
+    for (const v of this.villagers) {
+      if (v.visitUntil && this.clock.minutes > v.visitUntil) {
+        v.visitUntil = 0;
+        if (v.homeBeforeVisit) v.home = v.homeBeforeVisit;
+        v.homeBeforeVisit = null;
+      }
+    }
+    if (this.visitorDay === day || this.clock.hour < 9 || this.clock.hour > 15) return;
+    this.visitorDay = day;
+    if (Math.random() > 0.6) return;
+    const curious = this.villagers.filter((v) => !v.recruited && !v.raider && v.hamletId !== null && !this.isHostile(v) && !v.visitUntil);
+    const v = curious[Math.floor(Math.random() * curious.length)];
+    if (!v) return;
+    const c = this.villageCenter();
+    v.homeBeforeVisit = v.home ?? { ...v.tile };
+    v.home = this.world.nearestWalkable({ x: c.x + 4, y: c.y + 3 });
+    v.visitUntil = this.clock.minutes + 8 * 60;
+    v.met = true;
+    this.toast(`🚶 ${v.name}${this.hamlet(v.hamletId) ? ` de ${this.hamlet(v.hamletId)!.name}` : ""}, curieux, vient voir le village`);
+  }
+
   /** Quelqu'un au village maîtrise-t-il ce savoir-faire ? (débloque aussi les fiches détaillées) */
   knows(id: LoreId) {
     return this.villagers.some((v) => v.recruited && !v.dead && LORE[id].test(v));
@@ -1079,7 +1129,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       // Une meute sur deux part chasser vers le village (dès la 2e nuit) : un villageois dehors, sinon le camp
       const outside = ours.filter((v) => v.z === 0 && !v.dead && !v.sheltered && !this.inLight(v.tile));
       const prey = outside.sort((a, b) => Math.abs(a.tile.x - p.x) + Math.abs(a.tile.y - p.y) - (Math.abs(b.tile.x - p.x) + Math.abs(b.tile.y - p.y)))[0];
-      const prowl = this.clock.day >= 1 && Math.random() < 0.5 ? (prey ? { ...prey.tile } : { ...w.spawn }) : null;
+      const prowl = this.clock.day >= 1 && Math.random() < 0.5 ? (prey ? { ...prey.tile } : this.villageCenter()) : null;
       for (let i = 0; i < Math.max(1, pack); i++) {
         const q = i === 0 ? p : w.nearestWalkable({ x: p.x + (i % 2 ? 1 : -1), y: p.y + (i > 1 ? 1 : 0) });
         const wolf = new Wolf(this, this.nextId++, q);
@@ -1142,7 +1192,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       if (forest && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => w.objectAt({ x: p.x + dx, y: p.y + dy })?.type === "tree")) continue;
       if (!this.reachableFromCamp(p)) continue;
       const b = new Wolf(this, this.nextId++, p, kind);
-      if (prowl) b.prowl = { ...w.spawn };
+      if (prowl) b.prowl = this.villageCenter();
       this.wolves.push(b);
       this.emit("wolf:added", b);
       return b;
@@ -1216,7 +1266,8 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   /** Les mages du village éclairent autour d'eux. */
   mageLights() {
-    return this.villagers.filter((v) => v.recruited && !v.dead && v.cls === "mage" && !v.sheltered);
+    // seulement à la surface : la lueur d'un mage dans la mine ne se voit pas dehors
+    return this.villagers.filter((v) => v.recruited && !v.dead && v.cls === "mage" && !v.sheltered && v.z === 0);
   }
 
   /** Les baies repoussent (sauf en hiver). */

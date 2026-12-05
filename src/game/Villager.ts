@@ -46,6 +46,8 @@ export interface VillagerSave {
   armor?: ArmorId | null;
   bag?: BagId | null;
   gearLock?: boolean;
+  met?: boolean;
+  lastSeen?: Point | null;
   trinket?: TrinketId | null;
   weaponWear?: number;
   armorWear?: number;
@@ -184,6 +186,12 @@ export class Villager {
   bag: BagId | null = null;
   /** Équipement choisi à la main (la distribution automatique ne le change plus). */
   gearLock = false;
+  /** Inconnu déjà rencontré (reste listé et marqué sur la carte à sa dernière position connue). */
+  met = false;
+  lastSeen: Point | null = null;
+  /** Visiteur curieux : vient voir le village jusqu'à cette minute de jeu. */
+  visitUntil = 0;
+  homeBeforeVisit: Point | null = null;
   trinket: TrinketId | null = null;
   /** Usure de l'arme et de l'armure (100 = neuve, 0 = cassée). */
   weaponWear = 100;
@@ -479,6 +487,8 @@ export class Villager {
     v.armor = s.armor ?? null;
     v.bag = s.bag ?? null;
     v.gearLock = s.gearLock ?? false;
+    v.met = s.met ?? false;
+    v.lastSeen = s.lastSeen ?? null;
     v.trinket = s.trinket ?? null;
     v.weaponWear = s.weaponWear ?? 100;
     v.armorWear = s.armorWear ?? 100;
@@ -514,6 +524,8 @@ export class Villager {
       armor: this.armor,
       bag: this.bag,
       gearLock: this.gearLock,
+      met: this.met,
+      lastSeen: this.lastSeen,
       trinket: this.trinket,
       weaponWear: this.weaponWear,
       armorWear: this.armorWear,
@@ -872,9 +884,10 @@ export class Villager {
     this.idle();
   }
 
+  /** Point de travail : l'entrepôt le plus proche (là où l'on dépose ses récoltes). */
   private campCenter(): Point {
     const s = this.colony.nearestStorage(this.tile);
-    return s ? { x: s.x, y: s.y } : this.colony.world.spawn;
+    return s ? { x: s.x, y: s.y } : this.colony.villageCenter();
   }
 
   private pickJob(): Order | null {
@@ -1873,9 +1886,9 @@ export class Villager {
 
   private respawn() {
     const c = this.colony;
-    const s = c.nearestStorage(this.tile);
-    const target = s ? { x: s.x, y: s.y + s.h } : c.world.spawn;
-    this.tile = c.world.nearestWalkable(target);
+    // On revient au cœur du village (hôtel de ville, feu de camp…)
+    const vc = c.villageCenter();
+    this.tile = c.world.nearestWalkable({ x: vc.x, y: vc.y + 2 });
     this.z = 0;
     this.dead = false;
     this.hunger = 50;

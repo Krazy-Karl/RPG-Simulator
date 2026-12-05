@@ -263,3 +263,15 @@ Satisfaction s (0 à 1) : confiance gagnée × (0,75 + 0,75 s) ; seuil = 70 − 
 
 Palissade → Mur de pierre, Cabane → Maison en pierre, Entrepôt → Grand entrepôt : le nouveau coût moins les matériaux de l'ancien
 (ils sont repris). Annuler rend l'ancien bâtiment.
+
+## Village, brouillard et interface (v5)
+
+- Centre du village : l'hôtel de ville, sinon le feu de camp, sinon la caisse de départ (réapparition, meutes qui chassent, plans de l'Intendant).
+- Zone du village : une bulle autour de chaque bâtiment (hôtel de ville 12 cases, tour 10, feu 8, autres 5), toujours en vue : on y voit loups, ennemis et visiteurs.
+- Vue : 4 cases (+1 éclaireur, +2 rôdeur) et +3 par niveau de hauteur (plateau, colline).
+- Couches séparées : la lueur d'un mage sous terre ne se voit plus à la surface.
+- Inconnus rencontrés : ils restent marqués « ❔ Nom » à leur dernière position connue, et listés dans le volet (☰ → Inconnus rencontrés) : centrer la vue 🎯, aller discuter 💬, fiche ℹ.
+- Visiteurs curieux : chaque jour (60 %), un habitant d'un hameau non hostile vient passer quelques heures au bord du village.
+- Interface : boutons en icônes (🔨 construire, 🏛 village, ☰ volet latéral avec tous les menus) ; fiche du personnage 🍖 💤 ✖ ★ 🎒 ;
+  les fenêtres trop hautes défilent au doigt, et un toucher ne s'active qu'au relâché sans glisser.
+- Talents : « Aptitudes » (pour tous, points gagnés avec les compétences) et onglets Classe / Métier (arbres de spécialité).

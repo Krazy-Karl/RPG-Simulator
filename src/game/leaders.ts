@@ -114,7 +114,7 @@ export class Council {
     const c = this.c;
     const w = c.world;
     const { w: bw, h: bh } = BLUEPRINTS[type];
-    const sp = w.spawn;
+    const sp = c.villageCenter();
     for (let r = 3; r <= 16; r++) {
       for (let tries = 0; tries < 24; tries++) {
         const a = Math.random() * Math.PI * 2;

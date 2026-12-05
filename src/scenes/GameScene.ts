@@ -71,6 +71,8 @@ export class GameScene extends Phaser.Scene {
   /** Brouillard : une texture d'1 pixel par case, étirée sur la carte (redessinée par chunks). */
   private fogTex!: Phaser.Textures.CanvasTexture;
   private siteSprites = new Map<number, Phaser.GameObjects.Image>();
+  /** Marques « ? » : dernière position connue d'un inconnu rencontré, hors de vue. */
+  private ghostMarks = new Map<number, Phaser.GameObjects.Text>();
   private fogImg!: Phaser.GameObjects.Image;
   private newSeed = 0;
   private denSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -247,6 +249,7 @@ export class GameScene extends Phaser.Scene {
     this.trustBars.clear();
     this.denSprites.clear();
     this.siteSprites.clear();
+    this.ghostMarks.clear();
     this.rampSprites = [];
     this.underObj.clear();
     this.entranceSprites = [];
@@ -713,6 +716,11 @@ export class GameScene extends Phaser.Scene {
       ["build:undo", () => this.undoLastPlan()],
       ["build:cancel", () => this.stopPlacing()],
       ["cam:follow", () => this.select(this.sel)],
+      ["cam:look", (p: Point) => {
+        const cam = this.cameras.main;
+        cam.stopFollow();
+        cam.pan(p.x * TILE + TILE / 2, p.y * TILE + TILE / 2, 400);
+      }],
       ["cam:zoom", (factor: number) => this.zoomBy(factor)],
       ["hero:eat", () => this.selection.forEach((v) => v.interrupt({ kind: "eat" }))],
       ["hero:sleep", () => this.selection.forEach((v) => v.interrupt({ kind: "sleep" }))],
@@ -1146,6 +1154,21 @@ export class GameScene extends Phaser.Scene {
       if (this.sel.sprite) this.cameras.main.startFollow(this.sel.sprite, true, 0.1, 0.1);
     }
     const fog = this.colony.fog;
+    for (const v of this.colony.villagers) {
+      const show = this.viewZ === 0 && !v.recruited && !v.raider && v.met && !!v.lastSeen && !fog.isVisible(v.tile);
+      let m = this.ghostMarks.get(v.id);
+      if (!show) {
+        m?.setVisible(false);
+        continue;
+      }
+      if (!m) {
+        m = this.add.text(0, 0, "", { fontFamily: "system-ui, sans-serif", fontSize: "11px", color: "#ffe08a", stroke: "#000", strokeThickness: 3, resolution: DPR }).setOrigin(0.5, 1).setDepth(120).setAlpha(0.85);
+        this.ghostMarks.set(v.id, m);
+      }
+      const z = this.cameras.main.zoom / DPR;
+      m.setText(`❔ ${v.name}`).setScale(1 / z).setPosition(v.lastSeen!.x * TILE + TILE / 2, v.lastSeen!.y * TILE + 4).setVisible(true);
+    }
+    for (const [id, m] of this.ghostMarks) if (!this.colony.villagers.some((v) => v.id === id && !v.recruited)) m.setVisible(false);
     for (const st of this.colony.sites) if (st.kind === "ruin" && st.looted) this.siteSprites.get(st.id)?.setAlpha(0.6);
     // Dernière version connue : un hameau qui grandit hors de vue n'apparaît qu'une fois revu
     if (this.viewZ === 0) {

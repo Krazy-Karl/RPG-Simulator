@@ -120,6 +120,9 @@ export class UIScene extends Phaser.Scene {
   private occMenu!: Box;
   private talents!: Box;
   private talentTitle!: Text;
+  private sheetGear!: Text;
+  private talentMainBtn!: Text;
+  private talentSubBtn!: Text;
   private talentPoints!: Text;
   private skillRows: { lvl: Text; fill: Rect }[] = [];
   private perkCells: { id: PerkId; bg: Rect; name: Text; cost: Text }[] = [];
@@ -142,6 +145,7 @@ export class UIScene extends Phaser.Scene {
 
   create() {
     this.cameras.main.setZoom(DPR).setOrigin(0, 0);
+    this.setupScroll();
     this.gs = this.scene.get("game") as GameScene;
     this.colony = this.gs.colony;
     Object.assign(this, {
@@ -213,8 +217,19 @@ export class UIScene extends Phaser.Scene {
       .text(x, y, label, { fontFamily: FONT, fontSize: `${size}px`, color: COL.text, backgroundColor: COL.btn, padding: { x: 9, y: 5 } })
       .setDepth(22)
       .setInteractive({ useHandCursor: true });
-    t.on("pointerdown", onTap);
+    this.onTap(t, onTap);
     return t;
+  }
+
+  /** Un « tap » : appui puis relâché sans glisser (on peut faire défiler une liste sans rien sélectionner). */
+  private onTap(obj: Phaser.GameObjects.GameObject, fn: () => void) {
+    let down: { x: number; y: number } | null = null;
+    obj.on("pointerdown", (p: Phaser.Input.Pointer) => (down = { x: p.x, y: p.y }));
+    obj.on("pointerup", (p: Phaser.Input.Pointer) => {
+      if (down && Math.hypot(p.x - down.x, p.y - down.y) < 12 * DPR) fn();
+      down = null;
+    });
+    obj.on("pointerout", () => (down = null));
   }
 
   private bar(x: number, y: number, w: number, h: number): Bar {
@@ -234,8 +249,34 @@ export class UIScene extends Phaser.Scene {
 
   private fit(box: Box) {
     const { W, H } = this.view();
-    const sc = Math.min(1, (W - 16) / box.width, (H - 16) / box.height);
-    box.setScale(sc).setPosition((W - box.width * sc) / 2, (H - box.height * sc) / 2);
+    let sc = Math.min(1, (W - 16) / box.width, (H - 16) / box.height);
+    // Trop haute pour l'écran : on garde une taille lisible et on fait défiler au doigt
+    const scroll = sc < 0.85 && (W - 16) / box.width >= 0.85;
+    if (scroll) sc = Math.min(1, (W - 16) / box.width, 0.95);
+    box.setData("scroll", scroll);
+    box.setScale(sc).setPosition((W - box.width * sc) / 2, scroll ? 8 : (H - box.height * sc) / 2);
+  }
+
+  /** Défilement vertical des fenêtres trop hautes (glisser le doigt). */
+  private setupScroll() {
+    let drag: { box: Box; y: number; startY: number; moved: boolean } | null = null;
+    this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
+      const x = p.x / DPR;
+      const y = p.y / DPR;
+      const boxes = this.children.list.filter((o) => o instanceof Phaser.GameObjects.Container && o.visible && o.getData("scroll")) as Box[];
+      const box = boxes.sort((a, b) => b.depth - a.depth).find((b) => x >= b.x && x <= b.x + b.width * b.scale && y >= b.y && y <= b.y + b.height * b.scale);
+      drag = box ? { box, y, startY: box.y, moved: false } : null;
+    });
+    this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
+      if (!drag || !p.isDown) return;
+      const dy = p.y / DPR - drag.y;
+      if (!drag.moved && Math.abs(dy) < 8) return;
+      drag.moved = true;
+      const { H } = this.view();
+      const min = Math.min(8, H - drag.box.height * drag.box.scale - 8);
+      drag.box.y = Phaser.Math.Clamp(drag.startY + dy, min, 8);
+    });
+    this.input.on("pointerup", () => (drag = null));
   }
 
   private openModal(box: Box) {
@@ -265,14 +306,15 @@ export class UIScene extends Phaser.Scene {
     this.eyeBtn = this.button("👁", () => this.toggleHud(), 12);
 
     this.chipBg = this.panel(236, 48);
-    this.chipBg.on("pointerdown", () => this.openModal(this.sheet));
+    this.onTap(this.chipBg, () => this.openModal(this.sheet));
     this.chipFace = this.add.image(0, 0, "villager").setDepth(21);
     this.chipName = this.text(0, 0, "", 13).setFontStyle("bold");
     this.chipStatus = this.text(0, 0, "", 11, COL.muted);
     for (let i = 0; i < 3; i++) this.chipBars.push(this.bar(0, 0, 56, 5));
 
-    this.buildBtn = this.button("Construire", () => this.openMenu(), 14);
-    this.villageBtn = this.button("Village", () => this.openModal(this.village), 14);
+    this.buildBtn = this.button("🔨", () => this.openMenu(), 16);
+    this.villageBtn = this.button("🏛", () => this.openModal(this.village), 16);
+    this.drawerBtn = this.button("☰", () => this.toggleDrawer(), 16);
     this.followBtn = this.button("◎", () => this.game.events.emit("cam:follow"), 14);
     this.zoomOut = this.button("−", () => this.game.events.emit("cam:zoom", 1 / 1.25), 14);
     this.zoomIn = this.button("+", () => this.game.events.emit("cam:zoom", 1.25), 14);
@@ -281,7 +323,7 @@ export class UIScene extends Phaser.Scene {
     this.hud = [
       this.stockBg, ...this.stockIcons, ...this.stockTexts, this.capText, this.clockText, this.gearBtn,
       this.chipBg, this.chipFace, this.chipName, this.chipStatus, ...this.chipBars.flatMap((b) => [b.bg, b.fill]),
-      this.buildBtn, this.villageBtn, this.followBtn, this.zoomOut, this.zoomIn, this.ordersText,
+      this.buildBtn, this.villageBtn, this.drawerBtn, this.followBtn, this.zoomOut, this.zoomIn, this.ordersText,
     ];
   }
 
@@ -323,7 +365,7 @@ export class UIScene extends Phaser.Scene {
             const bg = this.add.rectangle(0, 0, 34, 34, COL.card, 0.95).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(20).setInteractive({ useHandCursor: true });
             let downAt = 0;
             let held: Phaser.Time.TimerEvent | null = null;
-            bg.on("pointerdown", () => {
+            this.onTap(bg, () => {
               downAt = this.time.now;
               held = this.time.delayedCall(400, () => {
                 held = null;
@@ -359,15 +401,16 @@ export class UIScene extends Phaser.Scene {
 
   private createSheet() {
     const w = 600;
-    const h = 340;
+    const h = 384;
     const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.97)];
     const face = this.add.image(62, 78, "villager").setScale(3);
     const name = this.text(124, 18, "", 18).setFontStyle("bold");
-    const cls = this.text(124, 44, "", 11).setWordWrapWidth(186);
-    const ability = this.text(124, 66, "", 10, COL.muted).setWordWrapWidth(186);
-    const traits = this.text(124, 116, "", 11).setLineSpacing(2).setWordWrapWidth(180);
-    const status = this.text(16, 150, "", 11, COL.muted).setWordWrapWidth(290);
-    items.push(face, name, cls, ability, traits, status);
+    const cls = this.text(124, 44, "", 11).setWordWrapWidth(186).setMaxLines(2);
+    const ability = this.text(124, 74, "", 10, COL.muted).setWordWrapWidth(186).setMaxLines(3);
+    const traits = this.text(124, 112, "", 11).setLineSpacing(2).setWordWrapWidth(180).setMaxLines(2);
+    const status = this.text(16, 146, "", 11, COL.muted).setWordWrapWidth(290).setMaxLines(1);
+    this.sheetGear = this.text(16, 234, "", 11);
+    items.push(face, name, cls, ability, traits, status, this.sheetGear);
     const stats = ["Faim", "Énergie", "Santé"].map((label, i) => {
       const y = 170 + i * 22;
       items.push(this.text(16, y - 3, label, 11, COL.muted));
@@ -376,10 +419,10 @@ export class UIScene extends Phaser.Scene {
       items.push(bar.bg, bar.fill, val);
       return { bar, val };
     });
-    items.push(this.text(16, 240, "Inventaire", 11, COL.muted));
-    const slots = Array.from({ length: 11 }, (_, i) => {
+    items.push(this.text(16, 256, "Inventaire", 11, COL.muted));
+    const slots = Array.from({ length: 18 }, (_, i) => {
       const x = 16 + (i % 6) * 34;
-      const y = 258 + Math.floor(i / 6) * 36;
+      const y = 272 + Math.floor(i / 6) * 34;
       const bg = this.add.rectangle(x, y, 30, 30, 0x000000, 0.45).setOrigin(0).setStrokeStyle(1, COL.edge);
       const icon = this.add.image(x + 15, y + 13, "icon-wood").setVisible(false);
       const n = this.text(x + 28, y + 30, "", 10).setOrigin(1, 1);
@@ -390,11 +433,13 @@ export class UIScene extends Phaser.Scene {
     const rx = 320;
     items.push(this.text(rx, 20, "Métier", 11, COL.muted));
     const occ = this.button("", () => this.openOccupations(), 12, rx + 50, 14);
-    const eat = this.button("Manger", () => this.game.events.emit("hero:eat"), 12, rx, 50);
-    const sleep = this.button("Dormir", () => this.game.events.emit("hero:sleep"), 12, rx + eat.width + 6, 50);
-    const cancel = this.button("Annuler ses ordres", () => this.game.events.emit("hero:cancel"), 12, sleep.x + sleep.width + 6, 50);
-    const talents = this.button("Talents", () => this.openTalents(), 12, rx, 84);
-    const gearBtn = this.button("Équipement & savoirs", () => this.openGear(), 12, talents.x + talents.width + 6, 84);
+    // Actions en icônes (légende en dessous)
+    const eat = this.button("🍖", () => this.game.events.emit("hero:eat"), 16, rx, 46);
+    const sleep = this.button("💤", () => this.game.events.emit("hero:sleep"), 16, rx + eat.width + 6, 46);
+    const cancel = this.button("✖", () => this.game.events.emit("hero:cancel"), 16, sleep.x + sleep.width + 6, 46);
+    const talents = this.button("★", () => this.openTalents(), 16, cancel.x + cancel.width + 6, 46);
+    const gearBtn = this.button("🎒", () => this.openGear(), 16, talents.x + talents.width + 6, 46);
+    items.push(this.text(rx, 86, "Manger · Dormir · Annuler · Aptitudes · Équipement", 9, COL.muted));
     items.push(occ, eat, sleep, cancel, talents, gearBtn);
     items.push(this.text(rx, 124, "Compétences", 11, COL.muted));
     const skills = SKILL_LIST.map((sk, i) => {
@@ -423,7 +468,8 @@ export class UIScene extends Phaser.Scene {
     s.traits.setText(v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name}`).join("\n") || "Aucun trait particulier");
     const mal = v.maluses;
     const gearTxt = `⚔ ${v.weapon ? WEAPONS[v.weapon].name : "mains nues"} · 🛡 ${v.armor ? ARMORS[v.armor].name : "aucune"}`;
-    s.status.setText(`${v.status}${mal.length && !v.dead ? ` · ${mal.join(", ")}` : ""} · ${v.orderCount} ordre(s)\n${gearTxt}`);
+    s.status.setText(`${v.status}${mal.length && !v.dead ? ` · ${mal.join(", ")}` : ""} · ${v.orderCount} ordre(s)`);
+    this.sheetGear.setText(`${gearTxt}${v.bag ? ` · 🎒 ${BAGS[v.bag].name}` : ""}${v.trinket ? ` · 💍 ${TRINKETS[v.trinket].name}` : ""}`);
     const vals: [number, number, number][] = [
       [v.hunger, 100, HUNGRY],
       [v.energy, 100, TIRED],
@@ -444,7 +490,7 @@ export class UIScene extends Phaser.Scene {
     });
     s.occ.setText(occupationName(v.occupation));
     const pts = v.skillPoints;
-    s.talents.setText(pts > 0 ? `Talents (${pts} point${pts > 1 ? "s" : ""})` : "Talents").setBackgroundColor(pts > 0 ? COL.btnOn : COL.btn);
+    s.talents.setText(pts > 0 ? `★${pts}` : "★").setBackgroundColor(pts > 0 ? COL.btnOn : COL.btn);
     SKILL_LIST.forEach((sk, i) => {
       const lvl = levelOf(v.xp[sk]);
       s.skills[i].lvl.setText(lvl >= MAX_LEVEL ? "niv. max" : `niv. ${lvl}`);
@@ -482,7 +528,7 @@ export class UIScene extends Phaser.Scene {
         const y = 70 + row * 66;
         const t = TECHS[id];
         const bg = this.add.rectangle(x, y, 140, 60, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
-        bg.on("pointerdown", () => this.game.events.emit("tech:start", id));
+        this.onTap(bg, () => this.game.events.emit("tech:start", id));
         const name = this.text(x + 6, y + 4, t.name, 12).setFontStyle("bold");
         const desc = this.text(x + 6, y + 21, t.desc, 10, COL.muted).setWordWrapWidth(128);
         const state = this.text(x + 134, y + 46, "", 10).setOrigin(1, 0);
@@ -581,7 +627,7 @@ export class UIScene extends Phaser.Scene {
       const fid = f[slot];
       if (fid) items.push(this.add.image(x + cell / 2 - 1, y + cell / 2 - 1, FURNITURE[fid].texture).setScale(1.5));
       else items.push(this.text(x + cell / 2 - 1, y + cell / 2 - 1, "+", 18, "#e8d9bf").setOrigin(0.5));
-      tile.on("pointerdown", () => {
+      this.onTap(tile, () => {
         if (fid) {
           this.game.events.emit("furn:remove", b.id, slot);
           this.time.delayedCall(30, () => this.openInterior(id, this.interiorFloor));
@@ -624,11 +670,11 @@ export class UIScene extends Phaser.Scene {
   openTools() {
     this.toolsBox?.destroy();
     const c = this.colony;
-    const w = 560;
-    const rowH = 22;
+    const w = 600;
+    const rowH = 34;
     const toolRows = Math.ceil(TOOL_LIST.length / 2);
     const gearRows = Math.ceil(GEAR_LIST.length / 2);
-    const h = 104 + (toolRows + gearRows) * rowH + 40;
+    const h = 110 + (toolRows + gearRows) * rowH + 30;
     const forge = c.buildings.some((b) => b.type === "forge" && b.built && b.owner === undefined);
     const smiths = c.villagers.filter((v) => v.recruited && v.occupation === "smith").length;
     const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, "Équipement, outils & forge", 16).setFontStyle("bold")];
@@ -639,29 +685,29 @@ export class UIScene extends Phaser.Scene {
     const worn = (g: GearId) => team.filter((v) => v.weapon === g || v.armor === g || v.bag === g || v.trinket === g).length;
     items.push(this.text(14, 58, "Équipement — sans arme, on fuit les bêtes. ⚒ = à la forge, sinon fabriqué tout de suite", 10, COL.muted));
     GEAR_LIST.forEach((g, i) => {
-      const x = 14 + (i % 2) * 272;
-      const y = 74 + Math.floor(i / 2) * rowH;
+      const x = 14 + (i % 2) * 290;
+      const y = 76 + Math.floor(i / 2) * rowH;
       const d = gearInfo(g);
       const stat = "dmg" in d ? `${d.dmg} dég.${d.range > 1 ? ` · portée ${d.range}` : ""}` : "slots" in d || "mods" in d ? d.desc : `−${Math.round(d.armor * 100)} %`;
-      items.push(this.text(x, y + 3, `${d.forge ? "⚒ " : ""}${d.name} ${worn(g)}+${c.armory[g]}`, 11));
-      items.push(this.text(x + 150, y + 4, `${stat} · ${bagToString(d.cost)}`, 9, c.canAfford(d.cost) ? "#a8e39a" : "#f08a7a"));
+      items.push(this.text(x, y, `${d.forge ? "⚒ " : ""}${d.name} · ${worn(g)} porté(s), ${c.armory[g]} en réserve`, 11).setWordWrapWidth(240).setMaxLines(1));
+      items.push(this.text(x, y + 15, `${stat} · ${bagToString(d.cost)}`, 9, c.canAfford(d.cost) ? "#a8e39a" : "#f08a7a").setWordWrapWidth(240).setMaxLines(1));
       items.push(this.button("+", () => {
         this.toast(c.orderTool(g));
         this.openTools();
-      }, 11, x + 240, y));
+      }, 12, x + 248, y + 2));
     });
-    const ty = 80 + gearRows * rowH;
+    const ty = 82 + gearRows * rowH;
     items.push(this.text(14, ty, "Outils — débloquent les rangs 3-4 de l'arbre et +10 % dans l'activité du métier", 10, COL.muted));
     TOOL_LIST.forEach((t, i) => {
-      const x = 14 + (i % 2) * 272;
-      const y = ty + 16 + Math.floor(i / 2) * rowH;
+      const x = 14 + (i % 2) * 290;
+      const y = ty + 18 + Math.floor(i / 2) * rowH;
       const d = TOOLS[t];
-      items.push(this.text(x, y + 3, `${d.name} ×${c.tools[t]}`, 11));
-      items.push(this.text(x + 130, y + 4, bagToString(d.cost), 9, c.canAfford(d.cost) ? "#a8e39a" : "#f08a7a"));
+      items.push(this.text(x, y, `⚒ ${d.name} ×${c.tools[t]}`, 11));
+      items.push(this.text(x, y + 15, bagToString(d.cost), 9, c.canAfford(d.cost) ? "#a8e39a" : "#f08a7a"));
       items.push(this.button("+", () => {
         this.toast(c.orderTool(t));
         this.openTools();
-      }, 11, x + 240, y));
+      }, 12, x + 248, y + 2));
     });
     items.push(this.button("✕", () => {
       this.toolsBox?.destroy();
@@ -854,7 +900,7 @@ export class UIScene extends Phaser.Scene {
       const y = 68 + Math.floor(i / cols) * (ch + 6);
       const can = c.canBuild(type);
       const bg = this.add.rectangle(x, y, cw, ch, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true }).setAlpha(can.ok ? 1 : 0.55);
-      bg.on("pointerdown", () => {
+      this.onTap(bg, () => {
         this.menu.setVisible(false);
         this.game.events.emit("build:choose", type);
       });
@@ -1060,19 +1106,22 @@ export class UIScene extends Phaser.Scene {
   // ---------- Métiers ----------
 
   private createOccupationMenu() {
-    const w = 300;
-    const rowH = 30;
-    const h = 44 + OCCUPATIONS.length * rowH + 6;
+    const colW = 280;
+    const w = colW * 2 + 24;
+    const rowH = 38;
+    const rows = Math.ceil(OCCUPATIONS.length / 2);
+    const h = 44 + rows * rowH + 6;
     const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, "Sans ordre, il…", 15).setFontStyle("bold")];
     OCCUPATIONS.forEach((o, i) => {
-      const y = 42 + i * rowH;
-      const row = this.add.rectangle(8, y, w - 16, rowH - 3, COL.card, 1).setOrigin(0).setInteractive({ useHandCursor: true });
-      row.on("pointerdown", () => {
+      const x = 8 + (i % 2) * (colW + 8);
+      const y = 42 + Math.floor(i / 2) * rowH;
+      const row = this.add.rectangle(x, y, colW, rowH - 4, COL.card, 1).setOrigin(0).setInteractive({ useHandCursor: true });
+      this.onTap(row, () => {
         this.occMenu.setVisible(false);
         this.sheet.setVisible(true);
         this.game.events.emit("hero:occupation", o.id);
       });
-      items.push(row, this.text(16, y + 6, o.name, 13).setFontStyle("bold"), this.text(100, y + 7, o.desc, 11, COL.muted));
+      items.push(row, this.text(x + 8, y + 3, o.name, 13).setFontStyle("bold"), this.text(x + 8, y + 19, o.desc, 10, COL.muted).setWordWrapWidth(colW - 16));
     });
     items.push(this.closeBtn(w, () => this.occMenu));
     this.occMenu = this.add.container(0, 0, items).setDepth(75).setVisible(false).setSize(w, h);
@@ -1103,7 +1152,7 @@ export class UIScene extends Phaser.Scene {
       this.skillRows.push({ lvl, fill });
       items.push(this.text(14, y, SKILLS[sk].name, 12), lvl, barBg, fill);
     });
-    items.push(this.text(14, h - 22, "Progressent en pratiquant · 1 point de talent tous les 2 niveaux", 10, COL.muted));
+    items.push(this.text(14, h - 22, "Aptitudes : pour tous, 1 point tous les 2 niveaux de compétence · Classe / Métier (en haut) : arbres de spécialité (points de spécialité, atelier puis outil requis)", 10, COL.muted).setWordWrapWidth(w - 28));
     BRANCHES.forEach((br, col) => {
       const x = gx + col * (cellW + 6);
       items.push(this.text(x + cellW / 2, 48, br.name, 12, COL.muted).setOrigin(0.5, 0));
@@ -1111,7 +1160,7 @@ export class UIScene extends Phaser.Scene {
         const perk = PERKS[id];
         const y = 70 + (perk.tier - 1) * (cellH + 8);
         const cell = this.add.rectangle(x, y, cellW, cellH, COL.card, 1).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
-        cell.on("pointerdown", () => this.game.events.emit("hero:perk", id));
+        this.onTap(cell, () => this.game.events.emit("hero:perk", id));
         const name = this.text(x + 6, y + 5, perk.name, 11).setFontStyle("bold");
         const desc = this.text(x + 6, y + 21, perk.desc, 10, COL.muted).setWordWrapWidth(cellW - 12).setLineSpacing(1);
         const cost = this.text(x + cellW - 5, y + 5, `${perk.cost}`, 11).setOrigin(1, 0);
@@ -1120,8 +1169,9 @@ export class UIScene extends Phaser.Scene {
         if (perk.tier > 1) items.push(this.add.rectangle(x + cellW / 2, y - 8, 2, 8, COL.edge).setOrigin(0.5, 0));
       }
     });
-    items.push(this.button("Principal ›", () => this.openClassTree("main"), 12, w - 250, 8));
-    items.push(this.button("Secondaire ›", () => this.openClassTree("sub"), 12, w - 160, 8));
+    this.talentMainBtn = this.button("Classe ›", () => this.openClassTree("main"), 12, w - 270, 8);
+    this.talentSubBtn = this.button("Métier ›", () => this.openClassTree("sub"), 12, w - 160, 8);
+    items.push(this.talentMainBtn, this.talentSubBtn);
     items.push(this.closeBtn(w, () => this.talents));
     this.talents = this.add.container(0, 0, items).setDepth(75).setVisible(false).setSize(w, h);
   }
@@ -1157,7 +1207,7 @@ export class UIScene extends Phaser.Scene {
         for (const n of nodes.filter((nd) => nd.branch === br)) {
           const y = 66 + (n.tier - 1) * (ch + 8);
           const cell = this.add.rectangle(x, y, cw, ch, COL.card, 1).setOrigin(0).setStrokeStyle(1, COL.edge).setInteractive({ useHandCursor: true });
-          cell.on("pointerdown", () => this.game.events.emit("hero:classperk", n.id));
+          this.onTap(cell, () => this.game.events.emit("hero:classperk", n.id));
           const name = this.text(x + 6, y + 5, n.name, 11).setFontStyle("bold");
           const desc = this.text(x + 6, y + 22, n.desc, 10, COL.muted).setWordWrapWidth(cw - 12);
           const cost = this.text(x + cw - 5, y + 5, `${n.cost}`, 11).setOrigin(1, 0);
@@ -1195,7 +1245,12 @@ export class UIScene extends Phaser.Scene {
   }
 
   private refreshTalents(v: Villager) {
-    this.talentTitle.setText(`Talents de ${v.name}`);
+    this.talentTitle.setText(`Aptitudes de ${v.name}`);
+    // Onglets des arbres de spécialité : nommés d'après la classe et le métier du personnage
+    const lab = (k: "class" | "job") => v.specLabel(k).replace(/ niv\. \d+/, "");
+    const subKind = v.mainKind === "class" ? "job" : "class";
+    this.talentMainBtn.setText(`${lab(v.mainKind) || "Spécialité"} ›`);
+    this.talentSubBtn.setText(lab(subKind) ? `${lab(subKind)} ›` : "— ›").setX(this.talentMainBtn.x + this.talentMainBtn.width + 6);
     const pts = v.skillPoints;
     this.talentPoints.setText(pts > 0 ? `${pts} point${pts > 1 ? "s" : ""} à dépenser` : "Aucun point").setColor(pts > 0 ? "#a8e39a" : COL.muted);
     SKILL_LIST.forEach((sk, i) => {
@@ -1255,8 +1310,9 @@ export class UIScene extends Phaser.Scene {
     this.followBtn.setPosition(W - 8 - this.followBtn.width, H - 8 - this.followBtn.height);
     this.zoomIn.setPosition(this.followBtn.x - 3 - this.zoomIn.width, this.followBtn.y);
     this.zoomOut.setPosition(this.zoomIn.x - 3 - this.zoomOut.width, this.followBtn.y);
-    this.villageBtn.setPosition(this.zoomOut.x - 5 - this.villageBtn.width, this.followBtn.y);
-    this.buildBtn.setPosition(this.villageBtn.x - 5 - this.buildBtn.width, this.followBtn.y);
+    this.drawerBtn.setPosition(this.zoomOut.x - 8 - this.drawerBtn.width, this.followBtn.y);
+    this.villageBtn.setPosition(this.drawerBtn.x - 4 - this.villageBtn.width, this.followBtn.y);
+    this.buildBtn.setPosition(this.villageBtn.x - 4 - this.buildBtn.width, this.followBtn.y);
     this.ordersText.setPosition(W - 10, this.followBtn.y - 5);
 
     for (const m of this.modals) if (m.visible) this.fit(m);
@@ -1303,7 +1359,7 @@ export class UIScene extends Phaser.Scene {
     vals.forEach(([r, low], i) => this.setBar(this.chipBars[i], r, r < low * 0.6 ? COL.bad : r < low ? COL.warn : COL.good));
     const n = v.orderCount;
     this.ordersText.setText(n > 0 ? `${n} ordre${n > 1 ? "s" : ""} en file` : "");
-    this.villageBtn.setText(`Village · ${c.teamSize()}/${c.teamCap()}`);
+    this.villageBtn.setText(`🏛 ${c.teamSize()}/${c.teamCap()}`);
     if (this.hudVisible) this.layoutRight();
 
     if (this.sheet.visible) this.refreshSheet(v);
@@ -1332,7 +1388,7 @@ export class UIScene extends Phaser.Scene {
       }
     }
     // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre
-    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox;
+    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox || !!this.strangersBox;
     this.toastText.setY(modalOpen ? this.view().H - 30 : this.placeBar.visible ? 92 : 44);
 
     this.drawNight();
@@ -1340,8 +1396,90 @@ export class UIScene extends Phaser.Scene {
 
   /** Les boutons du bas à droite changent de largeur (texte du village) : on les recale. */
   private layoutRight() {
-    this.villageBtn.setPosition(this.zoomOut.x - 5 - this.villageBtn.width, this.followBtn.y);
-    this.buildBtn.setPosition(this.villageBtn.x - 5 - this.buildBtn.width, this.followBtn.y);
+    this.drawerBtn.setPosition(this.zoomOut.x - 8 - this.drawerBtn.width, this.followBtn.y);
+    this.villageBtn.setPosition(this.drawerBtn.x - 4 - this.villageBtn.width, this.followBtn.y);
+    this.buildBtn.setPosition(this.villageBtn.x - 4 - this.buildBtn.width, this.followBtn.y);
+  }
+
+  // ---------- Volet latéral : tous les menus, en icônes ----------
+
+  private drawerBtn!: Text;
+  private drawer: Box | null = null;
+
+  private toggleDrawer() {
+    if (this.drawer) {
+      this.drawer.destroy();
+      this.drawer = null;
+      return;
+    }
+    const { W, H } = this.view();
+    const w = 210;
+    const entries: [string, string, () => void][] = [
+      ["🔨", "Construire", () => this.openMenu()],
+      ["🏛", "Village & technologies", () => this.openModal(this.village)],
+      ["⚒", "Équipement & forge", () => this.openTools()],
+      ["👑", "Conseil", () => this.openCouncil()],
+      ["🤝", "Relations", () => this.openFactions()],
+      ["❔", "Inconnus rencontrés", () => this.openStrangers()],
+      ["👤", "Fiche du personnage", () => this.openModal(this.sheet)],
+    ];
+    const rowH = 36;
+    const h = 12 + entries.length * rowH;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.97)];
+    entries.forEach(([icon, label, fn], i) => {
+      const y = 6 + i * rowH;
+      const row = this.add.rectangle(6, y, w - 12, rowH - 4, COL.card, 1).setOrigin(0).setInteractive({ useHandCursor: true });
+      this.onTap(row, () => {
+        this.toggleDrawer();
+        fn();
+      });
+      items.push(row, this.text(14, y + 6, icon, 16), this.text(46, y + 9, label, 12));
+    });
+    this.drawer = this.add.container(0, 0, items).setDepth(70).setSize(w, h);
+    const sc = Math.min(1, (H - 60) / h);
+    this.drawer.setScale(sc).setPosition(W - w * sc - 8, Math.max(44, H - 56 - h * sc));
+  }
+
+  /** Inconnus déjà rencontrés : confiance, dernière position connue, aller lui parler. */
+  private strangersBox: Box | null = null;
+
+  openStrangers() {
+    this.strangersBox?.destroy();
+    const c = this.colony;
+    const met = c.villagers.filter((v) => !v.recruited && !v.raider && v.met);
+    const w = 520;
+    const rowH = 34;
+    const h = 52 + Math.max(1, met.length) * rowH + 10;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, "Inconnus rencontrés", 16).setFontStyle("bold")];
+    if (!met.length) items.push(this.text(14, 50, "Personne pour l'instant : explore, ou attends les visiteurs curieux.", 11, COL.muted));
+    met.forEach((v, i) => {
+      const y = 46 + i * rowH;
+      const ham = c.hamlet(v.hamletId);
+      const need = c.recruitThreshold(v);
+      items.push(this.text(14, y + 2, `${v.mainSymbol} ${v.name}`, 12).setFontStyle("bold"));
+      items.push(this.text(14, y + 18, `${ham ? ham.name : "Voyageur"} · confiance ${v.trust} / ${need} %${c.fog.isVisible(v.tile) ? " · en vue" : " · vu pour la dernière fois ici"}`, 10, COL.muted));
+      items.push(this.button("🎯", () => {
+        this.game.events.emit("cam:look", v.lastSeen ?? v.tile);
+        this.strangersBox?.destroy();
+        this.strangersBox = null;
+      }, 13, w - 150, y));
+      items.push(this.button("💬", () => {
+        this.game.events.emit("npc:do", v.id, "chat");
+        this.strangersBox?.destroy();
+        this.strangersBox = null;
+      }, 13, w - 104, y));
+      items.push(this.button("ℹ", () => {
+        this.strangersBox?.destroy();
+        this.strangersBox = null;
+        this.openNpc(v.id);
+      }, 13, w - 58, y));
+    });
+    items.push(this.button("✕", () => {
+      this.strangersBox?.destroy();
+      this.strangersBox = null;
+    }, 13, w - 36, 8));
+    this.strangersBox = this.add.container(0, 0, items).setDepth(68).setSize(w, h);
+    this.fit(this.strangersBox);
   }
 
   /** Voile de nuit, percé par la lumière des feux, des tours et des mages. */
