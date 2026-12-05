@@ -428,7 +428,7 @@ export class Villager {
   /** L'arme s'use à chaque coup ; cassée, elle disparaît (le village en redistribue une). */
   private wearWeapon() {
     if (!this.recruited || !this.weapon) return;
-    this.weaponWear -= 0.35;
+    this.weaponWear -= 0.6;
     if (this.weaponWear > 0) return;
     this.colony.toast(`${this.name} : ${WEAPONS[this.weapon].name} brisé(e) !`);
     this.weapon = null;
@@ -625,7 +625,7 @@ export class Villager {
         return "Va dormir";
       case "attack": {
         const kind = this.colony.wolves.find((w) => w.id === o.wolf)?.kind;
-        return kind === "deer" ? "Chasse un cerf" : kind === "spider" ? "Attaque une araignée" : "Attaque un loup";
+        return ({ deer: "Chasse un cerf", spider: "Attaque une araignée", werewolf: "Affronte un loup-garou", troll: "Affronte le troll", wisp: "Chasse un feu follet" } as Record<string, string>)[kind ?? ""] ?? "Attaque un loup";
       }
       case "raid":
         return "Détruit une tanière";
@@ -1190,6 +1190,7 @@ export class Villager {
   /** Prépare un ordre (chemin + action). Renvoie false s'il est impossible. */
   /** Couche où se déroule un ordre : récolter, creuser, aller quelque part peuvent viser le sous-sol ; le reste se fait en surface. */
   private orderZ(o: Order) {
+    if (o.kind === "attack") return this.colony.wolf(o.wolf)?.z ?? this.z; // la bête peut être sous terre
     return o.kind === "move" || o.kind === "harvest" || o.kind === "dig" ? o.z ?? 0 : 0;
   }
 
@@ -1266,7 +1267,7 @@ export class Villager {
         }
         if (!this.inv.canAdd(h.item, h.n)) {
           // Inventaire plein : d'abord déposer, puis revenir
-          if (!c.nearestStorage(this.tile) || !c.stock.acceptsAny([...this.inv.slots.filter((x) => x).map((x) => x!.item), h.item])) {
+          if (!c.nearestStorage(this.tile) || c.stock.freeFor(h.item) <= 0) {
             c.notice(`full-inv-${this.id}`, `${this.name} : inventaire plein et entrepôts pleins`);
             return fail();
           }
@@ -1429,7 +1430,10 @@ export class Villager {
       case "dig": {
         if (w.terrain[o.at.y]?.[o.at.x] !== "mountain") return fail();
         if (!this.inv.canAdd("stone", 3)) {
-          if (!c.nearestStorage(this.tile) || !c.stock.acceptsAny([...this.inv.slots.filter((x) => x).map((x) => x!.item), "stone"])) return fail();
+          if (!c.nearestStorage(this.tile) || c.stock.freeFor("stone") <= 0) {
+            c.notice(`full-inv-${this.id}`, `${this.name} : sac plein et plus de place pour la pierre au stock`);
+            return fail();
+          }
           this.queue.unshift(o);
           return this.begin({ kind: "deposit" });
         }
@@ -1816,11 +1820,11 @@ export class Villager {
     if (this.path.length > 0) this.walk(dt);
   }
 
-  hurt(n: number, cause: "faim" | "loup" | "araignée" | "combat", by?: string) {
+  hurt(n: number, cause: "faim" | "loup" | "araignée" | "combat" | "bête", by?: string) {
     if (this.dead) return;
     const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (1 - (this.armor ? ARMORS[this.armor].armor : 0)) * (this.ward ? 0.85 : 1) * (1 - Math.min(0.6, this.cm.armor ?? 0));
     if (this.armor && this.recruited && cause !== "faim") {
-      this.armorWear -= 0.5;
+      this.armorWear -= 0.8;
       if (this.armorWear <= 0) {
         this.colony.toast(`${this.name} : ${ARMORS[this.armor].name} hors d'usage !`);
         this.armor = null;
@@ -1847,7 +1851,7 @@ export class Villager {
     if (this.health <= 0) this.die(cause, by);
   }
 
-  private die(cause: "faim" | "loup" | "araignée" | "combat" = "faim", by?: string) {
+  private die(cause: "faim" | "loup" | "araignée" | "combat" | "bête" = "faim", by?: string) {
     this.fighting = false;
     this.clear();
     // Le sac tombe : les compagnons en récupèrent la moitié (si le stock a de la place), le reste est perdu
@@ -1863,7 +1867,7 @@ export class Villager {
     this.respawnLeft = RESPAWN_MS * (cleric ? 0.5 : 1) * (this.colony.has("medicine") ? 0.7 : 1);
     this.sprite?.setTexture("tomb").setVisible(true);
     if (this.sprite) this.sprite.angle = 0;
-    const how = cause === "loup" ? "tué par un loup" : cause === "araignée" ? "tué par une araignée géante" : cause === "combat" ? `tué par ${by ?? "un ennemi"}` : "mort de faim";
+    const how = cause === "loup" ? "tué par un loup" : cause === "araignée" ? "tué par une araignée géante" : cause === "bête" ? `tué par ${by ?? "une bête"}` : cause === "combat" ? `tué par ${by ?? "un ennemi"}` : "mort de faim";
     this.colony.toast(`${this.name} est ${how}. Il reviendra au camp dans 2 h (la moitié de son sac est perdue).`);
   }
 

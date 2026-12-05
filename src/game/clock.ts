@@ -68,6 +68,11 @@ export class GameClock {
     return this.moon === 4;
   }
 
+  /** La nuit de pleine lune (de 18 h le jour de pleine lune à 6 h le lendemain). */
+  get fullMoonNight() {
+    return (this.moon === 4 && this.hour >= 18) || (this.moon === 5 && this.hour < 6);
+  }
+
   get newMoon() {
     return this.moon === 0;
   }

@@ -354,6 +354,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Équipement simple (gourdin, lance, arc, peau) : fabriqué tout de suite avec le stock. */
   craftGear(g: GearId): string {
     const info = gearInfo(g);
+    if (g === "voidbag" && !(this.villagers.some((v) => v.recruited && v.cls === "mage") && this.buildings.some((b) => b.type === "arcane" && b.built && b.owner === undefined))) return "Sac sans fond : il faut un mage et une Tour arcanique pour l'enchanter";
     if (info.forge) return this.orderTool(g);
     if (!this.spend(info.cost)) return `Il manque ${bagToString(this.missingAll(info.cost))}`;
     this.armory[g]++;
@@ -677,8 +678,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.blessUntil = this.clock.minutes + 24 * 60;
       return this.toast(`⛩ ${v.name} prie à l'${name.toLowerCase()} : le village est soigné et béni (XP ×1,5 pendant 1 jour)`);
     }
-    if (!this.clock.fullMoon || !this.clock.isNight()) return this.toast(`${name} : les pierres restent muettes… (une nuit de pleine lune, peut-être)`);
-    if (st.lastUse === this.clock.day) return this.toast(`${name} : sa magie est épuisée pour cette lune`);
+    if (!this.clock.fullMoonNight) return this.toast(`${name} : les pierres restent muettes… (une nuit de pleine lune, peut-être)`);
+    if (st.lastUse !== undefined && this.clock.day - st.lastUse <= 1) return this.toast(`${name} : sa magie est épuisée pour cette lune`);
     if (!this.stock.fits({ mana: 3 })) return this.toast(`${name} : pas de place au stock pour les cristaux`);
     st.lastUse = this.clock.day;
     this.stock.add({ mana: 3 });

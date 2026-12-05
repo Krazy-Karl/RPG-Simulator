@@ -38,7 +38,12 @@ const HELP = {
   raid: '{action:"raid", id, den}  détruire une tanière',
   eat: '{action:"eat", id}', sleep: '{action:"sleep", id}', clear: '{action:"clear", id}',
   research: '{action:"research", tech}', upgrade: '{action:"upgrade"}  rang suivant du village',
-  tool: '{action:"tool", tool}  commander un outil à la forge',
+  tool: '{action:"tool", tool}  équipement : club|spear|shortbow|hidearmor, sacs hidebag|leatherbag|provisions|minerbag|voidbag, bijoux fangamulet|gemring|manacharm (tout de suite) ; blade|waraxe|mail|plate et outils (forge)',
+  equip: '{action:"equip", id, part, item}  part = weapon|armor|bag|trinket ; item = id de la réserve ou null (verrouille l équipement de ce villageois) ; {action:"equip", id, auto:true} pour revenir à l automatique',
+  enchant: '{action:"enchant", id, kind}  kind = flame|light (arme) ou ward (armure) ; il faut un mage et une Tour arcanique',
+  visit: '{action:"visit", id, site}  explorer un lieu (ruines = butin, autel = soin + bénédiction, cercle de pierres = mana la nuit de pleine lune)',
+  upgrade_building: '{action:"upgrade_building", site}  amélioration sur place (palissade→mur de pierre, cabane→maison en pierre, entrepôt→grand entrepôt)',
+  leader: '{action:"leader", role, id}  role = steward|sage|captain|artisan ; id null pour retirer',
   perk: '{action:"perk", id, perk}  talent général', specperk: '{action:"specperk", id, node}  talent de spécialité (ex. "job:lumberjack:0:0" ou "warrior:0:0")',
   save: '{action:"save"}  sauvegarde puis rechargement (vérifie la persistance)',
 };
@@ -80,9 +85,9 @@ const HELP = {
       strangers: c.villagers.filter((v) => !v.recruited).map((v) => ({ id: v.id, name: v.name, spec: v.specLabel(v.mainKind), trust: v.trust, hamlet: c.hamlet(v.hamletId)?.name ?? null, hostile: c.isHostile(v), raider: v.raider, tile: v.tile, recruitAt: c.recruitThreshold(v), needs: c.needsOf(v).map((n) => `${n.ok ? '✓' : '✗'} ${n.label}`) })),
       buildings: c.buildings.filter((b) => b.owner === undefined).map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, built: b.built, ...(b.upgrading ? { upgrading: true } : {}), ...(b.floors > 1 ? { floors: b.floors } : {}), ...(b.hp !== undefined ? { hp: b.hp } : {}) })),
       factions: c.hamlets.map((h) => ({ id: h.id, name: h.name, rel: h.rel, pop: h.pop, at: { x: h.x, y: h.y }, memory: (h.memory || []).slice(0, 3).map((m) => `j${m.day + 1} ${m.text} (${m.delta})`) })),
-      beasts: c.wolves.filter((w) => !w.dead).map((w) => ({ id: w.id, kind: w.kind, tile: w.tile, z: w.z })),
+      beasts: c.wolves.filter((w) => !w.dead).map((w) => ({ id: w.id, kind: w.kind, tile: w.tile, z: w.z, hp: Math.round(w.hp) })),
       dens: c.dens.map((d) => ({ id: d.id, x: d.x, y: d.y, level: d.level })),
-      sites: c.sites.filter((x) => c.fog.isExplored(x)).map((x) => ({ id: x.id, kind: x.kind, x: x.x, y: x.y, looted: !!x.looted })),
+      sites: c.sites.filter((x) => c.fog.isExplored(x)).map((x) => ({ id: x.id, kind: x.kind, x: x.x, y: x.y, looted: !!x.looted, lastUseDay: x.lastUse ?? null })),
       moon: c.clock.moon, lore: ['skinning', 'fangs', 'sap', 'gems', 'mana', 'herbs'].filter((id) => c.knows(id)),
       threats: { wolves: c.wolves.filter((w) => w.kind === 'wolf').length, spiders: c.wolves.filter((w) => w.kind === 'spider').length, deer: c.wolves.filter((w) => w.kind === 'deer').length, dens: c.dens.length, nextRaidDay: c.nextRaidDay + 1 },
       messages: msgs.slice(-25),
@@ -125,7 +130,7 @@ const HELP = {
     const c = window.__colony, g = window.__game.scene.getScene('game');
     const V = (id) => c.villagers.find((v) => v.id === Number(id) && v.recruited);
     const before = window.__msgs.length;
-    const REFUSED = /^(Il faut|Il manque|Déjà|Pas |Plus de|Rang|Technologie|Seules|Emplacement|Meuble inconnu|Impossible|Aucun|Entrepôts pleins|Vide d'abord|Talent|Branche|Verrouill|Niveau|Points?|Pas assez|Recherche en cours|Requiert|Non )/i;
+    const REFUSED = /^(Atelier requis|Outil requis|.*inconnu|Il faut|Il manque|Déjà|Pas |Plus de|Rang|Technologie|Seules|Emplacement|Meuble inconnu|Impossible|Aucun|Entrepôts pleins|Vide d'abord|Talent|Branche|Verrouill|Niveau|Points?|Pas assez|Recherche en cours|Requiert|Non )/i;
     const res = (ok, info) => {
       info = info ?? window.__msgs.slice(before).join(' | ') ?? '';
       if (ok === true && typeof info === 'string' && REFUSED.test(info.replace(/^\[[^\]]*\] /, ''))) ok = false;
@@ -163,11 +168,13 @@ const HELP = {
       case 'clear': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.clear(); return res(true); }
       case 'visit': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); if (!c.sites.some((x) => x.id === +b.site)) return res(false, 'lieu inconnu'); v.enqueue({ kind: 'visit', site: +b.site }); return res(true); }
       case 'upgrade_building': { const s = c.building(+b.site); if (!s) return res(false, 'bâtiment inconnu'); const m = c.upgradeBuilding(s); if (!s.built) c.villagers.filter((v) => v.recruited && v.occupation === 'build')[0]?.enqueue({ kind: 'build', site: s.id }); return res(true, m); }
+      case 'equip': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); if (b.auto) { v.gearLock = false; c.distributeGear(); return res(true, 'équipement automatique'); } if (!['weapon', 'armor', 'bag', 'trinket'].includes(b.part)) return res(false, 'part inconnue'); if (b.item && !(c.armory[b.item] > 0)) return res(false, 'pas en réserve'); c.stow(v, b.part); if (b.item) c.equip(v, b.part, b.item); v.gearLock = true; v.applyPerks(); return res(true, `${b.part} = ${v[b.part]}`); }
+      case 'enchant': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); const can = c.villagers.some((x) => x.recruited && x.cls === 'mage') && c.buildings.some((x) => x.type === 'arcane' && x.built && x.owner === undefined); if (!can) return res(false, 'il faut un mage et une Tour arcanique'); const cost = b.kind === 'ward' ? { mana: 2 } : b.kind === 'flame' ? { mana: 2, gem: 1 } : b.kind === 'light' ? { mana: 2, resin: 1 } : null; if (!cost) return res(false, 'kind = flame|light|ward'); if (b.kind === 'ward' ? !v.armor : !v.weapon) return res(false, 'rien à enchanter'); if (!c.spend(cost)) return res(false, 'il manque des ressources'); if (b.kind === 'ward') v.ward = true; else v.enchant = b.kind; return res(true, `enchanté : ${b.kind}`); }
       case 'leader': { if (!['steward', 'sage', 'captain', 'artisan'].includes(b.role)) return res(false, 'rôle inconnu'); if (b.id !== null && !V(b.id)) return res(false, 'id inconnu'); c.council.appoint(b.role, b.id === null ? null : +b.id); return res(true, `leaders : ${JSON.stringify(c.council.leaders)}`); }
       case 'research': return res(true, c.startResearch(b.tech));
       case 'upgrade': return res(true, c.upgradeTier());
       case 'tool': return res(true, c.orderTool(b.tool));
-      case 'perk': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); return res(true, v.buyPerk(b.perk)); }
+      case 'perk': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); if (!['quick', 'abundance', 'backpack', 'stomach', 'sleeper', 'tireless', 'brawler', 'thickskin', 'hunter', 'handy', 'carrier', 'thrifty'].includes(b.perk)) return res(false, 'talent inconnu'); return res(true, v.buyPerk(b.perk)); }
       case 'specperk': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); return res(true, v.buyClassPerk(b.node)); }
       default: return res(false, 'action inconnue (voir /help)');
     } } catch (e) { return res(false, `paramètre invalide : ${e.message}`); }
