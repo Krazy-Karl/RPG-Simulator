@@ -107,7 +107,6 @@ const HEALTH_DRAIN_PER_MS = 100 / (12 * H); // affamé : mort en 12 h
 const HEALTH_REGEN_PER_MS = 100 / (24 * H);
 const FOOD_VALUE = 20; // une baie = +20 de satiété
 const MEAL_VALUE = 45; // un repas cuisiné = +45
-const RESPAWN_MS = 2 * H;
 
 const PUNCH = 10;
 const PUNCH_MS = 900;
@@ -186,6 +185,9 @@ export class Villager {
   bag: BagId | null = null;
   /** Équipement choisi à la main (la distribution automatique ne le change plus). */
   gearLock = false;
+  /** À terre (inconscient) : se relève au bout d'un moment… s'il n'est pas achevé ou mort de faim. */
+  down = false;
+  downLeft = 0;
   /** Inconnu déjà rencontré (reste listé et marqué sur la carte à sa dernière position connue). */
   met = false;
   lastSeen: Point | null = null;
@@ -601,10 +603,8 @@ export class Villager {
   get status() {
     if (!this.recruited) return "Inconnu";
     if (this.fighting) return "Se bat !";
-    if (this.dead) {
-      const h = Math.ceil(this.respawnLeft / H);
-      return `Mort · revient au camp dans ${h} h`;
-    }
+    if (this.dead) return "Mort";
+    if (this.down) return `À terre (inconscient) · ${Math.round((this.health / this.maxHealth) * 100)} %`;
     if (this.sleeping) return this.bed !== null ? "Dort dans la cabane" : "Dort à la belle étoile";
     const o = this.current;
     if (!o) {
@@ -723,9 +723,13 @@ export class Villager {
       this.heal(dt * 0.002);
       return this.wander(dt);
     }
-    if (this.dead) {
-      this.respawnLeft -= dt;
-      if (this.respawnLeft <= 0) this.respawn();
+    if (this.dead) return;
+    if (this.down) {
+      // Inconscient : il ne fait rien ; la faim continue ; soigné ou au bout d'1 h, il se relève
+      this.tickNeeds(dt);
+      if (this.dead) return;
+      this.downLeft -= dt;
+      if (this.health >= this.maxHealth * 0.15 || (this.downLeft <= 0 && this.health >= 0)) this.getUp();
       return;
     }
     this.tickNeeds(dt);
@@ -1167,10 +1171,11 @@ export class Villager {
     } else {
       this.energy = clamp(this.energy - dt * ENERGY_PER_MS * this.mul("energy") * (this.has("tireless") ? 0.75 : 1) * (1 - Math.min(0.5, this.cm.energy ?? 0)));
     }
-    if (this.hunger <= 0) this.health = Math.max(0, this.health - dt * HEALTH_DRAIN_PER_MS);
+    if (this.hunger <= 0) this.health = Math.max(this.down ? -this.maxHealth * 0.5 : 0, this.health - dt * HEALTH_DRAIN_PER_MS);
     else if (this.hunger > 50) this.heal(dt * HEALTH_REGEN_PER_MS * (this.has("tireless") ? 2 : 1) * (this.colony.has("medicine") ? 1.5 : 1));
 
-    if (this.health <= 0) return this.die();
+    if (this.down && this.health <= -this.maxHealth * 0.5) return this.die("faim");
+    if (this.health <= 0 && !this.down) return this.fall("faim");
     if (this.energy <= 0 && !this.sleeping) {
       // Effondrement : il s'endort sur place
       if (this.current && this.current.kind !== "eat" && this.current.kind !== "sleep") this.queue.unshift(this.current);
@@ -1846,7 +1851,8 @@ export class Villager {
         this.colony.distributeGear();
       }
     }
-    this.health = Math.max(0, this.health - n * armor);
+    // À terre, on peut encore être achevé : en dessous de −50 %, c'est la mort (définitive)
+    this.health = Math.max(this.down ? -this.maxHealth * 0.5 : 0, this.health - n * armor);
     if (this.sleeping && this.bed === null) {
       this.wake();
       this.energy = Math.max(this.energy, 10); // sursaut d'adrénaline : de quoi se défendre sans se rendormir aussitôt
@@ -1856,48 +1862,58 @@ export class Villager {
       this.sprite.scene.time.delayedCall(150, () => this.sprite?.clearTint());
     }
     // Gravement blessé : une potion de soin du village (une toutes les 30 s de jeu)
-    if (this.recruited && this.health > 0 && this.health < this.maxHealth * 0.35 && this.elapsed - this.potionAt > 30000 && this.colony.spend({ potion: 1 })) {
+    if (this.recruited && this.health < this.maxHealth * 0.35 && this.elapsed - this.potionAt > 30000 && this.colony.spend({ potion: 1 })) {
       this.potionAt = this.elapsed;
       this.heal(this.maxHealth * 0.5);
       this.colony.toast(`${this.name} boit une potion de soin`);
     }
-    if (this.health <= 0) this.die(cause, by);
+    if (!this.recruited) {
+      if (this.health <= 0) this.die(cause, by);
+    } else if (this.down && this.health <= -this.maxHealth * 0.5) this.die(cause, by);
+    else if (!this.down && this.health <= 0) this.fall(cause, by);
+  }
+
+  /** Tomber inconscient (comme dans Kenshi) : ses compagnons ont un peu de temps pour le sauver. */
+  private fall(cause: "faim" | "loup" | "araignée" | "combat" | "bête", by?: string) {
+    this.down = true;
+    this.downLeft = MS_PER_GAME_HOUR;
+    this.fighting = false;
+    this.clear();
+    this.releaseBed();
+    if (this.sprite) this.sprite.angle = 90;
+    const how = cause === "faim" ? "s'effondre, affamé" : `est à terre${by ? `, frappé par ${by}` : cause === "loup" ? ", mordu par un loup" : ""}`;
+    this.colony.toast(`⚠ ${this.name} ${how} ! Soignez-le ou éloignez les ennemis, sinon il mourra`);
+  }
+
+  private getUp() {
+    this.down = false;
+    this.health = Math.max(this.health, this.maxHealth * 0.1);
+    this.graceLeft = MS_PER_GAME_HOUR / 2;
+    if (this.sprite) this.sprite.angle = 0;
+    this.colony.toast(`${this.name} reprend connaissance`);
   }
 
   private die(cause: "faim" | "loup" | "araignée" | "combat" | "bête" = "faim", by?: string) {
     this.fighting = false;
     this.clear();
-    // Le sac tombe : les compagnons en récupèrent la moitié (si le stock a de la place), le reste est perdu
-    if (this.recruited) {
-      const bag = this.inv.takeAll();
-      const half: Bag = {};
-      for (const [i, n] of Object.entries(bag)) if (n) half[i as Item] = Math.floor(n / 2);
-      this.colony.stock.add(half);
+    if (!this.recruited) {
+      // (inconnus : géré par la colonie)
+      this.dead = true;
+      return;
     }
+    // Mort définitive : son sac tombe (les compagnons en récupèrent la moitié), son équipement retourne à la réserve
+    const bag = this.inv.takeAll();
+    const half: Bag = {};
+    for (const [i, n] of Object.entries(bag)) if (n) half[i as Item] = Math.floor(n / 2);
+    this.colony.stock.add(half);
     this.inv.clear();
+    for (const part of ["weapon", "armor", "bag", "trinket"] as const) this.colony.stow(this, part);
+    this.down = false;
     this.dead = true;
-    const cleric = this.colony.villagers.some((v) => v !== this && v.recruited && !v.dead && v.cls === "cleric");
-    this.respawnLeft = RESPAWN_MS * (cleric ? 0.5 : 1) * (this.colony.has("medicine") ? 0.7 : 1);
-    this.sprite?.setTexture("tomb").setVisible(true);
-    if (this.sprite) this.sprite.angle = 0;
     const how = cause === "loup" ? "tué par un loup" : cause === "araignée" ? "tué par une araignée géante" : cause === "bête" ? `tué par ${by ?? "une bête"}` : cause === "combat" ? `tué par ${by ?? "un ennemi"}` : "mort de faim";
-    this.colony.toast(`${this.name} est ${how}. Il reviendra au camp dans 2 h (la moitié de son sac est perdue).`);
+    this.colony.buryVillager(this, how);
   }
 
-  private respawn() {
-    const c = this.colony;
-    // On revient au cœur du village (hôtel de ville, feu de camp…)
-    const vc = c.villageCenter();
-    this.tile = c.world.nearestWalkable({ x: vc.x, y: vc.y + 2 });
-    this.z = 0;
-    this.dead = false;
-    this.hunger = 50;
-    this.energy = 70;
-    this.health = this.maxHealth * 0.6;
-    this.graceLeft = MS_PER_GAME_HOUR; // une heure de répit pour se mettre à l'abri
-    this.warnedNoFood = false;
-    this.sprite?.setTexture(this.texture).setPosition(px(this.tile.x), px(this.tile.y));
-    c.toast(`${this.name} est de retour au camp`);
-  }
+
 }
 

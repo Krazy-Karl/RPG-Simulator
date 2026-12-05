@@ -50,6 +50,7 @@ export interface ColonySave {
   leaders?: Partial<Record<LeaderRole, number>>;
   explored?: string;
   sites?: Site[];
+  graves?: { name: string; x: number; y: number; day: number; how: string }[];
   blessUntil?: number;
   werewolfNight?: number;
   trollTimer?: number;
@@ -125,6 +126,8 @@ export class Colony extends Phaser.Events.EventEmitter {
   armory: Record<GearId, number> = emptyArmory();
   /** Leaders nommés à l'hôtel de ville. */
   council = new Council(this);
+  /** Tombes des villageois morts. */
+  graves: { name: string; x: number; y: number; day: number; how: string }[] = [];
   /** Lieux à explorer. */
   sites: Site[] = [];
   /** Bénédiction de l'autel : XP ×1,5 jusqu'à cette minute de jeu. */
@@ -189,6 +192,12 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.spareState = { ...(save.spareState ?? {}) };
       this.council.leaders = { ...(save.leaders ?? {}) };
       this.blessUntil = save.blessUntil ?? 0;
+      this.graves = save.graves ?? [];
+      // Anciennes parties : les morts « en attente de retour » se relèvent
+      for (const v of this.villagers) if (v.recruited && v.dead) {
+        v.dead = false;
+        v.health = v.maxHealth * 0.3;
+      }
       this.werewolfNight = save.werewolfNight ?? -1;
       this.trollTimer = save.trollTimer ?? 0;
       if (save.sites) this.sites = save.sites;
@@ -735,6 +744,21 @@ export class Colony extends Phaser.Events.EventEmitter {
     v.visitUntil = this.clock.minutes + 8 * 60;
     v.met = true;
     this.toast(`🚶 ${v.name}${this.hamlet(v.hamletId) ? ` de ${this.hamlet(v.hamletId)!.name}` : ""}, curieux, vient voir le village`);
+  }
+
+  /** Le personnage principal : le premier villageois encore en vie. */
+  hero() {
+    return this.villagers.find((v) => v.recruited && !v.dead);
+  }
+
+  /** Un villageois meurt pour de bon : une tombe reste au village. */
+  buryVillager(v: Villager, how: string) {
+    this.villagers = this.villagers.filter((x) => x !== v);
+    this.graves.push({ name: v.name, x: v.tile.x, y: v.tile.y, day: this.clock.day, how });
+    this.emit("villager:left", v);
+    this.emit("grave:added", this.graves[this.graves.length - 1]);
+    this.toast(`✝ ${v.name} est ${how}. Repose en paix.`);
+    if (!this.villagers.some((x) => x.recruited)) this.emit("game:over");
   }
 
   /** Quelqu'un au village maîtrise-t-il ce savoir-faire ? (débloque aussi les fiches détaillées) */
@@ -1758,6 +1782,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       leaders: { ...this.council.leaders },
       explored: this.fog.serialize(),
       sites: this.sites.map((x) => ({ ...x })),
+      graves: this.graves.map((x) => ({ ...x })),
       blessUntil: this.blessUntil,
       werewolfNight: this.werewolfNight,
       trollTimer: this.trollTimer,

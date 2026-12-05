@@ -11,6 +11,7 @@ import type { Order, Villager } from "../game/Villager";
 import { type Occupation, occupationName, type PerkId } from "../game/skills";
 import type { TechId } from "../game/tech";
 import { NOCTURNAL, type Wolf } from "../game/Wolf";
+import type { UIScene } from "./UIScene";
 import { LORE, type LoreId } from "../game/lore";
 import { CHUNK, chunksX } from "../game/fog";
 import { HARVEST, isHarvestable, key, skillOfItem, type WorldObject } from "../game/world";
@@ -82,7 +83,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   get hero(): Villager {
-    return this.colony.villagers[0];
+    return this.colony.hero() ?? this.colony.villagers[0];
   }
 
   /** Le personnage sélectionné (le héros par défaut). */
@@ -169,6 +170,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   /** Affiche la surface ou le sous-sol. */
+  /** Une tombe là où un villageois est mort. */
+  private addGrave(g: { x: number; y: number; name: string }) {
+    this.add.image(g.x * TILE + TILE / 2, g.y * TILE + TILE / 2, "tomb").setDepth(g.y + 0.3).setAlpha(0.9);
+  }
+
   /** Redessine seulement les chunks modifiés du brouillard. */
   private drawFog() {
     const fog = this.colony.fog;
@@ -271,6 +277,7 @@ export class GameScene extends Phaser.Scene {
     this.ring = this.add.ellipse(0, 0, 24, 9, 0xffe066, 0.55).setDepth(1);
     for (const v of this.colony.villagers) this.addVillager(v);
     for (const w of this.colony.wolves) w.attach(this);
+    for (const g of this.colony.graves) this.addGrave(g);
     // Lieux à explorer
     for (const st of this.colony.sites) {
       const img = this.add.image(st.x * TILE, (st.y + 1) * TILE, `site-${st.kind}`).setOrigin(0, 1).setDepth(st.y + 0.9);
@@ -615,7 +622,15 @@ export class GameScene extends Phaser.Scene {
       this.labels.get(v.id)?.destroy();
       this.labels.delete(v.id);
       this.game.events.emit("npc:close", v.id);
+      this.group.delete(v.id);
+      // Le personnage choisi est mort : on passe au suivant
+      if (v.recruited && this.selectedId === v.id) {
+        const next = this.colony.hero();
+        if (next) this.select(next);
+      }
     });
+    c.on("grave:added", (g: { x: number; y: number; name: string }) => this.addGrave(g));
+    c.on("game:over", () => this.game.events.emit("toast", "Tous tes villageois sont morts… Ouvre ⚙ → Nouvelle partie pour recommencer."));
     c.on("villager:recruited", (v: Villager) => this.game.events.emit("npc:close", v.id));
     c.on("wolf:removed", (w: Wolf) => {
       if (!w.sprite) return;
@@ -946,8 +961,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   private overUI(p: Phaser.Input.Pointer) {
-    const ui = this.scene.get("ui");
-    return !!ui && ui.scene.isActive() && ui.input.hitTestPointer(p).length > 0;
+    const ui = this.scene.get("ui") as UIScene | undefined;
+    if (!ui || !ui.scene.isActive()) return false;
+    // Une fenêtre ouverte : la carte ne bouge plus (on fait défiler la fenêtre, pas la carte)
+    return ui.isModalOpen() || ui.input.hitTestPointer(p).length > 0;
   }
 
   private worldTile(p: Phaser.Input.Pointer): Point {
@@ -1085,7 +1102,7 @@ export class GameScene extends Phaser.Scene {
     // Pincer à deux doigts : zoom (annule le toucher en cours)
     const p1 = this.input.pointer1;
     const p2 = this.input.pointer2;
-    if (p1?.isDown && p2?.isDown) {
+    if (p1?.isDown && p2?.isDown && !this.overUI(p1)) {
       const d = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
       if (this.pinchDist > 0 && d > 0) this.setZoom(this.zoom * (d / this.pinchDist));
       this.pinchDist = d;
@@ -1095,6 +1112,7 @@ export class GameScene extends Phaser.Scene {
       this.pinchDist = 0;
     }
 
+    if (this.press && (this.scene.get("ui") as UIScene | undefined)?.isModalOpen?.() && this.press.mode !== "ghost") this.press = null; // une fenêtre s'est ouverte
     const press = this.press;
     if (press) {
       const p = this.input.activePointer;

@@ -221,6 +221,11 @@ export class UIScene extends Phaser.Scene {
     return t;
   }
 
+  /** Une fenêtre (ou le volet) est ouverte : la carte ne doit plus réagir au doigt. */
+  isModalOpen() {
+    return this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox || !!this.strangersBox || !!this.drawer || !!this.peopleBox || !!this.councilBox || !!this.bldPanel;
+  }
+
   /** Un « tap » : appui puis relâché sans glisser (on peut faire défiler une liste sans rien sélectionner). */
   private onTap(obj: Phaser.GameObjects.GameObject, fn: () => void) {
     let down: { x: number; y: number } | null = null;
@@ -315,6 +320,7 @@ export class UIScene extends Phaser.Scene {
     this.buildBtn = this.button("🔨", () => this.openMenu(), 16);
     this.villageBtn = this.button("🏛", () => this.openModal(this.village), 16);
     this.drawerBtn = this.button("☰", () => this.toggleDrawer(), 16);
+    this.peopleBtn = this.button("👥", () => this.openPeople(), 16);
     this.followBtn = this.button("◎", () => this.game.events.emit("cam:follow"), 14);
     this.zoomOut = this.button("−", () => this.game.events.emit("cam:zoom", 1 / 1.25), 14);
     this.zoomIn = this.button("+", () => this.game.events.emit("cam:zoom", 1.25), 14);
@@ -323,7 +329,7 @@ export class UIScene extends Phaser.Scene {
     this.hud = [
       this.stockBg, ...this.stockIcons, ...this.stockTexts, this.capText, this.clockText, this.gearBtn,
       this.chipBg, this.chipFace, this.chipName, this.chipStatus, ...this.chipBars.flatMap((b) => [b.bg, b.fill]),
-      this.buildBtn, this.villageBtn, this.drawerBtn, this.followBtn, this.zoomOut, this.zoomIn, this.ordersText,
+      this.buildBtn, this.villageBtn, this.drawerBtn, this.peopleBtn, this.followBtn, this.zoomOut, this.zoomIn, this.ordersText,
     ];
   }
 
@@ -365,7 +371,7 @@ export class UIScene extends Phaser.Scene {
             const bg = this.add.rectangle(0, 0, 34, 34, COL.card, 0.95).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(20).setInteractive({ useHandCursor: true });
             let downAt = 0;
             let held: Phaser.Time.TimerEvent | null = null;
-            this.onTap(bg, () => {
+            bg.on("pointerdown", () => {
               downAt = this.time.now;
               held = this.time.delayedCall(400, () => {
                 held = null;
@@ -1311,7 +1317,8 @@ export class UIScene extends Phaser.Scene {
     this.zoomIn.setPosition(this.followBtn.x - 3 - this.zoomIn.width, this.followBtn.y);
     this.zoomOut.setPosition(this.zoomIn.x - 3 - this.zoomOut.width, this.followBtn.y);
     this.drawerBtn.setPosition(this.zoomOut.x - 8 - this.drawerBtn.width, this.followBtn.y);
-    this.villageBtn.setPosition(this.drawerBtn.x - 4 - this.villageBtn.width, this.followBtn.y);
+    this.peopleBtn.setPosition(this.drawerBtn.x - 4 - this.peopleBtn.width, this.followBtn.y);
+    this.villageBtn.setPosition(this.peopleBtn.x - 4 - this.villageBtn.width, this.followBtn.y);
     this.buildBtn.setPosition(this.villageBtn.x - 4 - this.buildBtn.width, this.followBtn.y);
     this.ordersText.setPosition(W - 10, this.followBtn.y - 5);
 
@@ -1388,7 +1395,7 @@ export class UIScene extends Phaser.Scene {
       }
     }
     // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre
-    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox || !!this.strangersBox;
+    const modalOpen = this.isModalOpen();
     this.toastText.setY(modalOpen ? this.view().H - 30 : this.placeBar.visible ? 92 : 44);
 
     this.drawNight();
@@ -1397,13 +1404,15 @@ export class UIScene extends Phaser.Scene {
   /** Les boutons du bas à droite changent de largeur (texte du village) : on les recale. */
   private layoutRight() {
     this.drawerBtn.setPosition(this.zoomOut.x - 8 - this.drawerBtn.width, this.followBtn.y);
-    this.villageBtn.setPosition(this.drawerBtn.x - 4 - this.villageBtn.width, this.followBtn.y);
+    this.peopleBtn.setPosition(this.drawerBtn.x - 4 - this.peopleBtn.width, this.followBtn.y);
+    this.villageBtn.setPosition(this.peopleBtn.x - 4 - this.villageBtn.width, this.followBtn.y);
     this.buildBtn.setPosition(this.villageBtn.x - 4 - this.buildBtn.width, this.followBtn.y);
   }
 
   // ---------- Volet latéral : tous les menus, en icônes ----------
 
   private drawerBtn!: Text;
+  private peopleBtn!: Text;
   private drawer: Box | null = null;
 
   private toggleDrawer() {
@@ -1421,6 +1430,7 @@ export class UIScene extends Phaser.Scene {
       ["👑", "Conseil", () => this.openCouncil()],
       ["🤝", "Relations", () => this.openFactions()],
       ["❔", "Inconnus rencontrés", () => this.openStrangers()],
+      ["👥", "Villageois", () => this.openPeople()],
       ["👤", "Fiche du personnage", () => this.openModal(this.sheet)],
     ];
     const rowH = 36;
@@ -1438,6 +1448,46 @@ export class UIScene extends Phaser.Scene {
     this.drawer = this.add.container(0, 0, items).setDepth(70).setSize(w, h);
     const sc = Math.min(1, (H - 60) / h);
     this.drawer.setScale(sc).setPosition(W - w * sc - 8, Math.max(44, H - 56 - h * sc));
+  }
+
+  /** Gestion des personnages : tous les villageois ; un toucher ouvre sa fiche. */
+  private peopleBox: Box | null = null;
+
+  openPeople() {
+    this.peopleBox?.destroy();
+    const c = this.colony;
+    const team = c.villagers.filter((v) => v.recruited);
+    const w = 560;
+    const rowH = 44;
+    const h = 52 + team.length * rowH + (c.graves.length ? 24 : 0) + 10;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, `Villageois (${team.length}/${c.teamCap()})`, 16).setFontStyle("bold")];
+    team.forEach((v, i) => {
+      const y = 44 + i * rowH;
+      const row = this.add.rectangle(8, y, w - 16, rowH - 4, v.down ? 0x5a2a22 : COL.card, 1).setOrigin(0).setInteractive({ useHandCursor: true });
+      this.onTap(row, () => {
+        this.peopleBox?.destroy();
+        this.peopleBox = null;
+        this.game.events.emit("select", v.id);
+        this.openModal(this.sheet);
+      });
+      items.push(row, this.add.image(30, y + 20, v.texture).setScale(1.1));
+      const spec = [v.specLabel(v.mainKind), v.specLabel(v.mainKind === "class" ? "job" : "class")].filter(Boolean).join(" · ");
+      items.push(this.text(54, y + 3, `${v.mainSymbol} ${v.name}  ·  ${occupationName(v.occupation)}`, 12).setFontStyle("bold"));
+      items.push(this.text(54, y + 21, `${spec} · ${v.status}`, 10, COL.muted).setWordWrapWidth(w - 210).setMaxLines(1));
+      // Jauges : santé, faim, énergie
+      [[v.health / v.maxHealth, 0xe0604c], [v.hunger / 100, 0xe9c46a], [v.energy / 100, 0x6cb6ff]].forEach(([f, col], k) => {
+        const bx = w - 140;
+        const by = y + 8 + k * 9;
+        items.push(this.add.rectangle(bx, by, 120, 5, 0x000000, 0.6).setOrigin(0), this.add.rectangle(bx, by, 120 * Phaser.Math.Clamp(f as number, 0, 1), 5, col as number).setOrigin(0));
+      });
+    });
+    if (c.graves.length) items.push(this.text(14, h - 30, `✝ ${c.graves.map((g) => `${g.name} (jour ${g.day + 1})`).join(" · ")}`, 10, COL.muted).setWordWrapWidth(w - 28).setMaxLines(1));
+    items.push(this.button("✕", () => {
+      this.peopleBox?.destroy();
+      this.peopleBox = null;
+    }, 13, w - 36, 8));
+    this.peopleBox = this.add.container(0, 0, items).setDepth(68).setSize(w, h);
+    this.fit(this.peopleBox);
   }
 
   /** Inconnus déjà rencontrés : confiance, dernière position connue, aller lui parler. */

@@ -174,7 +174,7 @@ export class Council {
     const guards = team.filter((x) => x.occupation === "guard").length;
     if (guards < Math.floor(team.length / 4)) {
       // Seulement parmi les « Libres » : on ne défait pas les choix du joueur
-      const pick = team.filter((x) => x.weapon && x.occupation === "free" && x !== c.villagers[0]).sort((a, b) => b.level("combat") - a.level("combat"))[0];
+      const pick = team.filter((x) => x.weapon && x.occupation === "free" && x !== c.hero()).sort((a, b) => b.level("combat") - a.level("combat"))[0];
       if (pick) {
         pick.occupation = "guard";
         c.toast(`${v.name} (Capitaine) nomme ${pick.name} garde`);
@@ -187,7 +187,7 @@ export class Council {
     if (!c.buildings.some((b) => b.type === "forge" && b.built && b.owner === undefined)) return;
     // Des commandes attendent mais personne ne forge : on met un forgeron (libre) au travail
     if (c.craftQueue.length && !c.villagers.some((x) => x.recruited && x.occupation === "smith")) {
-      const smith = c.villagers.find((x) => x.recruited && x.job === "smith" && (x.occupation === "free" || x.occupation === "wait") && x !== c.villagers[0]);
+      const smith = c.villagers.find((x) => x.recruited && x.job === "smith" && (x.occupation === "free" || x.occupation === "wait") && x !== c.hero());
       if (smith) {
         smith.occupation = "smith";
         c.toast(`${v.name} (Maître artisan) met ${smith.name} à la forge`);

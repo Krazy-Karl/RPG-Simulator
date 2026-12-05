@@ -275,3 +275,13 @@ Palissade → Mur de pierre, Cabane → Maison en pierre, Entrepôt → Grand en
 - Interface : boutons en icônes (🔨 construire, 🏛 village, ☰ volet latéral avec tous les menus) ; fiche du personnage 🍖 💤 ✖ ★ 🎒 ;
   les fenêtres trop hautes défilent au doigt, et un toucher ne s'active qu'au relâché sans glisser.
 - Talents : « Aptitudes » (pour tous, points gagnés avec les compétences) et onglets Classe / Métier (arbres de spécialité).
+
+## Mort définitive (façon Kenshi) et gestion des villageois
+
+- À 0 PV, un villageois tombe **à terre** (inconscient) : il ne fait plus rien, les bêtes s'en prennent d'abord aux autres.
+  Il se relève au bout d'1 h (10 % de PV), ou plus tôt s'il est soigné (clerc, potion automatique). Achevé jusqu'à −50 % de ses PV,
+  ou mort de faim pendant qu'il est à terre, il **meurt pour de bon** : une tombe reste, la moitié de son sac est récupérée,
+  son équipement retourne à la réserve. Si tous meurent, la partie est perdue.
+- Menu 👥 Villageois (bouton en bas à droite ou volet ☰) : la liste de l'équipe avec santé, faim, énergie, occupation et état ;
+  un toucher ouvre la fiche du personnage. Les morts sont rappelés en bas.
+- Tant qu'une fenêtre ou le volet est ouvert, la carte ne réagit plus au doigt (ni glisser, ni pincer, ni molette).

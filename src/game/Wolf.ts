@@ -83,7 +83,8 @@ export class Wolf {
     for (const v of this.colony.villagers) {
       if (!v.recruited || v.dead || v.sheltered || v.z !== this.z || v.graceLeft > 0) continue;
       if (this.stats.fearsLight && this.colony.inLight(v.tile)) continue;
-      const d = Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) - (v.cls === "warrior" ? 3 : 0);
+      // Un villageois à terre passe après les autres (mais une bête seule finit par l'achever)
+      const d = Math.abs(v.tile.x - this.tile.x) + Math.abs(v.tile.y - this.tile.y) - (v.cls === "warrior" ? 3 : 0) + (v.down ? 6 : 0);
       if (d < bd) {
         bd = d;
         best = v;
