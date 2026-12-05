@@ -8,11 +8,12 @@ import { type Bag, bagIsEmpty, bagToString, Inventory, type Item, ITEM_LIST, typ
 import { adjacentTo, findPath, type Point } from "./pathfinding";
 import { type ClassId, CLASSES } from "./classes";
 import { type Mods, nodeById } from "./classtree";
-import { ARMORS, type ArmorId, craftCost, craftMs, craftName, isGear, UNARMED, type WeaponId, WEAPONS } from "./gear";
+import { ARMORS, type ArmorId, type BagId, BAGS, type Enchant, type TrinketId, TRINKETS, craftCost, craftMs, craftName, isGear, UNARMED, type WeaponId, WEAPONS } from "./gear";
 import { CLASS_GEAR, hasAffinity, JOB_SKILL, jobNode, type JobId, JOBS, PROGRESSION, SYNERGY, TOOLS as TOOLS_DATA } from "./jobs";
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS, xpFactor } from "./skills";
-import { TRAITS, type TraitId, TRUST_TO_RECRUIT } from "./traits";
+import { TRAITS, type TraitId } from "./traits";
 import { byproducts } from "./lore";
+import { NOCTURNAL } from "./Wolf";
 import { HARVEST, isHarvestable, key, type ObjType, skillOfItem } from "./world";
 
 /** Ordres possibles. Le joueur en donne certains ; le personnage s'en donne d'autres (manger, dormir, déposer). */
@@ -25,6 +26,7 @@ export type Order =
   | { kind: "sleep"; auto?: boolean; emptied?: boolean }
   | { kind: "attack"; wolf: number; auto?: boolean }
   | { kind: "talk"; npc: number; what: "chat" | "gift" | "recruit" }
+  | { kind: "visit"; site: number }
   /** Détruire une tanière : réservé aux ordres du joueur. */
   | { kind: "raid"; den: number }
   /** Creuser une case de montagne (pierre). */
@@ -34,7 +36,7 @@ export type Order =
   /** Réparer un rempart abîmé. */
   | { kind: "repair"; site: number; auto?: boolean }
   /** Travail d'atelier : entretenir un champ, cuisiner, forger, étudier, planter. */
-  | { kind: "work"; what: "tend" | "cook" | "smith" | "study" | "plant" | "saw" | "cut"; site: number; at?: Point; auto?: boolean };
+  | { kind: "work"; what: "tend" | "cook" | "smith" | "study" | "plant" | "saw" | "cut" | "mend" | "brew"; site: number; at?: Point; auto?: boolean; who?: number };
 
 export interface VillagerSave {
   id?: number;
@@ -42,6 +44,13 @@ export interface VillagerSave {
   queue?: Order[];
   weapon?: WeaponId | null;
   armor?: ArmorId | null;
+  bag?: BagId | null;
+  gearLock?: boolean;
+  trinket?: TrinketId | null;
+  weaponWear?: number;
+  armorWear?: number;
+  enchant?: Enchant | null;
+  ward?: boolean;
   name: string;
   x: number;
   y: number;
@@ -155,6 +164,7 @@ export class Villager {
   fleeing = false;
   private huntCd = 0;
   private fleeCd = 0;
+  private potionAt = -1e9;
   /** Juste revenu au camp : les bêtes l'ignorent un moment (pas de mort en boucle). */
   graceLeft = 0;
   private breachId: number | null = null;
@@ -171,6 +181,16 @@ export class Villager {
   /** Équipement porté (distribué par le village). */
   weapon: WeaponId | null = null;
   armor: ArmorId | null = null;
+  bag: BagId | null = null;
+  /** Équipement choisi à la main (la distribution automatique ne le change plus). */
+  gearLock = false;
+  trinket: TrinketId | null = null;
+  /** Usure de l'arme et de l'armure (100 = neuve, 0 = cassée). */
+  weaponWear = 100;
+  armorWear = 100;
+  /** Enchantements de l'arme et de l'armure. */
+  enchant: Enchant | null = null;
+  ward = false;
   /** Spécialité principale : la classe ou le métier (l'autre, s'il existe, est secondaire). */
   mainKind: "class" | "job" = "class";
   occupation: Occupation = "free";
@@ -304,6 +324,7 @@ export class Villager {
       if (n) add(n.mods);
     }
     if (this.affinity) add(SYNERGY);
+    if (this.trinket) add(TRINKETS[this.trinket].mods);
     // Outil de son métier au village : +20 % dans son activité
     if (this.job && this.colony.tools[JOBS[this.job].tool] > 0) add({ wood: 0.2, stone: 0.2, food: 0.2, build: 0.2, farm: 0.2, hunt: 0.2, cook: 0.2, smith: 0.2, research: 0.2, grow: 0.2 }, 0.5);
     return out;
@@ -358,8 +379,16 @@ export class Villager {
 
   /** Effets permanents des talents sur l'inventaire. */
   applyPerks() {
-    while (this.has("backpack") && this.inv.slots.length < 11) this.inv.slots.push(null);
+    // Taille du sac : 8 places, +3 (talent Sac à dos), + le sac porté
+    const size = 8 + (this.has("backpack") ? 3 : 0) + (this.bag ? BAGS[this.bag].slots : 0);
+    while (this.inv.slots.length < size) this.inv.slots.push(null);
+    if (this.inv.slots.length > size) {
+      // Sac plus petit : ce qui dépasse part au stock
+      const extra = this.inv.slots.splice(size);
+      for (const sl of extra) if (sl) this.colony.stock.add({ [sl.item]: sl.n });
+    }
     this.inv.stackMul = this.has("carrier") ? 1.5 : 1;
+    this.inv.itemMul = this.bag === "minerbag" ? { stone: 2, iron: 2, gold: 2, gem: 2, mana: 2, block: 2 } : {};
   }
 
   gainXp(s: SkillId, n: number, rank = 1) {
@@ -367,7 +396,7 @@ export class Villager {
     if (this.job && JOB_SKILL[this.job] === s) this.gainJobXp(n, rank);
     if (s === "combat" && this.hasClass) n *= this.rate("class");
     const before = this.level(s);
-    n *= xpFactor(before, rank) * this.mentorBonus(s);
+    n *= xpFactor(before, rank) * this.mentorBonus(s) * (this.colony.clock.minutes < this.colony.blessUntil ? 1.5 : 1);
     const ptsBefore = this.skillPoints;
     this.xp[s] += n;
     const after = this.level(s);
@@ -375,6 +404,26 @@ export class Villager {
       const pts = this.skillPoints > ptsBefore ? " · +1 point de talent" : "";
       this.colony.toast(`${this.name} : ${SKILLS[s].name} niveau ${after}${pts}`);
     }
+  }
+
+  /** Réparer une pièce : le quart de son coût (au moins 1 de chaque). */
+  static mendCost(v: Villager, part: "weapon" | "armor"): Bag {
+    const id = part === "weapon" ? v.weapon : v.armor;
+    if (!id) return {};
+    const cost = part === "weapon" ? WEAPONS[id as WeaponId].cost : ARMORS[id as ArmorId].cost;
+    return Object.fromEntries(Object.entries(cost).map(([k, n]) => [k, Math.max(1, Math.ceil((n ?? 0) / 4))]));
+  }
+
+  /** L'arme s'use à chaque coup ; cassée, elle disparaît (le village en redistribue une). */
+  private wearWeapon() {
+    if (!this.recruited || !this.weapon) return;
+    this.weaponWear -= 0.35;
+    if (this.weaponWear > 0) return;
+    this.colony.toast(`${this.name} : ${WEAPONS[this.weapon].name} brisé(e) !`);
+    this.weapon = null;
+    this.enchant = null;
+    this.weaponWear = 100;
+    this.colony.distributeGear();
   }
 
   /** Apprentissage : +25 % d'XP si un villageois plus expérimenté pratique la même chose à moins de 6 cases. */
@@ -386,7 +435,7 @@ export class Villager {
   }
 
   get canRecruit() {
-    return !this.recruited && this.trust >= TRUST_TO_RECRUIT;
+    return !this.recruited && this.trust >= this.colony.recruitThreshold(this);
   }
 
   static load(colony: Colony, id: number, s: VillagerSave) {
@@ -417,6 +466,13 @@ export class Villager {
     v.weapon = s.weapon ?? null;
     v.queue = (s.queue ?? []).filter((o) => o.kind !== "eat" && o.kind !== "sleep");
     v.armor = s.armor ?? null;
+    v.bag = s.bag ?? null;
+    v.gearLock = s.gearLock ?? false;
+    v.trinket = s.trinket ?? null;
+    v.weaponWear = s.weaponWear ?? 100;
+    v.armorWear = s.armorWear ?? 100;
+    v.enchant = s.enchant ?? null;
+    v.ward = s.ward ?? false;
     v.mainKind = s.mainKind ?? "class";
     // Anciennes classes devenues métiers
     const old = s.cls as string | undefined;
@@ -445,6 +501,13 @@ export class Villager {
       queue: [...(this.current && !("auto" in this.current && this.current.auto) ? [this.current] : []), ...this.queue].map((o) => ({ ...o })),
       weapon: this.weapon,
       armor: this.armor,
+      bag: this.bag,
+      gearLock: this.gearLock,
+      trinket: this.trinket,
+      weaponWear: this.weaponWear,
+      armorWear: this.armorWear,
+      enchant: this.enchant,
+      ward: this.ward,
       dead: this.dead,
       respawnLeft: this.respawnLeft,
       z: this.z,
@@ -562,7 +625,9 @@ export class Villager {
       case "repair":
         return "Répare un rempart";
       case "work":
-        return { tend: "Entretient un champ", cook: "Cuisine", smith: "Forge", study: "Étudie", plant: "Plante un arbre", saw: "Scie des planches", cut: "Taille la pierre" }[o.what];
+        return { tend: "Entretient un champ", cook: "Cuisine", smith: "Forge", study: "Étudie", plant: "Plante un arbre", saw: "Scie des planches", cut: "Taille la pierre", mend: "Répare l'équipement", brew: "Prépare des potions" }[o.what];
+      case "visit":
+        return "Va explorer un lieu";
       case "talk":
         return o.what === "gift" ? "Va offrir un cadeau" : o.what === "recruit" ? "Va proposer de rejoindre le village" : "Va discuter";
     }
@@ -690,7 +755,10 @@ export class Villager {
       }
       if (this.fightCd <= 0) {
         this.fightCd = wpn.ms / (1 + (this.cm.atkSpeed ?? 0));
-        const dmg = wpn.dmg * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (1 + (this.cm.dmg ?? 0));
+        const night = !(foe instanceof Villager) && NOCTURNAL.has(foe.kind);
+        const ench = this.enchant === "flame" ? 1.3 : this.enchant === "light" ? (night ? 2 : 1.1) : 1;
+        if (this.weapon) this.wearWeapon();
+        const dmg = ench * wpn.dmg * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (1 + (this.cm.dmg ?? 0));
         if (baseRange > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile, z: this.z });
         this.gainXp("combat", 2, foe instanceof Villager ? 3 : foe.kind === "deer" ? 1 : 2);
         if (foe instanceof Villager) foe.hurtBy(Math.round(dmg), this);
@@ -836,7 +904,10 @@ export class Villager {
     if (occ === "smith") {
       const f = mine("forge");
       const t = c.craftQueue[0];
-      return f && t && c.canAfford(craftCost(t)) ? { kind: "work", what: "smith", site: f.id, auto: true } : null;
+      if (f && t && c.canAfford(craftCost(t))) return { kind: "work", what: "smith", site: f.id, auto: true };
+      // Rien à forger : on répare l'équipement usé des autres
+      const worn = f && c.villagers.find((x) => x.recruited && !x.dead && ((x.weapon && x.weaponWear < 60 && c.canAfford(Villager.mendCost(x, "weapon"))) || (x.armor && x.armorWear < 60 && c.canAfford(Villager.mendCost(x, "armor")))));
+      return f && worn ? { kind: "work", what: "mend", site: f.id, auto: true, who: worn.id } : null;
     }
     if (occ === "research") {
       const place = mine("library") ?? mine("hall");
@@ -890,6 +961,11 @@ export class Villager {
       return null; // entrepôts pleins : rien à récolter
     }
 
+    // Cueilleur à l'herboristerie : 2 herbes → 1 potion de soin
+    if (occ === "food" && !night) {
+      const herb = mine("herbalist");
+      if (herb && c.canAfford({ herb: 2 }) && c.stock.items.potion < 10) return { kind: "work", what: "brew", site: herb.id, auto: true };
+    }
     let type: ObjType | null = null;
     // Une catégorie ne déborde pas sur plus de 40 % des entrepôts ordinaires : il reste de la place pour le reste
     if (occ === "wood") type = c.stock.crowded("wood") ? null : "tree";
@@ -1059,7 +1135,7 @@ export class Villager {
 
   private tickNeeds(dt: number) {
     const sleepFactor = this.sleeping ? 0.5 : 1;
-    this.hunger = clamp(this.hunger - dt * HUNGER_PER_MS * sleepFactor * this.mul("hunger") * (this.has("stomach") ? 0.8 : 1));
+    this.hunger = clamp(this.hunger - dt * HUNGER_PER_MS * sleepFactor * this.mul("hunger") * (this.has("stomach") ? 0.8 : 1) * (this.bag === "provisions" ? 0.7 : 1));
     if (this.sleeping) {
       const bedB = this.bed !== null ? this.colony.building(this.bed) : undefined;
       const comfort = bedB ? 1 + comfortOf(bedB) : 1;
@@ -1426,6 +1502,26 @@ export class Villager {
             c.toast(`Forgé : ${craftName(t)}`);
             xpJob("smith", 20);
           };
+        } else if (o.what === "mend") {
+          ms = 3000 / (1 + (this.cm.smith ?? 0));
+          run = () => {
+            const x = c.villagerById(o.who ?? -1);
+            if (!x) return;
+            for (const part of ["weapon", "armor"] as const) {
+              const wear = part === "weapon" ? x.weaponWear : x.armorWear;
+              if (!(part === "weapon" ? x.weapon : x.armor) || wear >= 60 || !c.spend(Villager.mendCost(x, part))) continue;
+              if (part === "weapon") x.weaponWear = 100;
+              else x.armorWear = 100;
+            }
+            xpJob("smith", 8);
+          };
+        } else if (o.what === "brew") {
+          ms = 4000;
+          run = () => {
+            if (!c.spend({ herb: 2 })) return;
+            c.stock.add({ potion: 1 + bonus() });
+            xpJob("gatherer", 8);
+          };
         } else if (o.what === "saw" || o.what === "cut") {
           const raw = o.what === "saw" ? "wood" : "stone";
           const out = o.what === "saw" ? "plank" : "block";
@@ -1497,6 +1593,17 @@ export class Villager {
             }
           },
         };
+        return true;
+      }
+
+      case "visit": {
+        const st = c.sites.find((x) => x.id === o.site);
+        if (!st) return fail();
+        if (!go(adjacentTo(st.x, st.y))) {
+          c.toast(`${this.name} ne trouve pas de chemin jusque-là`);
+          return fail();
+        }
+        this.action = { ms: 2000, left: 2000, wobble: true, run: () => c.useSite(st, this) };
         return true;
       }
 
@@ -1695,7 +1802,17 @@ export class Villager {
 
   hurt(n: number, cause: "faim" | "loup" | "araignée" | "combat", by?: string) {
     if (this.dead) return;
-    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (1 - (this.armor ? ARMORS[this.armor].armor : 0)) * (1 - Math.min(0.6, this.cm.armor ?? 0));
+    const armor = (this.has("thickskin") ? 0.7 : 1) * (this.cls === "warrior" ? 0.85 : 1) * (1 - (this.armor ? ARMORS[this.armor].armor : 0)) * (this.ward ? 0.85 : 1) * (1 - Math.min(0.6, this.cm.armor ?? 0));
+    if (this.armor && this.recruited) {
+      this.armorWear -= 0.5;
+      if (this.armorWear <= 0) {
+        this.colony.toast(`${this.name} : ${ARMORS[this.armor].name} hors d'usage !`);
+        this.armor = null;
+        this.ward = false;
+        this.armorWear = 100;
+        this.colony.distributeGear();
+      }
+    }
     this.health = Math.max(0, this.health - n * armor);
     if (this.sleeping && this.bed === null) {
       this.wake();
@@ -1704,6 +1821,12 @@ export class Villager {
     if (this.sprite) {
       this.sprite.setTint(0xff7070);
       this.sprite.scene.time.delayedCall(150, () => this.sprite?.clearTint());
+    }
+    // Gravement blessé : une potion de soin du village (une toutes les 30 s de jeu)
+    if (this.recruited && this.health > 0 && this.health < this.maxHealth * 0.35 && this.elapsed - this.potionAt > 30000 && this.colony.spend({ potion: 1 })) {
+      this.potionAt = this.elapsed;
+      this.heal(this.maxHealth * 0.5);
+      this.colony.toast(`${this.name} boit une potion de soin`);
     }
     if (this.health <= 0) this.die(cause, by);
   }

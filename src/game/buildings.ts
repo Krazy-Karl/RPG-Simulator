@@ -1,4 +1,4 @@
-import { type Bag, ITEM_LIST } from "./items";
+import { type Bag, type Item, ITEM_LIST } from "./items";
 import type { TechId } from "./tech";
 
 export type BuildingType = "stock" | "campfire" | "hut" | "hall" | "field" | "palisade" | "bigstock" | "tower" | "stonehouse" | "stairs" | "mine" | "stonewall" | "gate" | "longhouse" | "manor" | "woodpile" | "stoneyard" | "granary" | "vault" | WorkshopType;
@@ -96,6 +96,9 @@ export interface Building {
   storage: number;
   /** Plan posé par un leader (ex. « steward »). */
   planner?: string;
+  /** Amélioration sur place en cours : type d'origine et matériaux repris de l'ancien bâtiment. */
+  upgradeFrom?: BuildingType;
+  upgradeCredit?: Partial<Record<Item, number>>;
   /** Bâtiment d'un hameau déjà aperçu (sinon caché par le brouillard). */
   seen?: boolean;
   /** Personnages qui dorment ici (un lit par étage). */
@@ -160,6 +163,9 @@ export const bedsOf = (b: Building) => (b.floors ?? 1) + countFurniture(b, "bed"
 export const comfortOf = (b: Building) => Math.min(0.5, (b.furniture ?? []).reduce((n, x) => n + (x ? FURNITURE[x].comfort ?? 0 : 0), 0));
 export const maxHp = (b: Building) => BLUEPRINTS[b.type].hp ?? 0;
 /** Coût d'une réparation : un quart du coût (au moins 1). */
+/** Améliorations sur place : l'ancien bâtiment n'est pas perdu, ses matériaux comptent pour le nouveau. */
+export const UPGRADES: Partial<Record<BuildingType, BuildingType>> = { palisade: "stonewall", hut: "stonehouse", stock: "bigstock" };
+
 export function repairCost(b: Building): Bag {
   const out: Bag = {};
   for (const i of ITEM_LIST) {

@@ -58,8 +58,11 @@ export class Inventory {
     this.slots = Array.from({ length: size }, () => null);
   }
 
+  /** Bonus de pile par ressource (besace de mineur). */
+  itemMul: Partial<Record<Item, number>> = {};
+
   stack(item: Item) {
-    return Math.round(ITEMS[item].stack * this.stackMul);
+    return Math.round(ITEMS[item].stack * this.stackMul * (this.itemMul[item] ?? 1));
   }
 
   space(item: Item) {

@@ -9,7 +9,8 @@ import type { Colony } from "../game/colony";
 import { HAMLET_TIERS } from "../game/evolution";
 import { bagIsEmpty, bagToString, ITEM_LIST, ITEMS } from "../game/items";
 import { LEADER_ROLES, leaderLevel, LEADERS } from "../game/leaders";
-import { ARMORS, craftName, GEAR_LIST, type GearId, gearInfo, WEAPONS } from "../game/gear";
+import { ARMOR_LIST, ARMORS, type ArmorId, BAG_LIST, type BagId, BAGS, craftName, type Enchant, ENCHANTS, GEAR_LIST, type GearId, gearInfo, TRINKET_LIST, type TrinketId, TRINKETS, WARD, WEAPON_LIST, type WeaponId, WEAPONS } from "../game/gear";
+import { LORE, LORE_LIST } from "../game/lore";
 import { BRANCHES, levelOf, levelProgress, MAX_LEVEL, OCCUPATIONS, occupationName, PERK_LIST, PERKS, type PerkId, SKILL_LIST, SKILLS } from "../game/skills";
 import { TECH_LIST, TECHS, type TechId, TIERS } from "../game/tech";
 import { TRAITS, TRUST_TO_RECRUIT } from "../game/traits";
@@ -393,7 +394,8 @@ export class UIScene extends Phaser.Scene {
     const sleep = this.button("Dormir", () => this.game.events.emit("hero:sleep"), 12, rx + eat.width + 6, 50);
     const cancel = this.button("Annuler ses ordres", () => this.game.events.emit("hero:cancel"), 12, sleep.x + sleep.width + 6, 50);
     const talents = this.button("Talents", () => this.openTalents(), 12, rx, 84);
-    items.push(occ, eat, sleep, cancel, talents);
+    const gearBtn = this.button("Équipement & savoirs", () => this.openGear(), 12, talents.x + talents.width + 6, 84);
+    items.push(occ, eat, sleep, cancel, talents, gearBtn);
     items.push(this.text(rx, 124, "Compétences", 11, COL.muted));
     const skills = SKILL_LIST.map((sk, i) => {
       const y = 144 + i * 26;
@@ -634,13 +636,13 @@ export class UIScene extends Phaser.Scene {
     items.push(this.text(14, 38, `${forge ? "Forge ✓" : "Forge : à construire (atelier du Forgeron)"} · forgerons au travail : ${smiths} · commandes : ${queue || "aucune"}`, 11, forge ? COL.muted : "#f08a7a").setWordWrapWidth(w - 28));
     // Équipement : le village le distribue tout seul (gardes et combattants d'abord)
     const team = c.villagers.filter((v) => v.recruited);
-    const worn = (g: GearId) => team.filter((v) => v.weapon === g || v.armor === g).length;
+    const worn = (g: GearId) => team.filter((v) => v.weapon === g || v.armor === g || v.bag === g || v.trinket === g).length;
     items.push(this.text(14, 58, "Équipement — sans arme, on fuit les bêtes. ⚒ = à la forge, sinon fabriqué tout de suite", 10, COL.muted));
     GEAR_LIST.forEach((g, i) => {
       const x = 14 + (i % 2) * 272;
       const y = 74 + Math.floor(i / 2) * rowH;
       const d = gearInfo(g);
-      const stat = "dmg" in d ? `${d.dmg} dég.${d.range > 1 ? ` · portée ${d.range}` : ""}` : `−${Math.round(d.armor * 100)} %`;
+      const stat = "dmg" in d ? `${d.dmg} dég.${d.range > 1 ? ` · portée ${d.range}` : ""}` : "slots" in d || "mods" in d ? d.desc : `−${Math.round(d.armor * 100)} %`;
       items.push(this.text(x, y + 3, `${d.forge ? "⚒ " : ""}${d.name} ${worn(g)}+${c.armory[g]}`, 11));
       items.push(this.text(x + 150, y + 4, `${stat} · ${bagToString(d.cost)}`, 9, c.canAfford(d.cost) ? "#a8e39a" : "#f08a7a"));
       items.push(this.button("+", () => {
@@ -667,6 +669,88 @@ export class UIScene extends Phaser.Scene {
     }, 13, w - 36, 8));
     this.toolsBox = this.add.container(0, 0, items).setDepth(67).setSize(w, h);
     this.fit(this.toolsBox);
+  }
+
+  // ---------- Équipement d'un villageois ----------
+
+  private gearBox: Box | null = null;
+
+  /** Équipement du personnage choisi : changer à la main (verrouille), enchanter, et ses savoir-faire. */
+  openGear() {
+    this.gearBox?.destroy();
+    const c = this.colony;
+    const v = this.gs.sel;
+    const w = 600;
+    const h = 360;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, `Équipement de ${v.name}`, 16).setFontStyle("bold")];
+    items.push(this.text(14, 36, v.gearLock ? "Choisi à la main (la répartition automatique ne le touche plus)" : "Réparti automatiquement par le village", 10, COL.muted));
+    const slots: { label: string; part: "weapon" | "armor" | "bag" | "trinket"; list: string[]; name: (id: string) => string; extra: string }[] = [
+      { label: "Arme", part: "weapon", list: WEAPON_LIST, name: (id) => WEAPONS[id as WeaponId].name, extra: v.weapon ? ` · usure ${Math.round(v.weaponWear)} %${v.enchant ? ` · ✦ ${ENCHANTS[v.enchant].name}` : ""}` : "" },
+      { label: "Armure", part: "armor", list: ARMOR_LIST, name: (id) => ARMORS[id as ArmorId].name, extra: v.armor ? ` · usure ${Math.round(v.armorWear)} %${v.ward ? " · ✦ Garde runique" : ""}` : "" },
+      { label: "Sac", part: "bag", list: BAG_LIST, name: (id) => BAGS[id as BagId].name, extra: v.bag ? ` · ${BAGS[v.bag].desc}` : "" },
+      { label: "Bijou", part: "trinket", list: TRINKET_LIST, name: (id) => TRINKETS[id as TrinketId].name, extra: v.trinket ? ` · ${TRINKETS[v.trinket].desc}` : "" },
+    ];
+    slots.forEach((sl, i) => {
+      const y = 58 + i * 30;
+      const cur = v[sl.part] as string | null;
+      items.push(this.text(14, y + 4, `${sl.label} : ${cur ? sl.name(cur) : "—"}${sl.extra}`, 12).setWordWrapWidth(440));
+      items.push(this.button("Changer ▸", () => {
+        // Rendre la pièce actuelle et prendre la suivante disponible (ou rien)
+        const options = [...sl.list.filter((id) => c.armory[id as GearId] > 0 && id !== cur), null];
+        if (cur) c.armory[cur as GearId]++;
+        const next = options[0] ?? null;
+        if (next) c.armory[next as GearId]--;
+        (v as unknown as Record<string, string | null>)[sl.part] = next;
+        if (sl.part === "weapon") { v.enchant = null; v.weaponWear = 100; }
+        if (sl.part === "armor") { v.ward = false; v.armorWear = 100; }
+        v.gearLock = true;
+        v.applyPerks();
+        this.openGear();
+      }, 11, w - 110, y));
+    });
+    const auto = this.button("Répartition automatique", () => {
+      v.gearLock = false;
+      c.distributeGear();
+      this.openGear();
+    }, 11, 14, 182);
+    items.push(auto);
+    // Enchantement : un mage au village et une Tour arcanique
+    const canEnchant = c.villagers.some((x) => x.recruited && x.cls === "mage") && c.buildings.some((b) => b.type === "arcane" && b.built && b.owner === undefined);
+    const ey = 216;
+    items.push(this.text(14, ey, canEnchant ? "Enchanter (un mage, à la Tour arcanique) :" : "Enchantement : il faut un mage et une Tour arcanique", 11, canEnchant ? COL.text : COL.muted));
+    let ex = 14;
+    for (const e of Object.keys(ENCHANTS) as Enchant[]) {
+      const b = this.button(`${ENCHANTS[e].name} (${bagToString(ENCHANTS[e].cost)})`, () => {
+        if (!canEnchant || !v.weapon) return this.toast(v.weapon ? "Il faut un mage et une Tour arcanique" : "Pas d'arme à enchanter");
+        if (!c.spend(ENCHANTS[e].cost)) return this.toast(`Il manque ${bagToString(c.missingAll(ENCHANTS[e].cost))}`);
+        v.enchant = e;
+        this.toast(`Arme de ${v.name} enchantée : ${ENCHANTS[e].name} (${ENCHANTS[e].desc})`);
+        this.openGear();
+      }, 11, ex, ey + 18);
+      b.setAlpha(canEnchant && v.weapon ? 1 : 0.45);
+      items.push(b);
+      ex += b.width + 6;
+    }
+    const wb = this.button(`${WARD.name} (${bagToString(WARD.cost)})`, () => {
+      if (!canEnchant || !v.armor) return this.toast(v.armor ? "Il faut un mage et une Tour arcanique" : "Pas d'armure à enchanter");
+      if (!c.spend(WARD.cost)) return this.toast(`Il manque ${bagToString(c.missingAll(WARD.cost))}`);
+      v.ward = true;
+      this.toast(`Armure de ${v.name} : ${WARD.name} (${WARD.desc})`);
+      this.openGear();
+    }, 11, 14, ey + 46);
+    wb.setAlpha(canEnchant && v.armor ? 1 : 0.45);
+    items.push(wb);
+    // Savoir-faire du personnage
+    const known = LORE_LIST.filter((id) => LORE[id].test(v));
+    items.push(this.text(14, 294, `Savoirs : ${known.length ? known.map((id) => LORE[id].name).join(", ") : "aucun pour l'instant"}`, 11).setWordWrapWidth(w - 28));
+    const next = LORE_LIST.filter((id) => !LORE[id].test(v)).slice(0, 3);
+    if (next.length) items.push(this.text(14, 318, `À apprendre : ${next.map((id) => `${LORE[id].name} (${LORE[id].how})`).join(" · ")}`, 10, COL.muted).setWordWrapWidth(w - 28));
+    items.push(this.button("✕", () => {
+      this.gearBox?.destroy();
+      this.gearBox = null;
+    }, 13, w - 36, 8));
+    this.gearBox = this.add.container(0, 0, items).setDepth(68).setSize(w, h);
+    this.fit(this.gearBox);
   }
 
   // ---------- Conseil (leaders) ----------
@@ -848,6 +932,8 @@ export class UIScene extends Phaser.Scene {
       }, 12));
       if (bp.movable) btns.push(act("Déplacer", "bld:move"));
       if (canAddFloor(b)) btns.push(act(`+ Étage (${bagToString(floorCost(b))})`, "bld:floor"));
+      const up = this.colony.upgradeInfo(b);
+      if (up) btns.push(act(`Améliorer → ${BLUEPRINTS[up.target].name} (${bagToString(up.cost)})`, "bld:upgrade"));
       if (b.hp !== undefined && maxHp(b)) {
         info = `${bp.desc} · durabilité ${Math.ceil(b.hp)}/${maxHp(b)}`;
         if (b.hp < maxHp(b)) btns.push(act(`Réparer (${bagToString(repairCost(b))})`, "bld:repair"));
@@ -908,16 +994,23 @@ export class UIScene extends Phaser.Scene {
 
   // ---------- Inconnus ----------
 
+  private npcNeeds!: Text;
+  private npcMark!: Rect;
+  private npcHint!: Text;
+
   private createNpcPanel() {
-    const w = 330;
+    const w = 540;
     const h = 236;
     const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.97)];
     this.npcName = this.text(14, 10, "", 16).setFontStyle("bold");
     this.npcSub = this.text(14, 32, "", 11, COL.muted);
-    this.npcTraits = this.text(14, 54, "", 12).setLineSpacing(5).setWordWrapWidth(w - 28);
+    this.npcTraits = this.text(14, 54, "", 12).setLineSpacing(5).setWordWrapWidth(300);
+    this.npcNeeds = this.text(330, 34, "", 11).setLineSpacing(4).setWordWrapWidth(w - 344);
     const trustBg = this.add.rectangle(84, 146, 180, 8, 0x000000, 0.6).setOrigin(0);
     this.npcTrustFill = this.add.rectangle(84, 146, 0, 8, COL.warn).setOrigin(0);
     const mark = this.add.rectangle(84 + 180 * (TRUST_TO_RECRUIT / 100), 143, 2, 14, 0xffffff, 0.8).setOrigin(0.5, 0);
+    this.npcMark = mark;
+    this.npcHint = this.text(14, 212, "", 10, COL.muted);
     this.npcTrustText = this.text(272, 140, "", 12);
     const doIt = (what: "chat" | "gift" | "recruit") => {
       if (this.npcId !== null) this.game.events.emit("npc:do", this.npcId, what);
@@ -941,7 +1034,7 @@ export class UIScene extends Phaser.Scene {
     this.npcGift = gift;
     items.push(
       this.npcName, this.npcSub, this.npcTraits, this.text(14, 142, "Confiance", 11, COL.muted), trustBg, this.npcTrustFill, mark, this.npcTrustText,
-      chat, gift, this.npcRecruit, this.npcFight, this.text(14, 212, `1 discussion par jour · Cadeau = 3 nourriture · Recruter dès ${TRUST_TO_RECRUIT} %`, 10, COL.muted),
+      chat, gift, this.npcRecruit, this.npcFight, this.npcHint, this.npcNeeds,
       this.closeBtn(w, () => this.npcPanel),
     );
     this.npcPanel = this.modal(items, w, h, 62);
@@ -1227,8 +1320,14 @@ export class UIScene extends Phaser.Scene {
       const npc = c.villagerById(this.npcId);
       if (!npc || npc.recruited) this.npcPanel.setVisible(false);
       else {
-        this.npcTrustFill.setSize(180 * (npc.trust / 100), 8).setFillStyle(npc.trust >= TRUST_TO_RECRUIT ? COL.good : COL.warn);
-        this.npcTrustText.setText(`${npc.trust} %`);
+        const need = c.recruitThreshold(npc);
+        this.npcTrustFill.setSize(180 * (npc.trust / 100), 8).setFillStyle(npc.trust >= need ? COL.good : COL.warn);
+        this.npcTrustText.setText(`${npc.trust} % / ${need} %`);
+        this.npcMark.setX(84 + 180 * (need / 100));
+        const needs = c.needsOf(npc);
+        const sat = Math.round(c.satisfaction(npc) * 100);
+        this.npcNeeds.setText([`Ses besoins (${sat} % satisfaits)`, ...needs.map((n) => `${n.ok ? "✓" : "✗"} ${n.label}`)].join("\n"));
+        this.npcHint.setText(`1 discussion par jour · Cadeau = 3 nourriture · Plus ses besoins sont remplis, plus il se laisse convaincre (recrutement dès ${need} %)`).setWordWrapWidth(510);
         const hostile = c.isHostile(npc);
         this.npcRecruit.setAlpha(npc.canRecruit && !hostile && c.teamSize() < c.teamCap() ? 1 : 0.45);
         this.npcChat.setAlpha(hostile ? 0.45 : 1);
@@ -1236,7 +1335,7 @@ export class UIScene extends Phaser.Scene {
       }
     }
     // Une fenêtre est ouverte : les messages passent en bas pour ne pas cacher son titre
-    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox;
+    const modalOpen = this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox;
     this.toastText.setY(modalOpen ? this.view().H - 30 : this.placeBar.visible ? 92 : 44);
 
     this.drawNight();

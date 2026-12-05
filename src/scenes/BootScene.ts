@@ -203,6 +203,15 @@ export class BootScene extends Phaser.Scene {
     this.pixelArt("troll", [
       "....oooooo......", "...oGGGGGGo.....", "..oGGRGGRGGo....", "..oGGGGGGGGo....", "..oGGoWWoGGo....", ".ooGGGGGGGGoo...", "oGGGGGGGGGGGGo..", "oGGoGGGGGGoGGo..", "oGo.oGGGGo.oGo..", "oBo.oGGGGo.oBo..", "....oGGGGo......", "...oGGooGGo.....", "...oGGo.oGGo....", "...oGo...oGo....", "..oBBo...oBBo...", "................"
     ], { o: "#1e2a1a", G: "#6b8a4a", R: "#e8d040", W: "#f0f0e0", B: "#4a3a2a" });
+    this.pixelArt("site-ruin", [
+      "................", "..oo.......oo...", ".oSSo.....oSSo..", ".oSso.....oSso..", ".oSSo.ooo.oSSo..", ".oSso.oSo.oSso..", ".oSSo.oso.oSSo..", ".oSso.oSo.oSso..", ".oSSooSSSooSSo..", ".oSSSSSSSSSSSo..", "..ooooooooooo...", ".gg.......gg.g..", "................", "................", "................", "................"
+    ], { o: "#3e2d3c", S: "#b9b0a0", s: "#8a8070", g: "#5a8a3a" });
+    this.pixelArt("site-shrine", [
+      "................", "......oo........", ".....oYYo.......", "....oYWWYo......", ".....oYYo.......", "..oooooooooo....", "..oSSSSSSSSo....", "...oSsSSsSo.....", "...oSSSSSSo.....", "...oSsSSsSo.....", "..oSSSSSSSSo....", "..oooooooooo....", "................", "................", "................", "................"
+    ], { o: "#3e2d3c", S: "#d8d0c0", s: "#a09888", Y: "#7fe8ff", W: "#ffffff" });
+    this.pixelArt("site-stones", [
+      "................", "................", "..oo..oo..oo....", ".oSSooSSooSSo...", ".oSsooSsooSso...", ".oSSo.oo.oSSo...", ".oSso....oSso...", "..oo..MM..oo....", "......MM........", "..oo......oo....", ".oSSo....oSSo...", ".oSso....oSso...", "..oo..oo..oo....", ".....oSSo.......", "......oo........", "................"
+    ], { o: "#3e2d3c", S: "#9aa0a8", s: "#6a7078", M: "#c9a2ff" });
     this.pixelArt("wolf", [
       "................",
       "................",

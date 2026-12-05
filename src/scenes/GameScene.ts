@@ -3,7 +3,7 @@ import { DPR, MAP_H, MAP_SIZES, MAP_W, type MapSize, setMapSize, TILE } from "..
 import { BLUEPRINTS, type Building, type BuildingType, buildingTexture, floorCost, type FurnitureId, remaining } from "../game/buildings";
 import { CLASSES, type ClassId } from "../game/classes";
 import { type JobId, JOBS } from "../game/jobs";
-import { Colony, type ColonySave, type NewGameOptions } from "../game/colony";
+import { Colony, type ColonySave, type NewGameOptions, SITE_NAMES } from "../game/colony";
 import { type Den, HAMLET_TIERS } from "../game/evolution";
 import { bagToString } from "../game/items";
 import { adjacentTo, findPath, type Point } from "../game/pathfinding";
@@ -70,6 +70,7 @@ export class GameScene extends Phaser.Scene {
   private newOpts: NewGameOptions | null = null;
   /** Brouillard : une texture d'1 pixel par case, étirée sur la carte (redessinée par chunks). */
   private fogTex!: Phaser.Textures.CanvasTexture;
+  private siteSprites = new Map<number, Phaser.GameObjects.Image>();
   private fogImg!: Phaser.GameObjects.Image;
   private newSeed = 0;
   private denSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -199,6 +200,7 @@ export class GameScene extends Phaser.Scene {
     this.viewZ = z;
     const top = z === 0;
     this.fogImg?.setVisible(top);
+    for (const img of this.siteSprites.values()) img.setVisible(top);
     this.layer.setVisible(top);
     this.relief.setVisible(top);
     for (const r of this.rampSprites) r.setVisible(top);
@@ -244,6 +246,7 @@ export class GameScene extends Phaser.Scene {
     this.labels.clear();
     this.trustBars.clear();
     this.denSprites.clear();
+    this.siteSprites.clear();
     this.rampSprites = [];
     this.underObj.clear();
     this.entranceSprites = [];
@@ -265,6 +268,12 @@ export class GameScene extends Phaser.Scene {
     this.ring = this.add.ellipse(0, 0, 24, 9, 0xffe066, 0.55).setDepth(1);
     for (const v of this.colony.villagers) this.addVillager(v);
     for (const w of this.colony.wolves) w.attach(this);
+    // Lieux à explorer
+    for (const st of this.colony.sites) {
+      const img = this.add.image(st.x * TILE, (st.y + 1) * TILE, `site-${st.kind}`).setOrigin(0, 1).setDepth(st.y + 0.9);
+      if (st.kind === "ruin" && st.looted) img.setAlpha(0.6);
+      this.siteSprites.set(st.id, img);
+    }
     if (this.textures.exists("fog")) this.textures.remove("fog");
     this.fogTex = this.textures.createCanvas("fog", MAP_W, MAP_H)!;
     this.fogImg = this.add.image(0, 0, "fog").setOrigin(0).setScale(TILE).setDepth(99);
@@ -425,6 +434,7 @@ export class GameScene extends Phaser.Scene {
 
   private addVillager(v: Villager) {
     v.attach(this);
+    if (v.name === "Gobelin") v.sprite?.setTint(0x9be070); // peau verte
     const label = this.add
       .text(0, 0, v.name, { fontFamily: "system-ui, sans-serif", fontSize: "10px", color: "#ffffff", stroke: "#000000", strokeThickness: 3, resolution: DPR })
       .setOrigin(0.5, 1)
@@ -690,6 +700,12 @@ export class GameScene extends Phaser.Scene {
         const msg = this.colony.startFloor(b);
         this.game.events.emit("toast", msg);
         if (b.upgrading) this.selection.forEach((v) => v.enqueue({ kind: "build", site: b.id }));
+      }],
+      ["bld:upgrade", (id: number) => {
+        const b = this.colony.building(id);
+        if (!b) return;
+        this.game.events.emit("toast", this.colony.upgradeBuilding(b));
+        if (!b.built) this.selection.forEach((v) => v.enqueue({ kind: "build", site: b.id }));
       }],
       ["tech:start", (id: TechId) => this.game.events.emit("toast", this.colony.startResearch(id))],
       ["build:confirm", () => this.confirmPlacing()],
@@ -977,6 +993,11 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    const site = c.siteAt(tile);
+    if (site && c.fog.isExplored(tile)) {
+      this.selection.forEach((v, i) => i === 0 && v.enqueue({ kind: "visit", site: site.id }));
+      return this.game.events.emit("toast", `${sel.name} va explorer : ${SITE_NAMES[site.kind]}`);
+    }
     const den = c.denAt(tile);
     if (den && den.seen) {
       this.selection.forEach((v) => v.enqueue({ kind: "raid", den: den.id }));
@@ -1125,6 +1146,7 @@ export class GameScene extends Phaser.Scene {
       if (this.sel.sprite) this.cameras.main.startFollow(this.sel.sprite, true, 0.1, 0.1);
     }
     const fog = this.colony.fog;
+    for (const st of this.colony.sites) if (st.kind === "ruin" && st.looted) this.siteSprites.get(st.id)?.setAlpha(0.6);
     // Dernière version connue : un hameau qui grandit hors de vue n'apparaît qu'une fois revu
     if (this.viewZ === 0) {
       for (const [id, s] of this.bSprites) {

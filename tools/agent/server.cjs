@@ -76,12 +76,14 @@ const HELP = {
       explored: `${Math.round((c.fog.explored.reduce((n, x) => n + x, 0) / c.fog.explored.length) * 100)} %`,
       leaders: Object.fromEntries(Object.entries(c.council.leaders).map(([r, id]) => [r, c.villagers.find((v) => v.id === id)?.name])),
       armory: Object.fromEntries(Object.entries(c.armory).filter(([, n]) => n > 0)),
-      team: c.villagers.filter((v) => v.recruited).map((v) => ({ id: v.id, name: v.name, spec: [v.specLabel(v.mainKind), v.specLabel(v.mainKind === 'class' ? 'job' : 'class')].filter(Boolean).join(' + ') + (v.affinity ? ' (affinité)' : ''), occ: v.occupation, status: v.status, tile: v.tile, z: v.z, hp: `${Math.round(v.health)}/${v.maxHealth}`, hunger: Math.round(v.hunger), energy: Math.round(v.energy), orders: v.orderCount, gear: [v.weapon, v.armor].filter(Boolean).join('+') || 'aucun', inv: v.inv.slots.filter(Boolean).map((s) => `${s.item}:${s.n}`).join(' '), points: { general: v.skillPoints, main: v.specPoints(v.mainKind), sub: v.specPoints(v.mainKind === 'class' ? 'job' : 'class') }, dead: v.dead })),
-      strangers: c.villagers.filter((v) => !v.recruited).map((v) => ({ id: v.id, name: v.name, spec: v.specLabel(v.mainKind), trust: v.trust, hamlet: c.hamlet(v.hamletId)?.name ?? null, hostile: c.isHostile(v), raider: v.raider, tile: v.tile })),
+      team: c.villagers.filter((v) => v.recruited).map((v) => ({ id: v.id, name: v.name, spec: [v.specLabel(v.mainKind), v.specLabel(v.mainKind === 'class' ? 'job' : 'class')].filter(Boolean).join(' + ') + (v.affinity ? ' (affinité)' : ''), occ: v.occupation, status: v.status, tile: v.tile, z: v.z, hp: `${Math.round(v.health)}/${v.maxHealth}`, hunger: Math.round(v.hunger), energy: Math.round(v.energy), orders: v.orderCount, gear: [v.weapon && `${v.weapon}(${Math.round(v.weaponWear)}%${v.enchant ? ',' + v.enchant : ''})`, v.armor && `${v.armor}(${Math.round(v.armorWear)}%)`, v.bag, v.trinket].filter(Boolean).join(' + ') || 'aucun', inv: v.inv.slots.filter(Boolean).map((s) => `${s.item}:${s.n}`).join(' '), points: { general: v.skillPoints, main: v.specPoints(v.mainKind), sub: v.specPoints(v.mainKind === 'class' ? 'job' : 'class') }, dead: v.dead })),
+      strangers: c.villagers.filter((v) => !v.recruited).map((v) => ({ id: v.id, name: v.name, spec: v.specLabel(v.mainKind), trust: v.trust, hamlet: c.hamlet(v.hamletId)?.name ?? null, hostile: c.isHostile(v), raider: v.raider, tile: v.tile, recruitAt: c.recruitThreshold(v), needs: c.needsOf(v).map((n) => `${n.ok ? '✓' : '✗'} ${n.label}`) })),
       buildings: c.buildings.filter((b) => b.owner === undefined).map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, built: b.built, ...(b.upgrading ? { upgrading: true } : {}), ...(b.floors > 1 ? { floors: b.floors } : {}), ...(b.hp !== undefined ? { hp: b.hp } : {}) })),
       factions: c.hamlets.map((h) => ({ id: h.id, name: h.name, rel: h.rel, pop: h.pop, at: { x: h.x, y: h.y }, memory: (h.memory || []).slice(0, 3).map((m) => `j${m.day + 1} ${m.text} (${m.delta})`) })),
       beasts: c.wolves.filter((w) => !w.dead).map((w) => ({ id: w.id, kind: w.kind, tile: w.tile, z: w.z })),
       dens: c.dens.map((d) => ({ id: d.id, x: d.x, y: d.y, level: d.level })),
+      sites: c.sites.filter((x) => c.fog.isExplored(x)).map((x) => ({ id: x.id, kind: x.kind, x: x.x, y: x.y, looted: !!x.looted })),
+      moon: c.clock.moon, lore: ['skinning', 'fangs', 'sap', 'gems', 'mana', 'herbs'].filter((id) => c.knows(id)),
       threats: { wolves: c.wolves.filter((w) => w.kind === 'wolf').length, spiders: c.wolves.filter((w) => w.kind === 'spider').length, deer: c.wolves.filter((w) => w.kind === 'deer').length, dens: c.dens.length, nextRaidDay: c.nextRaidDay + 1 },
       messages: msgs.slice(-25),
     };
@@ -159,6 +161,8 @@ const HELP = {
       case 'raid': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.enqueue({ kind: 'raid', den: +b.den }); return res(true); }
       case 'eat': case 'sleep': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.interrupt({ kind: b.action }); return res(true); }
       case 'clear': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); v.clear(); return res(true); }
+      case 'visit': { const v = V(b.id); if (!v) return res(false, 'id inconnu'); if (!c.sites.some((x) => x.id === +b.site)) return res(false, 'lieu inconnu'); v.enqueue({ kind: 'visit', site: +b.site }); return res(true); }
+      case 'upgrade_building': { const s = c.building(+b.site); if (!s) return res(false, 'bâtiment inconnu'); const m = c.upgradeBuilding(s); if (!s.built) c.villagers.filter((v) => v.recruited && v.occupation === 'build')[0]?.enqueue({ kind: 'build', site: s.id }); return res(true, m); }
       case 'leader': { if (!['steward', 'sage', 'captain', 'artisan'].includes(b.role)) return res(false, 'rôle inconnu'); if (b.id !== null && !V(b.id)) return res(false, 'id inconnu'); c.council.appoint(b.role, b.id === null ? null : +b.id); return res(true, `leaders : ${JSON.stringify(c.council.leaders)}`); }
       case 'research': return res(true, c.startResearch(b.tech));
       case 'upgrade': return res(true, c.upgradeTier());

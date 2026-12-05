@@ -1,8 +1,8 @@
 import Phaser from "phaser";
 import { MAP_H, MAP_W, type MapSize } from "../config";
-import { BLUEPRINTS, bedsOf, type Building, type BuildingType, canAddFloor, countFurniture, floorCost, floorsOf, FURNITURE, type FurnitureId, furnitureOf, isHouse, remaining } from "./buildings";
+import { BLUEPRINTS, UPGRADES, bedsOf, type Building, type BuildingType, canAddFloor, comfortOf, countFurniture, floorCost, floorsOf, FURNITURE, type FurnitureId, furnitureOf, isHouse, remaining } from "./buildings";
 import { GameClock } from "./clock";
-import { type Bag, bagIsEmpty, bagToString, type Caps, ITEM_LIST, Stock } from "./items";
+import { type Bag, bagIsEmpty, bagToString, type Caps, type Item, ITEM_LIST, Stock } from "./items";
 import { findPath, type Point } from "./pathfinding";
 import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
 import { type Beast, Wolf } from "./Wolf";
@@ -11,14 +11,14 @@ import type { ClassId } from "./classes";
 import { type Den, Evolution, type Hamlet } from "./evolution";
 import { type TechId, TECHS, TIERS } from "./tech";
 import { BANDITS, FACTION_EVENTS, RELATION, relationLabel } from "./factions";
-import { JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST } from "./jobs";
+import { CLASS_GEAR, JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST, TOOLS } from "./jobs";
 import { Council, type LeaderRole } from "./leaders";
 import { Fog } from "./fog";
 import { LORE, type LoreId } from "./lore";
-import { ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
+import { BAGS, type BagId, type TrinketId, TRINKETS, ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
 import { CLASS_LIST, CLASSES } from "./classes";
 const CLASSES_NAME: Record<string, string> = Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, v.name]));
-import { NAMES, rollTraits, TRAITS, TRUST_TO_RECRUIT } from "./traits";
+import { NAMES, rollTraits, TRAITS } from "./traits";
 import { key, World, type WorldObject } from "./world";
 
 const BUSH_REGROW_DAYS = 2;
@@ -48,10 +48,24 @@ export interface ColonySave {
   armory?: Partial<Record<GearId, number>>;
   leaders?: Partial<Record<LeaderRole, number>>;
   explored?: string;
+  sites?: Site[];
+  blessUntil?: number;
   mapW?: number;
   mapH?: number;
   beasts?: { id: number; kind: Beast; x: number; y: number; z: number; hp: number }[];
 }
+
+/** Lieux mi-fantastiques à explorer : ruines (butin), autels (bénédiction), cercles de pierres (pleine lune). */
+export interface Site {
+  id: number;
+  x: number;
+  y: number;
+  kind: "ruin" | "shrine" | "stones";
+  looted?: boolean;
+  lastUse?: number;
+  seen?: boolean;
+}
+export const SITE_NAMES: Record<Site["kind"], string> = { ruin: "Ruines anciennes", shrine: "Autel oublié", stones: "Cercle de pierres" };
 
 export interface NewGameOptions {
   evolution: number;
@@ -108,6 +122,10 @@ export class Colony extends Phaser.Events.EventEmitter {
   armory: Record<GearId, number> = emptyArmory();
   /** Leaders nommés à l'hôtel de ville. */
   council = new Council(this);
+  /** Lieux à explorer. */
+  sites: Site[] = [];
+  /** Bénédiction de l'autel : XP ×1,5 jusqu'à cette minute de jeu. */
+  blessUntil = 0;
   /** Brouillard de guerre (surface). */
   fog = new Fog(this);
   /** Jour du prochain raid de pillards. */
@@ -166,6 +184,10 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.craftQueue = save.craftQueue ?? [];
       Object.assign(this.armory, save.armory ?? {});
       this.council.leaders = { ...(save.leaders ?? {}) };
+      this.blessUntil = save.blessUntil ?? 0;
+      if (save.sites) this.sites = save.sites;
+      else this.placeSites();
+      for (const st of this.sites) this.world.setBlocked(st.x, st.y, 1, 1, true);
       if (save.explored) this.fog.load(save.explored);
       else this.fog.reveal(this.world.spawn.x, this.world.spawn.y, 30); // anciennes parties : presque tout est connu
       // Parties d'avant la « mémoire » du brouillard : ce qui est dans la zone connue est considéré comme déjà vu
@@ -208,6 +230,8 @@ export class Colony extends Phaser.Events.EventEmitter {
     hero.occupation = "wait"; // le héros attend tes ordres ; les recrues travaillent seules
     this.villagers.push(hero);
     this.fog.reveal(s.x, s.y, 10); // on ne connaît que les environs du camp
+    this.placeSites();
+    for (const st of this.sites) this.world.setBlocked(st.x, st.y, 1, 1, true);
     this.spawnStranger(); // un premier inconnu dès le début, pas trop loin
     this.nextStrangerDay = 3;
   }
@@ -343,11 +367,17 @@ export class Colony extends Phaser.Events.EventEmitter {
    */
   distributeGear() {
     const team = this.villagers.filter((v) => v.recruited);
+    const locked = (v: Villager) => v.gearLock;
     for (const v of team) {
+      if (locked(v)) continue; // équipement choisi à la main : on n'y touche pas
       if (v.weapon) this.armory[v.weapon]++;
       if (v.armor) this.armory[v.armor]++;
+      if (v.bag) this.armory[v.bag]++;
+      if (v.trinket) this.armory[v.trinket]++;
       v.weapon = null;
       v.armor = null;
+      v.bag = null;
+      v.trinket = null;
     }
     const fighter = (v: Villager) => v.hasClass && v.cls !== "mage" && v.cls !== "cleric";
     const prio = (v: Villager) => (v.occupation === "guard" ? 0 : fighter(v) && v.mainKind === "class" ? 1 : fighter(v) ? 1.5 : v.occupation === "hunt" ? 2 : 3);
@@ -361,6 +391,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       return owned[0];
     };
     for (const v of [...team].sort((a, b) => Number(a.dead) - Number(b.dead) || prio(a) - prio(b))) {
+      if (locked(v)) continue;
       const w = pickWeapon(v);
       if (w) {
         this.armory[w]--;
@@ -372,6 +403,28 @@ export class Colony extends Phaser.Events.EventEmitter {
         v.armor = a;
       }
     }
+    // Sacs : d'abord ceux qui récoltent ; la besace de mineur aux mineurs, les provisions aux éclaireurs et chasseurs
+    const carrier = (v: Villager) => (["wood", "stone", "food", "hunt", "explore", "free"].includes(v.occupation) ? 0 : 1);
+    const fit = (v: Villager, b: BagId) => (b === "minerbag" ? (v.occupation === "stone" ? 3 : -1) : b === "provisions" ? (["explore", "hunt", "guard"].includes(v.occupation) ? 2 : 0) : 0) + BAGS[b].slots;
+    for (const v of [...team].filter((x) => !locked(x)).sort((a, b) => carrier(a) - carrier(b))) {
+      const owned = (Object.keys(BAGS) as BagId[]).filter((b) => this.armory[b] > 0);
+      const best = owned.sort((a, b) => fit(v, b) - fit(v, a))[0];
+      if (best) {
+        this.armory[best]--;
+        v.bag = best;
+      }
+    }
+    // Bijoux : amulette aux combattants, anneau aux gardes, charme aux travailleurs
+    const want = (v: Villager, t: TrinketId) => (t === "fangamulet" ? (fighter(v) ? 3 : 0) : t === "gemring" ? (v.occupation === "guard" ? 3 : 1) : !fighter(v) ? 2 : 0);
+    for (const v of [...team].filter((x) => !locked(x)).sort((a, b) => prio(a) - prio(b))) {
+      const owned = (Object.keys(TRINKETS) as TrinketId[]).filter((t) => this.armory[t] > 0);
+      const best = owned.sort((a, b) => want(v, b) - want(v, a))[0];
+      if (best) {
+        this.armory[best]--;
+        v.trinket = best;
+      }
+    }
+    for (const v of team) v.applyPerks();
   }
 
   /** Un habitant pour un hameau (on peut aussi le rencontrer et le recruter). */
@@ -496,6 +549,110 @@ export class Colony extends Phaser.Events.EventEmitter {
   reachableFromCamp(p: Point) {
     const w = this.world;
     return findPath(w.spawn, (q) => Math.abs(q.x - p.x) + Math.abs(q.y - p.y) <= 1, (q) => w.isWalkable(q), w.canStep) !== null;
+  }
+
+  /** Coût réel d'une amélioration sur place : le nouveau coût moins ce que l'ancien bâtiment apporte. */
+  upgradeInfo(b: Building) {
+    const target = UPGRADES[b.type];
+    if (!target || !b.built || b.upgrading || b.owner !== undefined || b.upgradeFrom) return null;
+    const from = BLUEPRINTS[b.type].cost;
+    const to = BLUEPRINTS[target].cost;
+    const credit: Bag = {};
+    const cost: Bag = {};
+    for (const i of ITEM_LIST) {
+      const c = Math.min(from[i] ?? 0, to[i] ?? 0);
+      if (c) credit[i] = c;
+      if ((to[i] ?? 0) - c > 0) cost[i] = (to[i] ?? 0) - c;
+    }
+    return { target, credit, cost };
+  }
+
+  /** Améliorer sur place (ex. palissade → mur de pierre) : le bâtiment redevient un chantier du nouveau type. */
+  upgradeBuilding(b: Building): string {
+    const info = this.upgradeInfo(b);
+    if (!info) return "Pas d'amélioration possible";
+    const can = this.canBuild(info.target);
+    if (!can.ok) return `${BLUEPRINTS[info.target].name} : ${can.reason}`;
+    if (!this.canAfford(info.cost)) return `Il manque ${bagToString(this.missingAll(info.cost))}`;
+    if (BLUEPRINTS[b.type].storage) {
+      // Un entrepôt en travaux ne stocke plus : il faut que le reste tienne ailleurs
+      b.built = false;
+      const over = this.stock.overflowing();
+      b.built = true;
+      if (over) return "Vide d'abord un peu le stock : cet entrepôt est plein";
+    }
+    b.upgradeFrom = b.type;
+    b.upgradeCredit = info.credit;
+    b.type = info.target;
+    b.built = false;
+    b.delivered = { ...info.credit };
+    b.sleepers = [];
+    b.occupant = null;
+    const bp = BLUEPRINTS[b.type];
+    if (bp.hp) b.hp = bp.hp;
+    this.emit("building:changed", b);
+    return `Amélioration lancée : ${BLUEPRINTS[b.upgradeFrom].name} → ${bp.name} (reste ${bagToString(info.cost)})`;
+  }
+
+  /** Place les lieux à explorer sur la carte (loin du camp, accessibles). */
+  placeSites() {
+    const w = this.world;
+    const big = w.terrain.length * w.terrain[0].length > 6000;
+    const plan: Site["kind"][] = ["ruin", "ruin", "ruin", "shrine", "shrine", "stones", ...(big ? (["ruin", "ruin", "stones", "shrine"] as Site["kind"][]) : [])];
+    for (const kind of plan) {
+      for (let tries = 0; tries < 200; tries++) {
+        const p = { x: 2 + Math.floor(Math.random() * (w.terrain[0].length - 4)), y: 2 + Math.floor(Math.random() * (w.terrain.length - 4)) };
+        if (w.terrain[p.y][p.x] !== "grass" || !w.isWalkable(p) || w.objectAt(p) || this.buildingAt(p)) continue;
+        if (Math.abs(p.x - w.spawn.x) + Math.abs(p.y - w.spawn.y) < 15) continue;
+        if (this.sites.some((x) => Math.abs(x.x - p.x) + Math.abs(x.y - p.y) < 10) || this.hamlets.some((h) => Math.abs(h.x - p.x) + Math.abs(h.y - p.y) < 8)) continue;
+        if (!this.reachableFromCamp(p)) continue;
+        this.sites.push({ id: this.nextId++, x: p.x, y: p.y, kind });
+        break;
+      }
+    }
+  }
+
+  siteAt(p: Point) {
+    return this.sites.find((x) => x.x === p.x && x.y === p.y);
+  }
+
+  /** Un villageois visite un lieu. */
+  useSite(st: Site, v: Villager) {
+    const name = SITE_NAMES[st.kind];
+    if (st.kind === "ruin") {
+      if (st.looted) return this.toast(`${name} : déjà fouillées`);
+      st.looted = true;
+      const loot: Bag = { gold: 2 + Math.floor(Math.random() * 3) };
+      const pick = Math.floor(Math.random() * 5);
+      if (pick === 0) loot.gem = 2;
+      else if (pick === 1) loot.mana = 2;
+      else if (pick === 2) loot.resin = 3;
+      const left = this.stock.add(loot);
+      for (const [i, n] of Object.entries(left)) if (n) v.inv.add(i as Item, n);
+      let extra = "";
+      if (pick === 3) {
+        this.addGear(Math.random() < 0.5 ? "blade" : "fangamulet");
+        extra = " et une pièce d'équipement ancienne";
+      } else if (pick === 4) {
+        const sk = (["wood", "stone", "food", "build", "combat"] as const)[Math.floor(Math.random() * 5)];
+        v.gainXp(sk, 150);
+        extra = ` et un vieux grimoire (${v.name} progresse)`;
+      }
+      return this.toast(`🏛 ${v.name} fouille les ${name.toLowerCase()} : ${bagToString(loot)}${extra}`);
+    }
+    if (st.kind === "shrine") {
+      if (st.lastUse !== undefined && this.clock.day - st.lastUse < 3) return this.toast(`${name} : sa magie se recharge (encore ${3 - (this.clock.day - st.lastUse)} j)`);
+      st.lastUse = this.clock.day;
+      for (const x of this.villagers) if (x.recruited && !x.dead) x.health = x.maxHealth;
+      this.blessUntil = this.clock.minutes + 24 * 60;
+      return this.toast(`⛩ ${v.name} prie à l'${name.toLowerCase()} : le village est soigné et béni (XP ×1,5 pendant 1 jour)`);
+    }
+    if (!this.clock.fullMoon || !this.clock.isNight()) return this.toast(`${name} : les pierres restent muettes… (une nuit de pleine lune, peut-être)`);
+    if (st.lastUse === this.clock.day) return this.toast(`${name} : sa magie est épuisée pour cette lune`);
+    st.lastUse = this.clock.day;
+    this.stock.add({ mana: 3 });
+    for (const x of this.villagers) if (x.recruited && !x.dead) x.energy = 100;
+    return this.toast(`🌕 Le ${name.toLowerCase()} s'illumine : +3 cristaux de mana, le village est revigoré`);
   }
 
   /** Quelqu'un au village maîtrise-t-il ce savoir-faire ? (débloque aussi les fiches détaillées) */
@@ -645,6 +802,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     for (const h of this.hamlets) if (at(h.x, h.y)) this.alert(`${who(h)} a découvert le hameau ${h.name}`, h);
     for (const cv of this.world.caves) if (at(cv.x, cv.y)) this.alert(`${who(cv)} a découvert une grotte`, cv);
     for (const d of this.dens) if (at(d.x, d.y)) this.alert(`${who(d)} a repéré une tanière de loups !`, d);
+    for (const st of this.sites) if (at(st.x, st.y)) this.alert(`${who(st)} a découvert : ${SITE_NAMES[st.kind]}`, st);
   }
 
   private alert(msg: string, p: Point) {
@@ -682,7 +840,9 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Un groupe de pillards (ou d'un village ennemi) arrive par un bord de la carte. */
   spawnRaid(from?: Hamlet) {
     const enemy = from ?? this.hamlets.find((h) => (h.rel ?? 0) <= RELATION.ENEMY && Math.random() < 0.5);
-    const n = Math.min(6, 2 + Math.floor(this.clock.day / 6));
+    // Sans village ennemi, une fois sur deux ce sont des gobelins : plus nombreux mais plus frêles
+    const goblins = !enemy && Math.random() < 0.5;
+    const n = Math.min(6, 2 + Math.floor(this.clock.day / 6)) + (goblins ? 2 : 0);
     const W = this.world.terrain[0].length;
     const H = this.world.terrain.length;
     const sp = this.world.spawn;
@@ -709,7 +869,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     for (const v of this.villagers) if (v.recruited && v.sleeping && v.weapon) v.wake();
     for (let i = 0; i < n; i++) {
       const p = this.world.nearestWalkable({ x: start.x + (i % 3) - 1, y: start.y + Math.floor(i / 3) });
-      const v = new Villager(this, this.nextId++, p, enemy ? `${enemy.name} (guerrier)` : BANDITS.slice(0, -1));
+      const v = new Villager(this, this.nextId++, p, enemy ? `${enemy.name} (guerrier)` : goblins ? "Gobelin" : BANDITS.slice(0, -1));
       v.recruited = false;
       v.raider = true;
       v.hamletId = enemy?.id ?? null;
@@ -718,25 +878,67 @@ export class Colony extends Phaser.Events.EventEmitter {
       const late = this.clock.day >= 15;
       v.weapon = v.cls === "ranger" ? "shortbow" : late && Math.random() < 0.5 ? "blade" : Math.random() < 0.5 ? "spear" : "club";
       v.armor = late && Math.random() < 0.4 ? "mail" : Math.random() < 0.5 ? "hidearmor" : null;
-      v.health = v.maxHealth * 0.8;
+      v.health = v.maxHealth * (goblins ? 0.45 : 0.8);
+      if (goblins) {
+        v.weapon = Math.random() < 0.3 ? "shortbow" : Math.random() < 0.5 ? "spear" : "club";
+        v.armor = null;
+        v.cls = v.weapon === "shortbow" ? "ranger" : "warrior";
+      }
       v.skin = SKINS[1 + Math.floor(Math.random() * (SKINS.length - 1))];
       v.arrivedDay = this.clock.day;
       this.villagers.push(v);
       this.emit("villager:added", v);
     }
     const dir = this.evo.direction(start);
-    this.toast(enemy ? `${enemy.name} attaque ton village ${dir} !` : `Des pillards approchent ${dir} !`);
+    this.toast(enemy ? `${enemy.name} attaque ton village ${dir} !` : goblins ? `Une bande de gobelins approche ${dir} !` : `Des pillards approchent ${dir} !`);
   }
 
   /** Discuter, offrir un cadeau ou proposer de rejoindre le village. */
+  /**
+   * Besoins d'un inconnu : plus le village y répond, plus il est enclin à nous rejoindre
+   * (confiance gagnée plus vite, seuil de recrutement plus bas).
+   */
+  needsOf(npc: Villager): { label: string; ok: boolean }[] {
+    const team = this.teamSize();
+    const own = (t: BuildingType) => this.buildings.some((b) => b.type === t && b.built && b.owner === undefined);
+    const out = [
+      { label: "Un lit pour lui", ok: this.houses() > team },
+      { label: "Des réserves de nourriture", ok: this.stock.items.food + this.stock.items.meal >= 5 * (team + 1) },
+      { label: "Un feu de camp", ok: own("campfire") },
+    ];
+    // Une fois le village fondé, on attend aussi de vraies défenses
+    if (this.tier >= 1) out.push({ label: "Des défenses (tour, remparts ou gardes)", ok: own("tower") || own("palisade") || own("stonewall") || this.villagers.some((v) => v.recruited && v.occupation === "guard") });
+    const mainWs = npc.mainKind === "job" && npc.job ? JOBS[npc.job].workshop : npc.hasClass ? CLASS_GEAR[npc.cls as Exclude<ClassId, "commoner">].workshop : null;
+    if (mainWs) out.push({ label: `Un atelier pour lui : ${BLUEPRINTS[mainWs].name}`, ok: own(mainWs) });
+    if (npc.job) out.push({ label: `L'outil de son métier : ${TOOLS[JOBS[npc.job].tool].name}`, ok: this.tools[JOBS[npc.job].tool] > 0 });
+    if (npc.traits.includes("glutton")) out.push({ label: "De bons repas (Glouton)", ok: this.stock.items.meal >= 5 });
+    if (npc.traits.includes("lazy")) out.push({ label: "Du confort : des meubles (Paresseux)", ok: this.buildings.some((b) => b.owner === undefined && comfortOf(b) > 0) });
+    if (npc.traits.includes("coward")) out.push({ label: "Des gardes armés (Peureux)", ok: this.villagers.some((v) => v.recruited && v.occupation === "guard" && v.weapon) });
+    return out;
+  }
+
+  /** Satisfaction des besoins d'un inconnu (0 à 1). */
+  satisfaction(npc: Villager) {
+    const n = this.needsOf(npc);
+    return n.filter((x) => x.ok).length / n.length;
+  }
+
+  /** Confiance requise pour recruter : 75 % si rien ne lui convient, 40 % si tout lui convient. */
+  recruitThreshold(npc: Villager) {
+    return Math.round(75 - 35 * this.satisfaction(npc));
+  }
+
   interact(by: Villager, npc: Villager, what: "chat" | "gift" | "recruit") {
+    const need = 0.5 + this.satisfaction(npc); // ×0,5 à ×1,5 selon ses besoins
     const day = this.clock.day;
     if (what === "chat") {
       if (npc.lastChatDay === day) return this.toast(`${npc.name} a déjà discuté avec toi aujourd'hui`);
       npc.lastChatDay = day;
-      npc.trust = Math.min(100, npc.trust + 8);
+      const gain = Math.round(8 * need);
+      npc.trust = Math.min(100, npc.trust + gain);
       const t = npc.traits[Math.floor(Math.random() * npc.traits.length)];
-      return this.toast(`${npc.name} : « ${TRAITS[t].line} » (+8 confiance)`);
+      const unmet = this.needsOf(npc).find((x) => !x.ok);
+      return this.toast(`${npc.name} : « ${TRAITS[t].line} » (+${gain} confiance)${unmet ? `\nIl aimerait : ${unmet.label.toLowerCase()}` : ""}`);
     }
     if (what === "gift") {
       const fromInv = by.inv.remove("food", 3);
@@ -748,13 +950,13 @@ export class Colony extends Phaser.Events.EventEmitter {
       }
       if (npc.gifts[0] !== day) npc.gifts = [day, 0];
       npc.gifts[1]++;
-      const gain = Math.max(1, Math.round((15 * npc.mul("gift")) / npc.gifts[1]));
+      const gain = Math.max(1, Math.round((15 * npc.mul("gift") * need) / npc.gifts[1]));
       npc.trust = Math.min(100, npc.trust + gain);
       this.factionEvent(npc.hamletId, FACTION_EVENTS.gift, `Tu as offert un cadeau à ${npc.name}`);
       return this.toast(`${npc.name} accepte ton cadeau (+${gain} confiance)${npc.gifts[1] > 1 ? " — les cadeaux du jour comptent de moins en moins" : ""}`);
     }
     if (this.isHostile(npc)) return this.toast(`${npc.name} refuse : sa faction t'est hostile`);
-    if (npc.trust < TRUST_TO_RECRUIT) return this.toast(`${npc.name} ne te fait pas encore assez confiance (${TRUST_TO_RECRUIT} % requis)`);
+    if (npc.trust < this.recruitThreshold(npc)) return this.toast(`${npc.name} ne te fait pas encore assez confiance (${this.recruitThreshold(npc)} % requis : réponds à ses besoins pour l'abaisser)`);
     if (this.teamSize() >= this.teamCap()) {
       return this.toast(`Équipe complète (${this.teamSize()}/${this.teamCap()}) : fais grandir le village pour accueillir ${npc.name}`);
     }
@@ -772,8 +974,12 @@ export class Colony extends Phaser.Events.EventEmitter {
     npc.health = npc.maxHealth;
     if (npc.weapon) this.armory[npc.weapon]++;
     if (npc.armor) this.armory[npc.armor]++;
+    if (npc.bag) this.armory[npc.bag]++;
+    if (npc.trinket) this.armory[npc.trinket]++;
+    npc.trinket = null;
     npc.weapon = null;
     npc.armor = null;
+    npc.bag = null;
     this.distributeGear();
     this.emit("villager:recruited", npc);
     this.toast(`${npc.name} rejoint le village !`);
@@ -1054,6 +1260,14 @@ export class Colony extends Phaser.Events.EventEmitter {
       return;
     }
     b.built = true;
+    if (b.upgradeFrom) {
+      // Amélioration terminée : nouvelle capacité, plus de trace de l'ancien type
+      const bp = BLUEPRINTS[b.type];
+      if (bp.storage) b.storage = Math.round(bp.storage * (1 + 0.75 * (floorsOf(b) - 1)));
+      this.toast(`Amélioration terminée : ${bp.name}`);
+      delete b.upgradeFrom;
+      delete b.upgradeCredit;
+    }
     if (b.type === "mine") {
       this.under.carve(b);
       this.emit("under:changed");
@@ -1334,6 +1548,25 @@ export class Colony extends Phaser.Events.EventEmitter {
 
   /** Annule un chantier : les matériaux livrés retournent au stock. */
   cancelSite(b: Building): boolean {
+    if (!b.built && b.upgradeFrom) {
+      // Annuler une amélioration : l'ancien bâtiment revient, on rend ce qui a été apporté en plus
+      const extra: Bag = {};
+      for (const i of ITEM_LIST) {
+        const n = (b.delivered[i] ?? 0) - (b.upgradeCredit?.[i] ?? 0);
+        if (n > 0) extra[i] = n;
+      }
+      if (!this.stock.fits(extra)) return false;
+      this.stock.add(extra);
+      b.type = b.upgradeFrom;
+      b.built = true;
+      b.delivered = {};
+      const hp = BLUEPRINTS[b.type].hp;
+      if (hp) b.hp = hp;
+      delete b.upgradeFrom;
+      delete b.upgradeCredit;
+      this.emit("building:changed", b);
+      return true;
+    }
     // Pas de place pour reprendre les matériaux : on refuse plutôt que de les perdre
     if (!this.stock.fits(b.delivered)) return false;
     if (b.upgrading) {
@@ -1434,6 +1667,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       armory: { ...this.armory },
       leaders: { ...this.council.leaders },
       explored: this.fog.serialize(),
+      sites: this.sites.map((x) => ({ ...x })),
+      blessUntil: this.blessUntil,
       mapW: MAP_W,
       mapH: MAP_H,
       beasts: this.wolves.filter((w) => !w.dead).map((w) => ({ id: w.id, kind: w.kind, x: w.tile.x, y: w.tile.y, z: w.z, hp: w.hp })),

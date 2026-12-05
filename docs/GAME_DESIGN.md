@@ -223,3 +223,43 @@ Chacun agit environ une fois par heure, avec 45 % + 5 %/niveau de chances (× vi
 - Les villageois gardent leurs récoltes sur eux : dépôt seulement sac plein, ou le soir au camp (si le stock a de la place).
 - Le bandeau affiche stock + ce qui est porté (ex. « 12+30 ») ; poser un plan compte aussi les sacs, et un porteur livre directement au chantier.
 - Appui long sur une ressource : sa fiche (ce qu'elle donne, compétence, rang, XP pleine jusqu'à quel niveau, temps de récolte du personnage choisi).
+
+## Savoir-faire et fiches progressives
+
+- Un débutant ne tire d'une ressource que l'essentiel. En progressant, il débloque les sous-produits :
+  Dépeçage (Chasseur niv. 3 ou Combat 6) → peaux ; Trophées (Chasseur 6) → crocs ; Saignée (Bûcheron 4 ou Bûcheronnage 7) → résine 1/3 ;
+  Œil du mineur (Mineur 4 ou Minage 7) → gemmes 1/8 ; Veines de mana (Mineur 6) → cristaux de mana 1/5 au sous-sol ;
+  Herboristerie (Cueilleur 3 ou Cueillette 6) → herbes 1/3.
+- Appui long : sans la connaissance (Bûcheronnage/Minage/Cueillette niv. 2, Combat 2 pour les bêtes), la fiche reste vague ;
+  avec, elle donne les chiffres et indique les savoir-faire encore inconnus et comment les acquérir.
+
+## Recrutement selon les besoins
+
+Chaque inconnu a ses besoins : un lit, des réserves de nourriture, un feu de camp, (village fondé) des défenses, l'atelier de sa spécialité,
+l'outil de son métier, et selon ses traits (Glouton : repas ; Paresseux : meubles ; Peureux : gardes armés).
+Satisfaction s (0 à 1) : confiance gagnée × (0,5 + s) ; seuil de recrutement = 75 − 35 × s (de 75 % à 40 %).
+
+## Sacs, bijoux, usure, enchantements
+
+- Sacs : peau (+2, 3 peaux), cuir renforcé (+4, 5 peaux + 1 résine) ; spéciaux : provisions (+2, faim −30 %), mineur (+2, piles de pierre/minerais ×2),
+  sans fond (+6, enchanté : 4 peaux, 2 mana, 1 gemme).
+- Bijoux : amulette de crocs (+15 % dégâts), anneau de gemme (+20 % PV), charme de mana (fatigue −25 %).
+- Usure : l'arme s'use à chaque coup, l'armure à chaque coup reçu ; cassées, elles disparaissent. Le Forgeron répare à la forge
+  (un quart du coût) quand l'usure passe sous 60 %.
+- Enchantements (un Mage au village + Tour arcanique) : Flamme (+30 % dégâts), Lumière (×2 contre les créatures de la nuit), Garde runique (armure, −15 %).
+- Équipement choisi à la main (fiche du personnage → « Équipement & savoirs ») : la répartition automatique ne le touche plus.
+- Potions de soin : la Cueilleuse les prépare à l'Herboristerie (2 herbes) ; un villageois sous 35 % de vie en boit une automatiquement.
+
+## Monde mi-fantastique
+
+- Lune (cycle de 8 jours, affichée près de l'heure) : nouvelle lune = moitié moins de loups ; pleine lune = loups-garous (110 PV, le feu ne les arrête pas).
+- Feux follets la nuit près des forêts : aspirent l'énergie, donnent un cristal de mana.
+- Troll des cavernes au fond du sous-sol (320 PV) : or et gemmes ; revient 5 jours après sa mort.
+- Gobelins : une fois sur deux, les pillards sont une bande de gobelins (plus nombreux, plus frêles).
+- Lieux : ruines (butin unique : or, gemmes, mana, équipement ancien ou grimoire), autels (soin de tous + XP ×1,5 un jour, tous les 3 jours),
+  cercles de pierres (la nuit de pleine lune : +3 mana et énergie au maximum).
+
+## Améliorations sur place
+
+Palissade → Mur de pierre, Cabane → Maison en pierre, Entrepôt → Grand entrepôt : le nouveau coût moins les matériaux de l'ancien
+(ils sont repris). Annuler rend l'ancien bâtiment.
