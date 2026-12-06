@@ -335,6 +335,8 @@ export class Villager {
     }
     if (this.affinity) add(SYNERGY);
     if (this.trinket) add(TRINKETS[this.trinket].mods);
+    // Bâton, grimoire, sceptre, masse bénie : renforcent la boule de feu ou les soins
+    if (this.weapon && WEAPONS[this.weapon].power) add({ abilityPower: WEAPONS[this.weapon].power! });
     // Outil de son métier au village : +20 % dans son activité
     if (this.job && this.colony.tools[JOBS[this.job].tool] > 0) add({ wood: 0.2, stone: 0.2, food: 0.2, build: 0.2, farm: 0.2, hunt: 0.2, cook: 0.2, smith: 0.2, research: 0.2, grow: 0.2 }, 0.5);
     return out;
@@ -783,10 +785,10 @@ export class Villager {
       if (this.fightCd <= 0) {
         this.fightCd = wpn.ms / (1 + (this.cm.atkSpeed ?? 0));
         const night = !(foe instanceof Villager) && NOCTURNAL.has(foe.kind);
-        const ench = (this.enchant === "flame" ? 1.3 : this.enchant === "light" ? (night ? 2 : 1.1) : 1) * (this.weapon && weaponAffinity(this.cls, this.job, this.weapon) ? 1.15 : 1);
+        const ench = (this.enchant === "flame" ? 1.3 : this.enchant === "light" ? (night ? 2 : 1.1) : 1) * (wpn !== UNARMED && (wpn as { magic?: boolean }).magic && night ? 1.5 : 1) * (this.weapon && weaponAffinity(this.cls, this.job, this.weapon) ? 1.15 : 1);
         if (this.weapon) this.wearWeapon();
         const dmg = ench * wpn.dmg * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (1 + (this.cm.dmg ?? 0));
-        if (baseRange > 1) this.colony.emit("fx", { kind: "arrow", from: this.tile, to: foe.tile, z: this.z });
+        if (baseRange > 1) this.colony.emit("fx", { kind: this.weapon && WEAPONS[this.weapon].magic ? "fireball" : "arrow", from: this.tile, to: foe.tile, z: this.z });
         this.gainXp("combat", 2, foe instanceof Villager ? 3 : foe.kind === "deer" ? 1 : 2);
         if (foe instanceof Villager) foe.hurtBy(Math.round(dmg), this);
         else foe.hurt(Math.round(dmg), this);

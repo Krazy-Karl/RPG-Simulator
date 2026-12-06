@@ -292,3 +292,16 @@ Palissade → Mur de pierre, Cabane → Maison en pierre, Entrepôt → Grand en
   Mage (lance), Bûcheron (hache de guerre), Forgeron (gourdin, hache de guerre), Mineur (gourdin). Le village leur donne ces armes
   en priorité, et elles frappent +15 % entre leurs mains (indiqué « affinité ✓ » dans l'équipement du personnage).
 - 📜 Journal (volet ☰, ou toucher le message en bas de l'écran) : les 150 derniers messages, avec l'heure du jeu.
+
+## Armes de classe
+
+| Classe | Arme | Dégâts / portée | Coût | Où |
+|---|---|---|---|---|
+| Guerrier | Espadon | 28, lent | 8 fer, 1 or, 2 bois | Forge |
+| Rôdeur | Arc de guerre | 13, portée 5 | 10 bois, 2 résine, 1 peau | tout de suite |
+| Mage | Bâton de mage | 9, portée 4, magique, boule de feu +25 % | 5 bois, 1 mana | Tour arcanique |
+| Mage | Grimoire des flammes | 13, portée 5, magique, boule de feu +60 % | 3 mana, 1 gemme, 2 peaux | Tour arcanique |
+| Clerc | Masse bénie | 12, soins +25 % | 3 fer, 2 bois | Forge |
+| Clerc | Sceptre sacré | 9, portée 3, magique, soins +60 % | 1 or, 1 mana, 2 bois | Chapelle |
+
+Réservées à leur classe. Les armes magiques lancent des projectiles de lumière : ×1,5 contre les créatures de la nuit.

@@ -15,7 +15,7 @@ import { CLASS_GEAR, JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST, TOOLS }
 import { Council, type LeaderRole } from "./leaders";
 import { Fog } from "./fog";
 import { LORE, type LoreId } from "./lore";
-import { weaponAffinity, BAGS, type BagId, type Enchant, type TrinketId, TRINKETS, ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
+import { isWeapon, weaponAffinity, BAGS, type BagId, type Enchant, type TrinketId, TRINKETS, ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
 import { CLASS_LIST, CLASSES } from "./classes";
 const CLASSES_NAME: Record<string, string> = Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, v.name]));
 import { NAMES, rollTraits, TRAITS } from "./traits";
@@ -364,6 +364,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   /** Équipement simple (gourdin, lance, arc, peau) : fabriqué tout de suite avec le stock. */
   craftGear(g: GearId): string {
     const info = gearInfo(g);
+    if (isWeapon(g) && WEAPONS[g].where && !this.buildings.some((b) => b.type === WEAPONS[g].where && b.built && b.owner === undefined)) return `${WEAPONS[g].name} : il faut ${WEAPONS[g].where === "arcane" ? "une Tour arcanique" : "une Chapelle"}`;
     if (g === "voidbag" && !(this.villagers.some((v) => v.recruited && v.cls === "mage") && this.buildings.some((b) => b.type === "arcane" && b.built && b.owner === undefined))) return "Sac sans fond : il faut un mage et une Tour arcanique pour l'enchanter";
     if (info.forge) return this.orderTool(g);
     if (!this.spend(info.cost)) return `Il manque ${bagToString(this.missingAll(info.cost))}`;
@@ -432,11 +433,13 @@ export class Colony extends Phaser.Events.EventEmitter {
     const wScore = (v: Villager, x: WeaponId) => {
       const aff = weaponAffinity(v.cls, v.job, x);
       const wantsBow = v.cls === "ranger" || v.job === "hunter" || v.occupation === "hunt";
-      return WEAPONS[x].dmg * (aff ? 1.15 : 1) + (aff ? 6 : 0) + (x === "shortbow" ? (wantsBow ? 100 : -100) : 0);
+      const w = WEAPONS[x];
+      if (w.only && !w.only.includes(v.cls)) return -1000; // arme de classe : pas pour les autres
+      return w.dmg * (aff ? 1.15 : 1) + (aff ? 6 : 0) + (w.power ?? 0) * 30 + (x === "shortbow" ? (wantsBow ? 100 : -100) : 0);
     };
     for (const v of order) {
       const best = (Object.keys(WEAPONS) as WeaponId[]).filter((w) => this.armory[w] > 0).sort((a, b) => wScore(v, b) - wScore(v, a))[0];
-      if (best && (!v.weapon || wScore(v, best) > wScore(v, v.weapon) + 2)) {
+      if (best && wScore(v, best) > -500 && (!v.weapon || wScore(v, best) > wScore(v, v.weapon) + 2)) {
         this.stow(v, "weapon");
         this.equip(v, "weapon", best);
       }

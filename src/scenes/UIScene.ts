@@ -690,13 +690,16 @@ export class UIScene extends Phaser.Scene {
     // Équipement : le village le distribue tout seul (gardes et combattants d'abord)
     const team = c.villagers.filter((v) => v.recruited);
     const worn = (g: GearId) => team.filter((v) => v.weapon === g || v.armor === g || v.bag === g || v.trinket === g).length;
-    items.push(this.text(14, 58, "Équipement — sans arme, on fuit les bêtes. ⚒ = à la forge, sinon fabriqué tout de suite", 10, COL.muted));
+    items.push(this.text(14, 58, "Équipement — sans arme, on fuit les bêtes. ⚒ = à la forge · ✦ = Tour arcanique ou Chapelle · sinon fabriqué tout de suite", 10, COL.muted));
     GEAR_LIST.forEach((g, i) => {
       const x = 14 + (i % 2) * 290;
       const y = 76 + Math.floor(i / 2) * rowH;
       const d = gearInfo(g);
       const stat = "dmg" in d ? `${d.dmg} dég.${d.range > 1 ? ` · portée ${d.range}` : ""}` : "slots" in d || "mods" in d ? d.desc : `−${Math.round(d.armor * 100)} %`;
-      items.push(this.text(x, y, `${d.forge ? "⚒ " : ""}${d.name} · ${worn(g)} porté(s), ${c.armory[g]} en réserve`, 11).setWordWrapWidth(240).setMaxLines(1));
+      const wInfo = "dmg" in d ? (d as { only?: string[]; where?: string; magic?: boolean }) : {};
+      const tag = d.forge ? "⚒ " : wInfo.where ? "✦ " : "";
+      const who = wInfo.only ? ` (${wInfo.only.map((k) => ({ warrior: "guerrier", ranger: "rôdeur", mage: "mage", cleric: "clerc" } as Record<string, string>)[k]).join(", ")})` : "";
+      items.push(this.text(x, y, `${tag}${d.name}${who} · ${worn(g)} porté(s), ${c.armory[g]} en réserve`, 11).setWordWrapWidth(240).setMaxLines(1));
       items.push(this.text(x, y + 15, `${stat} · ${bagToString(d.cost)}`, 9, c.canAfford(d.cost) ? "#a8e39a" : "#f08a7a").setWordWrapWidth(240).setMaxLines(1));
       items.push(this.button("+", () => {
         this.toast(c.orderTool(g));
@@ -749,7 +752,8 @@ export class UIScene extends Phaser.Scene {
       items.push(this.text(14, y + 4, `${sl.label} : ${cur ? sl.name(cur) : "—"}${sl.extra}`, 12).setWordWrapWidth(440));
       items.push(this.button("Changer ▸", () => {
         // Faire défiler : rien → chaque pièce disponible (la pièce rangée garde son usure)
-        const states: (string | null)[] = [null, ...sl.list.filter((id) => id === cur || c.armory[id as GearId] > 0)];
+        const allowed = (id: string) => sl.part !== "weapon" || !WEAPONS[id as WeaponId].only || WEAPONS[id as WeaponId].only!.includes(v.cls);
+        const states: (string | null)[] = [null, ...sl.list.filter((id) => id === cur || (c.armory[id as GearId] > 0 && allowed(id)))];
         const next = states[(states.indexOf(cur) + 1) % states.length];
         c.stow(v, sl.part);
         if (next) c.equip(v, sl.part, next as GearId);

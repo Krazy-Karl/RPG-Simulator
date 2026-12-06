@@ -2,13 +2,23 @@
 import type { Bag } from "./items";
 import { type ToolId, TOOLS } from "./jobs";
 
-export type WeaponId = "club" | "spear" | "shortbow" | "blade" | "waraxe";
+export type WeaponId = "club" | "spear" | "shortbow" | "blade" | "waraxe" | "warbow" | "greatsword" | "magestaff" | "grimoire" | "mace" | "sceptre";
 export type ArmorId = "hidearmor" | "mail" | "plate";
 export type BagId = "hidebag" | "leatherbag" | "provisions" | "minerbag" | "voidbag";
 export type TrinketId = "fangamulet" | "gemring" | "manacharm";
 export type GearId = WeaponId | ArmorId | BagId | TrinketId;
 
-export interface Weapon { name: string; dmg: number; ms: number; range: number; cost: Bag; forge: boolean; workMs: number }
+export interface Weapon {
+  name: string; dmg: number; ms: number; range: number; cost: Bag; forge: boolean; workMs: number;
+  /** Arme magique : projectiles de lumière (×1,5 contre les créatures de la nuit). */
+  magic?: boolean;
+  /** Renforce la capacité de classe (boule de feu, soins) de +x. */
+  power?: number;
+  /** Réservée à certaines classes (bâtons, grimoires, sceptres). */
+  only?: string[];
+  /** Fabriquée dans un atelier précis (Tour arcanique, Chapelle) au lieu de la forge. */
+  where?: "arcane" | "chapel";
+}
 export interface BagGear { name: string; slots: number; desc: string; cost: Bag; forge: boolean; workMs: number; tier: 1 | 2 }
 export interface Armor { name: string; armor: number; cost: Bag; forge: boolean; workMs: number }
 
@@ -21,6 +31,16 @@ export const WEAPONS: Record<WeaponId, Weapon> = {
   shortbow: { name: "Arc court", dmg: 8, ms: 1100, range: 4, cost: { wood: 8, hide: 1 }, forge: false, workMs: 0 },
   blade: { name: "Épée de fer", dmg: 15, ms: 900, range: 1, cost: { iron: 4, wood: 2 }, forge: true, workMs: 6000 },
   waraxe: { name: "Hache de guerre", dmg: 21, ms: 1300, range: 1, cost: { iron: 5, wood: 3 }, forge: true, workMs: 7000 },
+  // Guerrier
+  greatsword: { name: "Espadon", dmg: 28, ms: 1400, range: 1, cost: { iron: 8, gold: 1, wood: 2 }, forge: true, workMs: 9000, only: ["warrior"] },
+  // Rôdeur
+  warbow: { name: "Arc de guerre", dmg: 13, ms: 1100, range: 5, cost: { wood: 10, resin: 2, hide: 1 }, forge: false, workMs: 0, only: ["ranger"] },
+  // Mage
+  magestaff: { name: "Bâton de mage", dmg: 9, ms: 1000, range: 4, cost: { wood: 5, mana: 1 }, forge: false, workMs: 0, magic: true, power: 0.25, only: ["mage"], where: "arcane" },
+  grimoire: { name: "Grimoire des flammes", dmg: 13, ms: 1100, range: 5, cost: { mana: 3, gem: 1, hide: 2 }, forge: false, workMs: 0, magic: true, power: 0.6, only: ["mage"], where: "arcane" },
+  // Clerc
+  mace: { name: "Masse bénie", dmg: 12, ms: 1000, range: 1, cost: { iron: 3, wood: 2 }, forge: true, workMs: 6000, power: 0.25, only: ["cleric"] },
+  sceptre: { name: "Sceptre sacré", dmg: 9, ms: 1000, range: 3, cost: { gold: 1, mana: 1, wood: 2 }, forge: false, workMs: 0, magic: true, power: 0.6, only: ["cleric"], where: "chapel" },
 };
 export const ARMORS: Record<ArmorId, Armor> = {
   hidearmor: { name: "Armure de peau", armor: 0.2, cost: { hide: 3 }, forge: false, workMs: 0 },
@@ -60,10 +80,10 @@ export const WEAPON_LIST = Object.keys(WEAPONS) as WeaponId[];
  * et elles frappent 15 % plus fort entre leurs mains.
  */
 export const WEAPON_AFFINITY: Record<string, WeaponId[]> = {
-  warrior: ["blade", "waraxe", "spear"],
-  ranger: ["shortbow"],
-  cleric: ["club"],
-  mage: ["spear"],
+  warrior: ["greatsword", "blade", "waraxe", "spear"],
+  ranger: ["warbow", "shortbow"],
+  cleric: ["sceptre", "mace", "club"],
+  mage: ["grimoire", "magestaff"],
   hunter: ["shortbow", "spear"],
   lumberjack: ["waraxe"],
   smith: ["club", "waraxe"],
