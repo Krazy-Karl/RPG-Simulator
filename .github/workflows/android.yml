@@ -29,7 +29,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      # Le SDK Android est déjà installé sur les machines ubuntu de GitHub (ANDROID_HOME)
       - name: Construire l'APK
         working-directory: android
         run: |
