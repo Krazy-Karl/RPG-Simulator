@@ -1,0 +1,54 @@
+name: Appli Android (APK)
+
+# À chaque push sur main (et à la demande) : construit l'APK et le publie dans la release « android-latest ».
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Construire l'APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Renommer
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk RPG-Simulator.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RPG-Simulator-apk
+          path: RPG-Simulator.apk
+      - name: Publier dans la release android-latest
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: Appli Android (dernière version)
+          body: |
+            APK de la dernière version du jeu (commit ${{ github.sha }}).
+            Sur ton téléphone : télécharge RPG-Simulator.apk, ouvre-le, et autorise l'installation depuis cette source si Android le demande.
+          files: RPG-Simulator.apk
+          prerelease: true
+          make_latest: false

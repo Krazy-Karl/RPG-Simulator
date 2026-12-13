@@ -40,7 +40,7 @@
           if (fs && fs.then) fs.then(lock).catch(lock);
           else lock();
         }
-        var standalone = window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+        var standalone = window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches || !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
         if (!standalone && matchMedia("(pointer: coarse)").matches) {
           window.addEventListener("pointerup", landscape, { once: true });
         }

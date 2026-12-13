@@ -4,6 +4,8 @@ import { GameScene } from "./scenes/GameScene";
 import { NewGameScene } from "./scenes/NewGameScene";
 import { UIScene } from "./scenes/UIScene";
 import { DPR } from "./config";
+import { Capacitor } from "@capacitor/core";
+import { StatusBar } from "@capacitor/status-bar";
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,
@@ -27,3 +29,6 @@ window.addEventListener("orientationchange", () => setTimeout(fitScreen, 200));
 
 // Accès de debug (tests automatisés, console du navigateur)
 (window as unknown as { __game: Phaser.Game }).__game = game;
+
+// Dans l'appli Android : barre d'état masquée (le plein écran immersif est géré côté Android)
+if (Capacitor.isNativePlatform()) StatusBar.hide().catch(() => {});
