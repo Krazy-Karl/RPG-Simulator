@@ -1,7 +1,7 @@
 import { DPR, MAP_SIZES, type MapSize } from "../config";
 import Phaser from "phaser";
 import { CLASS_LIST, CLASSES, type ClassId, EVOLUTIONS } from "../game/classes";
-import { hasAffinity, JOB_LIST, type JobId, JOBS } from "../game/jobs";
+import { hasAffinity, JOB_LIST, type JobId, jobPair, JOBS } from "../game/jobs";
 import { type PeopleId, PEOPLE_LIST, PEOPLES, peopleUnlocked, type ScenarioId, SCENARIO_LIST, SCENARIOS } from "../game/peoples";
 import { SKINS } from "../game/appearance";
 import { NAMES } from "../game/traits";
@@ -54,6 +54,7 @@ export class NewGameScene extends Phaser.Scene {
   }
 
   private affine(a: Spec, b: Spec) {
+    if (a.kind === "job" && b.kind === "job") return jobPair(a.id, b.id);
     if (a.kind === b.kind) return false;
     const job = a.kind === "job" ? a.id : (b.id as JobId);
     const cls = a.kind === "class" ? a.id : (b.id as ClassId);
@@ -147,12 +148,13 @@ export class NewGameScene extends Phaser.Scene {
       const on = sp.kind === this.main.kind && sp.id === this.main.id;
       items.push(...this.chip(330 + (i % 4) * 120, 84 + Math.floor(i / 4) * 30, 116, 26, this.specName(sp), "", on, false, () => {
         this.main = sp;
-        if (this.sub && this.sub.kind === sp.kind) this.sub = null;
+        if (this.sub && (sp.kind === "class" ? this.sub.kind === "class" : this.sub.kind === "job" && this.sub.id === sp.id)) this.sub = null;
         this.draw();
       }));
     });
-    items.push(this.text(330, 210, "Secondaire (facultative, ★ = affinité)", 13, COL.muted));
-    const subs: (Spec | null)[] = [null, ...(this.main.kind === "class" ? JOB_LIST.map((id) => ({ kind: "job" as const, id })) : CLASS_LIST.map((id) => ({ kind: "class" as const, id })))];
+    items.push(this.text(330, 210, this.main.kind === "job" ? "Secondaire : une classe ou un 2ᵉ métier (★ = affinité)" : "Secondaire (facultative, ★ = affinité)", 13, COL.muted));
+    // Secondaire : un métier pour un combattant ; une classe OU un second métier pour un civil
+    const subs: (Spec | null)[] = [null, ...(this.main.kind === "class" ? JOB_LIST.map((id) => ({ kind: "job" as const, id })) : [...CLASS_LIST.map((id) => ({ kind: "class" as const, id })), ...JOB_LIST.filter((id) => id !== this.main.id).map((id) => ({ kind: "job" as const, id }))])];
     subs.forEach((sp, i) => {
       const on = sp === null ? this.sub === null : !!this.sub && this.sub.kind === sp.kind && this.sub.id === sp.id;
       items.push(...this.chip(330 + (i % 6) * 80, 230 + Math.floor(i / 6) * 26, 76, 22, sp ? this.specName(sp).replace(/^\S+ /, "") : "Aucune", "", on, !!sp && this.affine(this.main, sp), () => { this.sub = sp; this.draw(); }));
@@ -200,6 +202,7 @@ export class NewGameScene extends Phaser.Scene {
   private start() {
     const cls: ClassId = this.main.kind === "class" ? this.main.id : this.sub?.kind === "class" ? this.sub.id : "commoner";
     const job: JobId | null = this.main.kind === "job" ? this.main.id : this.sub?.kind === "job" ? this.sub.id : null;
-    this.scene.start("game", { fresh: true, seed: this.seed, opts: { evolution: this.evolution, mapSize: this.mapSize, heroClass: cls, heroJob: job, heroMain: this.main.kind, heroName: this.heroName, heroGender: this.gender, heroSkin: SKINS[this.skinIdx], heroRace: this.race, scenario: this.scenario, companions: this.companions } });
+    const job2: JobId | null = this.main.kind === "job" && this.sub?.kind === "job" ? this.sub.id : null;
+    this.scene.start("game", { fresh: true, seed: this.seed, opts: { evolution: this.evolution, mapSize: this.mapSize, heroClass: cls, heroJob: job, heroMain: this.main.kind, heroJob2: job2, heroName: this.heroName, heroGender: this.gender, heroSkin: SKINS[this.skinIdx], heroRace: this.race, scenario: this.scenario, companions: this.companions } });
   }
 }

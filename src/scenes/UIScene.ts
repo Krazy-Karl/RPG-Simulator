@@ -499,7 +499,7 @@ export class UIScene extends Phaser.Scene {
     s.face.setTexture(v.dead ? "tomb" : v.texture);
     s.name.setText(v.name);
     const main = v.specLabel(v.mainKind);
-    const sub = v.specLabel(v.mainKind === "class" ? "job" : "class");
+    const sub = v.subLabel();
     s.cls.setText(`${PEOPLES[v.race].name}${v.gender === "f" ? " (femme)" : ""} · ${main}${sub ? `  ·  ${sub} (secondaire)` : ""}`);
     s.ability.setText(`${v.affinity ? "Affinité ✓ (progression et synergie) · " : ""}${v.hasClass ? `${k.ability} : ${k.abilityDesc}` : v.job ? JOBS[v.job].desc : ""}`);
     s.traits.setText(v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name}`).join("\n") || "Aucun trait particulier");
@@ -1133,7 +1133,7 @@ export class UIScene extends Phaser.Scene {
     this.npcId = id;
     this.npcName.setText(v.name);
     const main = v.specLabel(v.mainKind).replace(/ niv\. \d+/, "");
-    const sub = v.specLabel(v.mainKind === "class" ? "job" : "class").replace(/ niv\. \d+/, "");
+    const sub = v.subLabel().replace(/ niv\. \d+/, "");
     this.npcTraits.setText([`${main}${sub ? ` · ${sub} (secondaire)` : ""}${v.affinity ? " · affinité ✓" : ""}`, ...v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name} : ${TRAITS[t].desc}`)].join("\n"));
     const ham = this.colony.hamlet(v.hamletId);
     const lv = SKILL_LIST.reduce((n, s) => n + v.level(s), 0);
@@ -1224,16 +1224,17 @@ export class UIScene extends Phaser.Scene {
   /** Arbre de la spécialité principale ou secondaire (classe ou métier). */
   private openClassTree(which: "main" | "sub" = "main") {
     const v = this.gs.sel;
-    const kind = which === "main" ? v.mainKind : v.mainKind === "class" ? "job" : "class";
+    const kind: "class" | "job" | "job2" = which === "main" ? v.mainKind : v.job2 ? "job2" : v.mainKind === "class" ? "job" : "class";
     if (kind === "class" && !v.hasClass) return this.toast(`${v.name} n'a pas de classe`);
     if (kind === "job" && !v.job) return this.toast(`${v.name} n'a pas de métier`);
-    const key = `${v.id}:${kind}:${v.cls}:${v.job}`;
+    const treeJob = kind === "job2" ? v.job2! : v.job!;
+    const key = `${v.id}:${kind}:${v.cls}:${v.job}:${v.job2}`;
     if (!this.classBox || this.classOf !== key) {
       this.classBox?.destroy();
       this.classCells = [];
       this.classOf = key;
-      const branches = kind === "class" ? classBranches(v.cls) : jobBranches(v.job!);
-      const nodes = kind === "class" ? classTree(v.cls) : jobTree(v.job!);
+      const branches = kind === "class" ? classBranches(v.cls) : jobBranches(treeJob);
+      const nodes = kind === "class" ? classTree(v.cls) : jobTree(treeJob);
       const cw = 132;
       const ch = 54;
       const w = 16 + branches.length * (cw + 6) + 10;
@@ -1261,7 +1262,7 @@ export class UIScene extends Phaser.Scene {
           if (n.tier > 1) items.push(this.add.rectangle(x + cw / 2, y - 8, 2, 8, COL.edge).setOrigin(0.5, 0));
         }
       });
-      items.push(this.text(14, h - 22, `Rang 2 : atelier · rangs 3-4 : outil (2 points)${v.isSub(kind) ? " · secondaire : rangs 1-2 seulement" : ""}`, 10, COL.muted));
+      items.push(this.text(14, h - 22, `Rang 2 : atelier · rangs 3-4 : outil (2 points)${kind === "job2" || v.isSub(kind) ? " · secondaire : rangs 1-2 seulement" : ""}`, 10, COL.muted));
       this.classBox = this.add.container(0, 0, items).setDepth(78).setVisible(false).setSize(w, h);
     }
     this.fit(this.classBox);
@@ -1272,10 +1273,12 @@ export class UIScene extends Phaser.Scene {
     const box = this.classBox;
     if (!box) return;
     const title = box.list.find((o) => (o as Phaser.GameObjects.Text).getData?.("title")) as Text | undefined;
-    const kind = this.classOf.split(":")[1] as "class" | "job";
+    const kind = this.classOf.split(":")[1] as "class" | "job" | "job2";
     const pts = v.specPoints(kind);
-    const label = kind === "class" ? `${CLASSES[v.cls].symbol} ${CLASSES[v.cls].name}` : `${JOBS[v.job!].symbol} ${JOBS[v.job!].name}`;
-    title?.setText(`${label} — ${v.name} · ${pts} point${pts > 1 ? "s" : ""}${v.isSub(kind) ? " (secondaire)" : ""}`);
+    const jb = kind === "job2" ? v.job2 : v.job;
+    if (kind !== "class" && !jb) return;
+    const label = kind === "class" ? `${CLASSES[v.cls].symbol} ${CLASSES[v.cls].name}` : `${JOBS[jb!].symbol} ${JOBS[jb!].name}`;
+    title?.setText(`${label} — ${v.name} · ${pts} point${pts > 1 ? "s" : ""}${kind === "job2" || v.isSub(kind) ? " (secondaire)" : ""}`);
     for (const c of this.classCells) {
       const st = v.classNodeState(c.id);
       c.bg.setFillStyle(st === "owned" ? 0x2f5d2c : st === "available" ? 0x2a3a26 : 0x151c17, 1).setStrokeStyle(st === "available" ? 2 : 1, st === "available" ? COL.gold : COL.edge);
@@ -1295,8 +1298,9 @@ export class UIScene extends Phaser.Scene {
     // Onglets des arbres de spécialité : nommés d'après la classe et le métier du personnage
     const lab = (k: "class" | "job") => v.specLabel(k).replace(/ niv\. \d+/, "");
     const subKind = v.mainKind === "class" ? "job" : "class";
+    const subName = v.job2 ? v.subLabel().replace(/ niv\. \d+/, "") : lab(subKind);
     this.talentMainBtn.setText(`${lab(v.mainKind) || "Spécialité"} ›`);
-    this.talentSubBtn.setText(lab(subKind) ? `${lab(subKind)} ›` : "— ›").setX(this.talentMainBtn.x + this.talentMainBtn.width + 6);
+    this.talentSubBtn.setText(subName ? `${subName} ›` : "— ›").setX(this.talentMainBtn.x + this.talentMainBtn.width + 6);
     const pts = v.skillPoints;
     this.talentPoints.setText(pts > 0 ? `${pts} point${pts > 1 ? "s" : ""} à dépenser` : "Aucun point").setColor(pts > 0 ? "#a8e39a" : COL.muted);
     SKILL_LIST.forEach((sk, i) => {
@@ -1628,7 +1632,7 @@ export class UIScene extends Phaser.Scene {
         this.openModal(this.sheet);
       });
       items.push(row, this.add.image(30, y + 20, v.texture).setScale(1.1));
-      const spec = [v.specLabel(v.mainKind), v.specLabel(v.mainKind === "class" ? "job" : "class")].filter(Boolean).join(" · ");
+      const spec = [v.specLabel(v.mainKind), v.subLabel()].filter(Boolean).join(" · ");
       items.push(this.text(54, y + 3, `${v.mainSymbol} ${v.name}  ·  ${occupationName(v.occupation)}`, 12).setFontStyle("bold"));
       items.push(this.text(54, y + 21, `${spec} · ${v.status}`, 10, COL.muted).setWordWrapWidth(w - 210).setMaxLines(1));
       // Jauges : santé, faim, énergie

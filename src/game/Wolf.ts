@@ -225,7 +225,7 @@ export class Wolf {
         if (inPocket + stored > 0) got[it as Item] = inPocket + stored;
       }
       if (k === "deer") {
-        if (by?.job === "hunter") by.gainJobXp(20);
+        by?.gainXpInJob("hunter", 20);
       } else by?.gainXp("combat", k === "troll" ? 60 : k === "werewolf" ? 40 : 20, k === "troll" || k === "werewolf" ? 3 : 2);
       if (this.z === 0 && (k === "wolf" || k === "werewolf")) c.helpNear(this.tile, FACTION_EVENTS.defend, "Tu les as défendus contre une bête");
       const NAMES: Record<string, string> = { spider: "Araignée géante abattue", deer: "Cerf chassé", wolf: "Loup abattu", werewolf: "Loup-garou terrassé !", wisp: "Feu follet dissipé", troll: "Troll des cavernes vaincu !" };

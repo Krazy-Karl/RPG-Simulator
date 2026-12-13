@@ -18,7 +18,7 @@ export interface Lore {
   test: (v: Villager) => boolean;
 }
 
-const job = (v: Villager, id: string, lvl: number) => v.job === id && v.jobLevel() >= lvl;
+const job = (v: Villager, id: string, lvl: number) => v.levelInJob(id) >= lvl;
 
 export const LORE: Record<LoreId, Lore> = {
   // Connaissances (fiches détaillées)

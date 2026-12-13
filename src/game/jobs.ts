@@ -58,6 +58,13 @@ export const SYNERGY: Mods = { dmg: 0.1, harvest: 0.1, build: 0.1, hp: 0.05 };
 
 export const hasAffinity = (job: JobId | null, cls: ClassId) => !!job && JOBS[job].affinity.includes(cls);
 
+/** Métiers qui vont bien ensemble (deux métiers : progression du second plus rapide et synergie). */
+export const JOB_PAIRS: [JobId, JobId][] = [
+  ["farmer", "cook"], ["hunter", "cook"], ["miner", "smith"], ["lumberjack", "builder"], ["gatherer", "druid"],
+  ["gatherer", "cook"], ["scholar", "druid"], ["builder", "smith"], ["lumberjack", "druid"], ["hunter", "gatherer"],
+];
+export const jobPair = (a: JobId | null, b: JobId | null) => !!a && !!b && JOB_PAIRS.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+
 type Branch = [string, [string, string, Mods][]];
 
 const TREES: Record<JobId, Branch[]> = {

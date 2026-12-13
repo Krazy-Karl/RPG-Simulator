@@ -9,7 +9,7 @@ import { adjacentTo, findPath, type Point } from "./pathfinding";
 import { type ClassId, CLASSES } from "./classes";
 import { type Mods, nodeById } from "./classtree";
 import { weaponAffinity, ARMORS, type ArmorId, type BagId, BAGS, type Enchant, type TrinketId, TRINKETS, craftCost, craftMs, craftName, isGear, UNARMED, type WeaponId, WEAPONS } from "./gear";
-import { CLASS_GEAR, hasAffinity, JOB_SKILL, jobNode, type JobId, JOBS, PROGRESSION, SYNERGY, TOOLS as TOOLS_DATA } from "./jobs";
+import { CLASS_GEAR, hasAffinity, jobPair, JOB_SKILL, jobNode, type JobId, JOBS, PROGRESSION, SYNERGY, TOOLS as TOOLS_DATA } from "./jobs";
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS, xpFactor } from "./skills";
 import { TRAITS, type TraitId } from "./traits";
 import { byproducts } from "./lore";
@@ -86,6 +86,8 @@ export interface VillagerSave {
   job?: JobId | null;
   mainKind?: "class" | "job";
   jobXp?: number;
+  job2?: JobId | null;
+  job2Xp?: number;
   occupation?: Occupation;
   arrivedDay?: number;
 }
@@ -182,6 +184,9 @@ export class Villager {
   job: JobId | null = null;
   jobPerks: string[] = [];
   jobXp = 0;
+  /** Second métier (civils : deux métiers au lieu d'un métier + une classe). */
+  job2: JobId | null = null;
+  job2Xp = 0;
   /** Équipement porté (distribué par le village). */
   weapon: WeaponId | null = null;
   armor: ArmorId | null = null;
@@ -271,9 +276,37 @@ export class Villager {
     return this.affinity ? PROGRESSION.subAffinity : PROGRESSION.sub;
   }
 
-  /** Classe et métier liés : progression secondaire plus rapide et synergie. */
+  /** Classe et métier liés (ou deux métiers complémentaires) : progression secondaire plus rapide et synergie. */
   get affinity() {
-    return this.hasClass && hasAffinity(this.job, this.cls);
+    return (this.hasClass && hasAffinity(this.job, this.cls)) || jobPair(this.job, this.job2);
+  }
+
+  job2Level() {
+    return levelOf(this.job2Xp);
+  }
+
+  /** Niveau dans un métier donné (principal ou second), -1 s'il ne l'a pas. */
+  levelInJob(id: string) {
+    return this.job === id ? this.jobLevel() : this.job2 === id ? this.job2Level() : -1;
+  }
+
+  gainJob2Xp(n: number, rank = 1) {
+    if (!this.job2 || !this.recruited) return;
+    const before = this.job2Level();
+    this.job2Xp += n * (this.affinity ? PROGRESSION.subAffinity : PROGRESSION.sub) * xpFactor(before, rank);
+    if (this.job2Level() > before) this.colony.toast(`${this.name} : ${JOBS[this.job2].name} niveau ${this.job2Level()}`);
+  }
+
+  /** XP dans le métier concerné, qu'il soit le principal ou le second. */
+  gainXpInJob(job: JobId, n: number, rank = 1) {
+    if (this.job === job) this.gainJobXp(n, rank);
+    else if (this.job2 === job) this.gainJob2Xp(n, rank);
+  }
+
+  /** Libellé de la spécialité secondaire (classe, ou second métier). */
+  subLabel() {
+    if (this.job2) return `${JOBS[this.job2].symbol} ${JOBS[this.job2].name} niv. ${this.job2Level()}`;
+    return this.specLabel(this.mainKind === "class" ? "job" : "class");
   }
 
   classLevel() {
@@ -292,10 +325,16 @@ export class Villager {
   }
 
   /** Points de l'arbre d'une spécialité : principale 1 par niveau (+1 au départ), secondaire 1 tous les 2 niveaux. */
-  specPoints(kind: "class" | "job") {
+  specPoints(kind: "class" | "job" | "job2") {
+    if (kind === "job2") {
+      if (!this.job2) return 0;
+      const spent2 = this.jobPerks.filter((id) => id.startsWith(`job:${this.job2}:`)).reduce((n, id) => n + (this.specNode(id)?.cost ?? 0), 0);
+      return Math.floor(this.job2Level() / 2) - spent2;
+    }
     const lvl = kind === "class" ? this.classLevel() : this.jobLevel();
     const earned = this.isSub(kind) ? Math.floor(lvl / 2) : lvl + 1;
-    const spent = (kind === "class" ? this.classPerks : this.jobPerks).reduce((n, id) => n + (this.specNode(id)?.cost ?? 0), 0);
+    const mine = kind === "class" ? this.classPerks : this.jobPerks.filter((id) => !this.job2 || !id.startsWith(`job:${this.job2}:`));
+    const spent = mine.reduce((n, id) => n + (this.specNode(id)?.cost ?? 0), 0);
     return earned - spent;
   }
 
@@ -304,22 +343,23 @@ export class Villager {
   }
 
   /** Atelier et outil requis pour une spécialité. */
-  gear(kind: "class" | "job") {
+  gear(kind: "class" | "job" | "job2") {
+    if (kind === "job2") return this.job2 ? { workshop: JOBS[this.job2].workshop, tool: JOBS[this.job2].tool } : null;
     if (kind === "job") return this.job ? { workshop: JOBS[this.job].workshop, tool: JOBS[this.job].tool } : null;
     return this.hasClass ? CLASS_GEAR[this.cls as Exclude<ClassId, "commoner">] : null;
   }
 
   /** Pourquoi un talent est verrouillé (null s'il est accessible). */
   lockReason(id: string): string | null {
-    const kind = id.startsWith("job:") ? "job" : "class";
+    const kind: "class" | "job" | "job2" = id.startsWith("job:") ? (this.job2 && id.startsWith(`job:${this.job2}:`) ? "job2" : "job") : "class";
     const n = this.specNode(id);
     if (!n) return "Talent inconnu";
-    const own = kind === "job" ? !!this.job && id.startsWith(`job:${this.job}:`) : id.startsWith(`${this.cls}:`);
+    const own = kind === "job2" || (kind === "job" ? !!this.job && id.startsWith(`job:${this.job}:`) : id.startsWith(`${this.cls}:`));
     if (!own) return "Autre spécialité";
     const parts = id.split(":");
     const t = Number(parts[parts.length - 1]);
-    if (t > 0 && !(kind === "job" ? this.jobPerks : this.classPerks).includes([...parts.slice(0, -1), t - 1].join(":"))) return "Il faut le talent précédent de la branche";
-    if (this.isSub(kind) && n.tier > PROGRESSION.subMaxTier) return `Spécialité secondaire : rangs 1-${PROGRESSION.subMaxTier} seulement`;
+    if (t > 0 && !(kind === "class" ? this.classPerks : this.jobPerks).includes([...parts.slice(0, -1), t - 1].join(":"))) return "Il faut le talent précédent de la branche";
+    if ((kind === "job2" || this.isSub(kind)) && n.tier > PROGRESSION.subMaxTier) return `Spécialité secondaire : rangs 1-${PROGRESSION.subMaxTier} seulement`;
     const g = this.gear(kind);
     const c = this.colony;
     if (g && n.tier >= 2 && !c.buildings.some((b) => b.type === g.workshop && b.built && b.owner === undefined)) return `Atelier requis : ${BLUEPRINTS[g.workshop].name}`;
@@ -348,7 +388,7 @@ export class Villager {
     // Bâton, grimoire, sceptre, masse bénie : renforcent la boule de feu ou les soins
     if (this.weapon && WEAPONS[this.weapon].power) add({ abilityPower: WEAPONS[this.weapon].power! });
     // Outil de son métier au village : +20 % dans son activité
-    if (this.job && this.colony.tools[JOBS[this.job].tool] > 0) add({ wood: 0.2, stone: 0.2, food: 0.2, build: 0.2, farm: 0.2, hunt: 0.2, cook: 0.2, smith: 0.2, research: 0.2, grow: 0.2 }, 0.5);
+    if ((this.job && this.colony.tools[JOBS[this.job].tool] > 0) || (this.job2 && this.colony.tools[JOBS[this.job2].tool] > 0)) add({ wood: 0.2, stone: 0.2, food: 0.2, build: 0.2, farm: 0.2, hunt: 0.2, cook: 0.2, smith: 0.2, research: 0.2, grow: 0.2 }, 0.5);
     return out;
   }
 
@@ -427,6 +467,7 @@ export class Villager {
   gainXp(s: SkillId, n: number, rank = 1) {
     if (!this.recruited) return;
     if (this.job && JOB_SKILL[this.job] === s) this.gainJobXp(n, rank);
+    if (this.job2 && JOB_SKILL[this.job2] === s) this.gainJob2Xp(n, rank);
     if (s === "combat" && this.hasClass) n *= this.rate("class");
     const before = this.level(s);
     n *= xpFactor(before, rank) * this.mentorBonus(s) * (this.colony.clock.minutes < this.colony.blessUntil ? 1.5 : 1);
@@ -496,6 +537,8 @@ export class Villager {
     v.jobPerks = s.jobPerks ?? [];
     v.job = s.job ?? null;
     v.jobXp = s.jobXp ?? 0;
+    v.job2 = s.job2 ?? null;
+    v.job2Xp = s.job2Xp ?? 0;
     v.weapon = s.weapon ?? null;
     v.queue = (s.queue ?? []).filter((o) => o.kind !== "eat" && o.kind !== "sleep");
     v.armor = s.armor ?? null;
@@ -571,6 +614,8 @@ export class Villager {
       jobPerks: [...this.jobPerks],
       job: this.job,
       jobXp: this.jobXp,
+      job2: this.job2,
+      job2Xp: this.job2Xp,
       mainKind: this.mainKind,
       occupation: this.occupation,
       arrivedDay: this.arrivedDay,
@@ -848,12 +893,12 @@ export class Villager {
 
   private useAbility(dt: number) {
     // Métier Druide : fait pousser la nature autour de lui
-    if (this.job === "druid") {
+    if (this.job === "druid" || this.job2 === "druid") {
       this.growCd -= dt;
       if (this.growCd <= 0) {
         this.growCd = 30000 * (1 - Math.min(0.6, this.cm.grow ?? 0)) / (this.isSub("job") ? PROGRESSION.subAbility : 1);
         if (this.colony.druidGrowth(this.tile)) this.colony.emit("fx", { kind: "grow", to: this.tile, z: this.z });
-        this.gainJobXp(15);
+        this.gainXpInJob("druid", 15);
       }
     }
     this.abilityCd -= dt;
@@ -1508,7 +1553,7 @@ export class Villager {
       }
 
       case "work": {
-        const xpJob = (job: JobId, n: number) => (this.job === job ? this.gainJobXp(n) : this.gainXp("build", Math.round(n / 3)));
+        const xpJob = (job: JobId, n: number) => (this.job === job || this.job2 === job ? this.gainXpInJob(job, n) : this.gainXp("build", Math.round(n / 3)));
         const bonus = () => (Math.random() < (this.cm.yield ?? 0) ? 1 : 0);
         if (o.what === "plant") {
           const at = o.at!;

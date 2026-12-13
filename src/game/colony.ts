@@ -11,7 +11,7 @@ import type { ClassId } from "./classes";
 import { type Den, Evolution, type Hamlet } from "./evolution";
 import { type TechId, TECHS, TIERS } from "./tech";
 import { BANDITS, FACTION_EVENTS, RELATION, relationLabel } from "./factions";
-import { CLASS_GEAR, JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST, TOOLS } from "./jobs";
+import { CLASS_GEAR, JOB_LIST, JOB_PAIRS, type JobId, JOBS, type ToolId, TOOL_LIST, TOOLS } from "./jobs";
 import { Council, type LeaderRole } from "./leaders";
 import { Fog } from "./fog";
 import { LORE, type LoreId } from "./lore";
@@ -77,6 +77,7 @@ export const SITE_NAMES: Record<Site["kind"], string> = { ruin: "Ruines ancienne
 export interface NewGameOptions {
   evolution: number;
   heroName?: string;
+  heroJob2?: JobId | null;
   heroRace?: PeopleId;
   heroGender?: "h" | "f";
   heroSkin?: number;
@@ -258,6 +259,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     hero.cls = opts.heroClass;
     hero.job = opts.heroJob ?? null;
     hero.mainKind = opts.heroMain ?? (hero.cls === "commoner" && hero.job ? "job" : "class");
+    if (hero.mainKind === "job" && !hero.hasClass && opts.heroJob2 && opts.heroJob2 !== hero.job) hero.job2 = opts.heroJob2;
     hero.health = hero.maxHealth;
     hero.occupation = "wait"; // le héros attend tes ordres ; les recrues travaillent seules
     this.villagers.push(hero);
@@ -376,6 +378,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     const pickClass = () => CLASS_LIST[Math.floor(Math.random() * CLASS_LIST.length)];
     const pickJob = () => JOB_LIST[Math.floor(Math.random() * JOB_LIST.length)];
     const r = Math.random();
+    v.job2 = null;
     if (r < 0.25) {
       v.mainKind = "class";
       v.cls = pickClass();
@@ -391,6 +394,11 @@ export class Colony extends Phaser.Events.EventEmitter {
       if (r < 0.45) {
         const aff = JOBS[v.job as JobId].affinity;
         v.cls = Math.random() < 0.6 ? aff[Math.floor(Math.random() * aff.length)] : pickClass();
+      } else if (Math.random() < 0.45) {
+        // Civil à deux métiers, souvent complémentaires (fermier-cuisinier, mineur-forgeron…)
+        const pairs = JOB_PAIRS.filter(([a, b]) => a === v.job || b === v.job).map(([a, b]) => (a === v.job ? b : a));
+        const others = JOB_LIST.filter((j) => j !== v.job);
+        v.job2 = pairs.length && Math.random() < 0.6 ? pairs[Math.floor(Math.random() * pairs.length)] : others[Math.floor(Math.random() * others.length)];
       }
     }
     v.health = v.maxHealth;
@@ -1654,7 +1662,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       // Cuisinier et Forgeron ne progressent qu'à leur atelier : il leur suffit d'être là.
       const need = kind === "job" && (id === "cook" || id === "smith") ? 0 : 2;
       // …ou un inconnu de cette spécialité qui nous fait déjà un peu confiance (on lui prépare son atelier)
-      const ok = this.villagers.some((v) => (v.recruited || (!v.raider && v.trust >= 25)) && (kind === "job" ? v.job === id && (v.jobLevel() >= need || !v.recruited) : v.cls === id && (v.classLevel() >= need || !v.recruited)));
+      const ok = this.villagers.some((v) => (v.recruited || (!v.raider && v.trust >= 25)) && (kind === "job" ? v.levelInJob(id) >= 0 && (v.levelInJob(id) >= need || !v.recruited) : v.cls === id && (v.classLevel() >= need || !v.recruited)));
       const label = kind === "job" ? JOBS[id as JobId].name : CLASSES_NAME[id] ?? id;
       if (!ok) return { ok: false, reason: need ? `Il faut un ${label} niveau ${need} (ou un ${label} inconnu à 25 % de confiance)` : `Il faut un ${label} dans l'équipe` };
       if (this.buildings.some((b) => b.type === type && b.owner === undefined)) return { ok: false, reason: "Déjà construit" };

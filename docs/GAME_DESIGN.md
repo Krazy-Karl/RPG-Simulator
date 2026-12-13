@@ -325,3 +325,7 @@ Réservées à leur classe. Les armes magiques lancent des projectiles de lumiè
 La plupart des inconnus et habitants sont des civils : ≈ 55 % n'ont qu'un métier, sans rien de guerrier ;
 ≈ 20 % sont des artisans qui savent aussi se battre (métier + classe secondaire) ; ≈ 25 % sont des combattants
 de métier (classe principale, la moitié avec un métier secondaire).
+- Deux métiers (civils) : un PNJ civil peut avoir un second métier à la place d'une classe (≈ 28 % des PNJ). Paires complémentaires
+  (affinité : progression plus rapide et synergie) : fermier-cuisinier, chasseur-cuisinier, mineur-forgeron, bûcheron-bâtisseur,
+  cueilleur-druide, cueilleur-cuisinier, érudit-druide, bâtisseur-forgeron, bûcheron-druide, chasseur-cueilleur.
+  Le second métier a son propre arbre (rangs 1-2) ; le chef peut aussi le choisir à la création.
