@@ -1106,7 +1106,10 @@ export class GameScene extends Phaser.Scene {
     // Pincer à deux doigts : zoom (annule le toucher en cours)
     const p1 = this.input.pointer1;
     const p2 = this.input.pointer2;
-    if (p1?.isDown && p2?.isDown && !this.overUI(p1)) {
+    // Doigt fantôme : Phaser croit le 2e doigt encore posé alors qu'il a été levé → on le relâche
+    const touches = (window as unknown as { __touches?: number }).__touches;
+    if (touches !== undefined && touches < 2 && p2?.isDown) p2.reset();
+    if (p1?.isDown && p2?.isDown && (touches === undefined || touches >= 2) && !this.overUI(p1)) {
       const d = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
       if (this.pinchDist > 0 && d > 0) this.setZoom(this.zoom * (d / this.pinchDist));
       this.pinchDist = d;
