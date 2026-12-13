@@ -1,6 +1,14 @@
 import Phaser from "phaser";
 import dungeonUrl from "../assets/kenney/tiny-dungeon.png";
 import townUrl from "../assets/kenney/tiny-town.png";
+import uiPanel from "../assets/kenney/ui/panel_brown.png";
+import uiInset from "../assets/kenney/ui/panelInset_brown.png";
+import uiBtn from "../assets/kenney/ui/buttonLong_brown.png";
+import uiBtnDown from "../assets/kenney/ui/buttonLong_brown_pressed.png";
+import uiBtnOn from "../assets/kenney/ui/buttonLong_beige.png";
+import uiBtnOnDown from "../assets/kenney/ui/buttonLong_beige_pressed.png";
+import uiBtnGrey from "../assets/kenney/ui/buttonLong_grey.png";
+import uiBtnGreyDown from "../assets/kenney/ui/buttonLong_grey_pressed.png";
 import { TILE } from "../config";
 import { HERO_SKIN, SKINS } from "../game/appearance";
 import { WORKSHOP_COLORS, WORKSHOPS } from "../game/buildings";
@@ -18,9 +26,21 @@ export class BootScene extends Phaser.Scene {
   preload() {
     this.load.image("sheet-town", townUrl);
     this.load.image("sheet-dungeon", dungeonUrl);
+    // Interface : pack Kenney « UI Pack : RPG Extension » (CC0)
+    this.load.image("ui-panel", uiPanel);
+    this.load.image("ui-inset", uiInset);
+    this.load.image("ui-btn", uiBtn);
+    this.load.image("ui-btn-down", uiBtnDown);
+    this.load.image("ui-btn-on", uiBtnOn);
+    this.load.image("ui-btn-on-down", uiBtnOnDown);
+    this.load.image("ui-btn-grey", uiBtnGrey);
+    this.load.image("ui-btn-grey-down", uiBtnGreyDown);
   }
 
   create() {
+    // L'interface n'est pas du pixel art : lissage pour ces textures-là
+    this.makeDarkPanel();
+    for (const k of ["ui-panel", "ui-panel-dark", "ui-inset", "ui-btn", "ui-btn-down", "ui-btn-on", "ui-btn-on-down", "ui-btn-grey", "ui-btn-grey-down"]) this.textures.get(k).setFilter(Phaser.Textures.FilterMode.LINEAR);
     this.makeTiles();
     this.makeLight();
     this.makeObjects();
@@ -96,6 +116,24 @@ export class BootScene extends Phaser.Scene {
       ctx.fillStyle = "#3f78c0";
       for (const [x, y, w] of [[6, 6, 3], [1, 8, 2], [12, 13, 3]]) ctx.fillRect(x0 + x * k, y * k, w * k, k);
     });
+  }
+
+  /** Panneau sombre encadré de bois : le cadre du panneau Kenney, l'intérieur assombri (plus reposant pour les yeux). */
+  private makeDarkPanel() {
+    const src = this.textures.get("ui-panel").getSourceImage() as HTMLImageElement;
+    const tex = this.textures.createCanvas("ui-panel-dark", src.width, src.height)!;
+    const ctx = tex.getContext();
+    ctx.drawImage(src, 0, 0);
+    const b = 7; // épaisseur du cadre
+    ctx.fillStyle = "rgba(28, 20, 15, 0.94)";
+    ctx.beginPath();
+    ctx.roundRect(b, b, src.width - 2 * b, src.height - 2 * b, 4);
+    ctx.fill();
+    // fin liseré doré à l'intérieur du cadre
+    ctx.strokeStyle = "rgba(233, 196, 106, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(b + 0.5, b + 0.5, src.width - 2 * b - 1, src.height - 2 * b - 1);
+    tex.refresh();
   }
 
   /** Halo de lumière (dégradé radial) utilisé pour éclairer la nuit. */

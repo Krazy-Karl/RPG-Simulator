@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { UIButton } from "./ui/UIButton";
 import { DPR, TILE } from "../config";
 import { BLUEPRINTS, bedsOf, WORKSHOPS, type BuildingType, buildingName, canAddFloor, comfortOf, floorCost, floorsOf, FURNITURE, FURNITURE_LIST, furnitureOf, isHouse, maxHp, remaining, repairCost, slotsPerFloor } from "../game/buildings";
 import { relationColor, relationLabel } from "../game/factions";
@@ -23,10 +24,10 @@ import type { GameScene } from "./GameScene";
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const COL = {
   panel: 0x101813,
-  edge: 0x34463a,
-  card: 0x1c2a21,
+  edge: 0x8a6239,
+  card: 0x3b2a1c,
   text: "#f1ede2",
-  muted: "#aab5a6",
+  muted: "#e2cba4",
   good: 0x7cc36b,
   warn: 0xe9a93c,
   bad: 0xe0604c,
@@ -43,6 +44,8 @@ const SPEEDS = [
 
 type Text = Phaser.GameObjects.Text;
 type Rect = Phaser.GameObjects.Rectangle;
+type Panel = Phaser.GameObjects.NineSlice;
+type Btn = UIButton;
 type Img = Phaser.GameObjects.Image;
 type Box = Phaser.GameObjects.Container;
 type Bar = { bg: Rect; fill: Rect };
@@ -60,27 +63,27 @@ export class UIScene extends Phaser.Scene {
   private hud: Phaser.GameObjects.GameObject[] = [];
 
   // HUD
-  private stockBg!: Rect;
+  private stockBg!: Panel;
   private stockIcons: Img[] = [];
   private stockTexts: Text[] = [];
   private capText!: Text;
   private clockText!: Text;
-  private speedBtns: Text[] = [];
-  private gearBtn!: Text;
-  private eyeBtn!: Text;
-  private chipBg!: Rect;
+  private speedBtns: Btn[] = [];
+  private gearBtn!: Btn;
+  private eyeBtn!: Btn;
+  private chipBg!: Panel;
   private chipFace!: Img;
   private chipName!: Text;
   private chipStatus!: Text;
   private chipBars: Bar[] = [];
   private team: { id: number; bg: Rect; face: Img }[] = [];
-  private allBtn: Text | null = null;
+  private allBtn: Btn | null = null;
   private teamKey = "";
-  private buildBtn!: Text;
-  private villageBtn!: Text;
-  private followBtn!: Text;
-  private zoomOut!: Text;
-  private zoomIn!: Text;
+  private buildBtn!: Btn;
+  private villageBtn!: Btn;
+  private followBtn!: Btn;
+  private zoomOut!: Btn;
+  private zoomIn!: Btn;
   private ordersText!: Text;
 
   // Fenêtres
@@ -89,11 +92,11 @@ export class UIScene extends Phaser.Scene {
   private sh!: {
     face: Img; name: Text; cls: Text; ability: Text; traits: Text; status: Text;
     stats: { bar: Bar; val: Text }[]; slots: { bg: Rect; icon: Img; n: Text }[];
-    occ: Text; talents: Text; skills: { lvl: Text; bar: Bar }[]; perks: Text;
+    occ: Btn; talents: Btn; skills: { lvl: Text; bar: Bar }[]; perks: Text;
   };
   private village!: Box;
   private vl!: {
-    title: Text; team: Text; next: Text; reqs: Text; cost: Text; upgrade: Text; hint: Text; neighbors: Text; research: Text;
+    title: Text; team: Text; next: Text; reqs: Text; cost: Text; upgrade: Btn; hint: Text; neighbors: Text; research: Text;
     cells: { id: TechId; bg: Rect; state: Text; name: Text }[];
   };
   private menu!: Box;
@@ -101,10 +104,10 @@ export class UIScene extends Phaser.Scene {
   private bldPanel: Box | null = null;
   private placeBar!: Box;
   private placeText!: Text;
-  private placeOk!: Text;
-  private placeAgain!: Text;
+  private placeOk!: Btn;
+  private placeAgain!: Btn;
   private gearPanel!: Box;
-  private newGameBtn!: Text;
+  private newGameBtn!: Btn;
   private confirmNew = false;
   private npcPanel!: Box;
   private npcId: number | null = null;
@@ -113,10 +116,10 @@ export class UIScene extends Phaser.Scene {
   private npcTraits!: Text;
   private npcTrustFill!: Rect;
   private npcTrustText!: Text;
-  private npcRecruit!: Text;
-  private npcFight!: Text;
-  private npcChat!: Text;
-  private npcGift!: Text;
+  private npcRecruit!: Btn;
+  private npcFight!: Btn;
+  private npcChat!: Btn;
+  private npcGift!: Btn;
   private confirmFight = false;
   private factionsBox!: Box;
   private factionsText!: Text;
@@ -124,8 +127,8 @@ export class UIScene extends Phaser.Scene {
   private talents!: Box;
   private talentTitle!: Text;
   private sheetGear!: Text;
-  private talentMainBtn!: Text;
-  private talentSubBtn!: Text;
+  private talentMainBtn!: Btn;
+  private talentSubBtn!: Btn;
   private talentPoints!: Text;
   private skillRows: { lvl: Text; fill: Rect }[] = [];
   private perkCells: { id: PerkId; bg: Rect; name: Text; cost: Text }[] = [];
@@ -175,12 +178,12 @@ export class UIScene extends Phaser.Scene {
     this.createTalents();
     this.createFactions();
 
-    this.toastText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setDepth(90).setBackgroundColor("#000000cc").setPadding(10, 6, 10, 6).setVisible(false).setInteractive({ useHandCursor: true });
+    this.toastText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setDepth(90).setBackgroundColor("#1e120ae0").setPadding(10, 6, 10, 6).setVisible(false).setInteractive({ useHandCursor: true });
     this.onTap(this.toastText, () => this.openLog()); // toucher un message : le journal
     this.hint = this.text(0, 0, "Touche un arbre, un rocher, un buisson : il le récolte · Appui long + glisser : une zone\nGlisser : déplacer la vue · Pincer ou − / + : zoom · Appui long sur un portrait : groupe · 👁 : masquer l'interface", 12)
       .setOrigin(0.5)
       .setAlign("center")
-      .setBackgroundColor("#000000aa")
+      .setBackgroundColor("#1e120ab8")
       .setPadding(10, 6, 10, 6)
       .setDepth(30);
     this.time.delayedCall(12000, () => this.tweens.add({ targets: this.hint, alpha: 0, duration: 800 }));
@@ -213,18 +216,26 @@ export class UIScene extends Phaser.Scene {
   // ---------- Briques ----------
 
   private text(x: number, y: number, s: string, size = 13, color = COL.text): Text {
-    return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color, resolution: DPR }).setDepth(21);
+    // Légère ombre portée : texte plus lisible sur le bois et la carte
+    return this.add.text(x, y, s, { fontFamily: FONT, fontSize: `${size}px`, color, resolution: DPR }).setDepth(21).setShadow(1, 1, "#000000", 2, false, true);
   }
 
-  private panel(w: number, h: number, alpha = 0.9): Rect {
-    return this.add.rectangle(0, 0, w, h, COL.panel, alpha).setOrigin(0).setStrokeStyle(1, COL.edge).setDepth(15).setInteractive();
+  /** Panneau en bois (pack Kenney RPG, CC0), en double résolution réduite de moitié. */
+  private panel(w: number, h: number, alpha = 0.9): Panel {
+    const p = this.add.nineslice(0, 0, "ui-panel-dark", undefined, w * 2, h * 2, 28, 28, 28, 28).setOrigin(0).setScale(0.5).setAlpha(Math.min(1, alpha + 0.05)).setDepth(15);
+    p.setInteractive(new Phaser.Geom.Rectangle(0, 0, w * 2, h * 2), Phaser.Geom.Rectangle.Contains);
+    return p;
   }
 
-  private button(label: string, onTap: () => void, size = 14, x = 0, y = 0): Text {
-    const t = this.add
-      .text(x, y, label, { fontFamily: FONT, fontSize: `${size}px`, color: COL.text, backgroundColor: COL.btn, padding: { x: 9, y: 5 } })
-      .setDepth(22)
-      .setInteractive({ useHandCursor: true });
+  /** Redimensionner un panneau (taille à l'écran). */
+  private sizePanel(p: Panel, w: number, h: number) {
+    p.setSize(w * 2, h * 2);
+    (p.input?.hitArea as Phaser.Geom.Rectangle | undefined)?.setTo(0, 0, w * 2, h * 2);
+    return p;
+  }
+
+  private button(label: string, onTap: () => void, size = 14, x = 0, y = 0): Btn {
+    const t = new UIButton(this, x, y, label, { fontFamily: FONT, fontSize: `${size}px`, resolution: DPR }).setDepth(22);
     this.onTap(t, onTap);
     return t;
   }
@@ -313,7 +324,7 @@ export class UIScene extends Phaser.Scene {
       this.stockTexts.push(this.text(0, 0, "0", 14));
     }
     this.capText = this.text(0, 0, "", 11, COL.muted);
-    this.clockText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setBackgroundColor("#101813d9").setPadding(9, 5, 9, 5);
+    this.clockText = this.text(0, 0, "", 13).setOrigin(0.5, 0).setBackgroundColor("#2a1a0edd").setPadding(9, 5, 9, 5);
     this.speedBtns = SPEEDS.map((s) => this.button(s.label, () => this.gs.registry.set("speed", s.value), 12));
     this.gearBtn = this.button("⚙", () => this.toggleGear(), 12);
     this.eyeBtn = this.button("👁", () => this.toggleHud(), 12);
@@ -325,10 +336,10 @@ export class UIScene extends Phaser.Scene {
     this.chipStatus = this.text(0, 0, "", 11, COL.muted);
     for (let i = 0; i < 3; i++) this.chipBars.push(this.bar(0, 0, 56, 5));
 
-    this.buildBtn = this.button("🔨", () => this.openMenu(), 16);
-    this.villageBtn = this.button("🏛", () => this.openModal(this.village), 16);
-    this.drawerBtn = this.button("☰", () => this.toggleDrawer(), 16);
-    this.peopleBtn = this.button("👥", () => this.openPeople(), 16);
+    this.buildBtn = this.button("🔨", () => this.openMenu(), 16).setCaption("Construire");
+    this.villageBtn = this.button("🏛", () => this.openModal(this.village), 16).setCaption("Village");
+    this.drawerBtn = this.button("☰", () => this.toggleDrawer(), 16).setCaption("Menu");
+    this.peopleBtn = this.button("👥", () => this.openPeople(), 16).setCaption("Équipe");
     this.followBtn = this.button("◎", () => this.game.events.emit("cam:follow"), 14);
     this.zoomOut = this.button("−", () => this.game.events.emit("cam:zoom", 1 / 1.25), 14);
     this.zoomIn = this.button("+", () => this.game.events.emit("cam:zoom", 1.25), 14);
@@ -971,7 +982,7 @@ export class UIScene extends Phaser.Scene {
       this.game.events.emit(ev, b.id);
       close();
     }, 12);
-    const btns: Text[] = [];
+    const btns: Btn[] = [];
     let info = bp.desc;
     const floors = floorsOf(b);
     const maxF = bp.maxFloors ?? 1;
@@ -1334,11 +1345,13 @@ export class UIScene extends Phaser.Scene {
     this.followBtn.setPosition(W - 8 - this.followBtn.width, H - 8 - this.followBtn.height);
     this.zoomIn.setPosition(this.followBtn.x - 3 - this.zoomIn.width, this.followBtn.y);
     this.zoomOut.setPosition(this.zoomIn.x - 3 - this.zoomOut.width, this.followBtn.y);
-    this.drawerBtn.setPosition(this.zoomOut.x - 8 - this.drawerBtn.width, this.followBtn.y);
-    this.peopleBtn.setPosition(this.drawerBtn.x - 4 - this.peopleBtn.width, this.followBtn.y);
-    this.villageBtn.setPosition(this.peopleBtn.x - 4 - this.villageBtn.width, this.followBtn.y);
-    this.buildBtn.setPosition(this.villageBtn.x - 4 - this.buildBtn.width, this.followBtn.y);
-    this.ordersText.setPosition(W - 10, this.followBtn.y - 5);
+    // Barre du bas : alignée sur le bas de l'écran (les boutons à légende sont plus hauts)
+    const bottom = this.followBtn.y + this.followBtn.height;
+    this.drawerBtn.setPosition(this.zoomOut.x - 8 - this.drawerBtn.width, bottom - this.drawerBtn.height);
+    this.peopleBtn.setPosition(this.drawerBtn.x - 4 - this.peopleBtn.width, bottom - this.peopleBtn.height);
+    this.villageBtn.setPosition(this.peopleBtn.x - 4 - this.villageBtn.width, bottom - this.villageBtn.height);
+    this.buildBtn.setPosition(this.villageBtn.x - 4 - this.buildBtn.width, bottom - this.buildBtn.height);
+    this.ordersText.setPosition(W - 10, this.buildBtn.y - 5);
 
     for (const m of this.modals) if (m.visible) this.fit(m);
     const psc = Math.min(1, (W - 16) / this.placeBar.width);
@@ -1367,7 +1380,7 @@ export class UIScene extends Phaser.Scene {
       x += 18 + this.stockTexts[k].width + 10;
     });
     this.capText.setText(`🪙${c.coins}  ${c.stock.total()}/${c.stock.cap()}`).setPosition(x, 15).setColor(c.stock.free() === 0 ? "#f08a7a" : COL.muted);
-    this.stockBg.setPosition(8, 8).setSize(x + this.capText.width + 8 - 8, 28);
+    this.sizePanel(this.stockBg.setPosition(8, 8), x + this.capText.width + 8 - 8, 30);
     this.clockText.setText(c.clock.label());
     const speed = this.gs.registry.get("speed") as number;
     this.speedBtns.forEach((b, i) => b.setBackgroundColor(SPEEDS[i].value === speed ? COL.btnOn : COL.btn));
@@ -1384,7 +1397,7 @@ export class UIScene extends Phaser.Scene {
     vals.forEach(([r, low], i) => this.setBar(this.chipBars[i], r, r < low * 0.6 ? COL.bad : r < low ? COL.warn : COL.good));
     const n = v.orderCount;
     this.ordersText.setText(n > 0 ? `${n} ordre${n > 1 ? "s" : ""} en file` : "");
-    this.villageBtn.setText(`🏛 ${c.teamSize()}/${c.teamCap()}`);
+    this.villageBtn.setText("🏛").setCaption(`Village ${c.teamSize()}/${c.teamCap()}`);
     if (this.hudVisible) this.layoutRight();
 
     if (this.sheet.visible) this.refreshSheet(v);
@@ -1421,16 +1434,18 @@ export class UIScene extends Phaser.Scene {
 
   /** Les boutons du bas à droite changent de largeur (texte du village) : on les recale. */
   private layoutRight() {
-    this.drawerBtn.setPosition(this.zoomOut.x - 8 - this.drawerBtn.width, this.followBtn.y);
-    this.peopleBtn.setPosition(this.drawerBtn.x - 4 - this.peopleBtn.width, this.followBtn.y);
-    this.villageBtn.setPosition(this.peopleBtn.x - 4 - this.villageBtn.width, this.followBtn.y);
-    this.buildBtn.setPosition(this.villageBtn.x - 4 - this.buildBtn.width, this.followBtn.y);
+    // Barre du bas : alignée sur le bas de l'écran (les boutons à légende sont plus hauts)
+    const bottom = this.followBtn.y + this.followBtn.height;
+    this.drawerBtn.setPosition(this.zoomOut.x - 8 - this.drawerBtn.width, bottom - this.drawerBtn.height);
+    this.peopleBtn.setPosition(this.drawerBtn.x - 4 - this.peopleBtn.width, bottom - this.peopleBtn.height);
+    this.villageBtn.setPosition(this.peopleBtn.x - 4 - this.villageBtn.width, bottom - this.villageBtn.height);
+    this.buildBtn.setPosition(this.villageBtn.x - 4 - this.buildBtn.width, bottom - this.buildBtn.height);
   }
 
   // ---------- Volet latéral : tous les menus, en icônes ----------
 
-  private drawerBtn!: Text;
-  private peopleBtn!: Text;
+  private drawerBtn!: Btn;
+  private peopleBtn!: Btn;
   private drawer: Box | null = null;
 
   private toggleDrawer() {

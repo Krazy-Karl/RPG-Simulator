@@ -7,7 +7,7 @@ import { SKINS } from "../game/appearance";
 import { NAMES } from "../game/traits";
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-const COL = { bg: 0x142017, card: 0x1c2a21, on: 0x2f5d2c, edge: 0x34463a, gold: 0xe9c46a, text: "#f1ede2", muted: "#aab5a6" };
+const COL = { bg: 0x1f140c, card: 0x3a2617, on: 0x7a5a2e, edge: 0x8a6239, gold: 0xe9c46a, text: "#fbf3e2", muted: "#e2cba4" };
 
 type Spec = { kind: "class"; id: ClassId } | { kind: "job"; id: JobId };
 
@@ -69,7 +69,7 @@ export class NewGameScene extends Phaser.Scene {
   private companions: PeopleId[] = ["human", "human"];
 
   private button(x: number, y: number, label: string, onTap: () => void, size = 13, on = false) {
-    const t = this.text(x, y, label, size).setBackgroundColor(on ? "#3f7f3a" : "#243329").setPadding(10, 6, 10, 6).setInteractive({ useHandCursor: true });
+    const t = this.text(x, y, label, size).setBackgroundColor(on ? "#b8863e" : "#5a3a1f").setPadding(10, 6, 10, 6).setInteractive({ useHandCursor: true });
     t.on("pointerdown", onTap);
     return t;
   }
@@ -113,7 +113,7 @@ export class NewGameScene extends Phaser.Scene {
     // Identité
     items.push(this.add.rectangle(10, 62, 76, 76, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge));
     items.push(this.add.image(48, 100, SKINS[this.skinIdx] ? `char-${SKINS[this.skinIdx]}` : "villager").setScale(3));
-    const name = this.text(96, 64, `✎ ${this.heroName}`, 16).setFontStyle("bold").setBackgroundColor("#0d140f").setPadding(8, 4, 8, 4).setInteractive({ useHandCursor: true });
+    const name = this.text(96, 64, `✎ ${this.heroName}`, 16).setFontStyle("bold").setBackgroundColor("#140c06").setPadding(8, 4, 8, 4).setInteractive({ useHandCursor: true });
     name.on("pointerdown", () => {
       const n = window.prompt("Nom de ton chef", this.heroName);
       if (n && n.trim()) this.heroName = n.trim().slice(0, 16);
