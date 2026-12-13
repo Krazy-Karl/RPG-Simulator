@@ -304,11 +304,23 @@ export class UIScene extends Phaser.Scene {
   }
 
   private openModal(box: Box) {
-    for (const m of this.modals) if (m !== box) m.setVisible(false);
-    this.bldPanel?.destroy();
-    this.bldPanel = null;
+    this.closeWindows(box);
     this.fit(box);
     box.setVisible(true);
+  }
+
+  /** Une seule fenêtre à la fois : en ouvrir une ferme toutes les autres (plus de fenêtres superposées). */
+  private closeWindows(keep?: Phaser.GameObjects.GameObject) {
+    for (const m of this.modals) if (m !== keep) m.setVisible(false);
+    for (const b of [this.occMenu, this.talents, this.classBox]) if (b && b !== keep) b.setVisible(false);
+    const dyn: (keyof this)[] = ["bldPanel", "interior", "toolsBox", "gearBox", "strangersBox", "peopleBox", "councilBox", "logBox", "tradeBox", "drawer"] as (keyof this)[];
+    for (const k of dyn) {
+      const b = this[k] as unknown as Box | null;
+      if (b && b !== keep) {
+        b.destroy();
+        (this as unknown as Record<string, unknown>)[k as string] = null;
+      }
+    }
   }
 
   private closeBtn(w: number, box: () => Box) {
@@ -693,6 +705,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Outils du village : nombre, coût, commande à la forge (fabriqués par un Forgeron). */
   openTools() {
+    this.closeWindows();
     this.toolsBox?.destroy();
     const c = this.colony;
     const w = 600;
@@ -751,6 +764,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Équipement du personnage choisi : changer à la main (verrouille), enchanter, et ses savoir-faire. */
   openGear() {
+    this.closeWindows();
     this.gearBox?.destroy();
     const c = this.colony;
     const v = this.gs.sel;
@@ -831,6 +845,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Nommer les leaders : un appui fait défiler les villageois (puis « personne »). */
   openCouncil() {
+    this.closeWindows();
     this.councilBox?.destroy();
     const c = this.colony;
     const w = 520;
@@ -1157,6 +1172,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   private openOccupations() {
+    this.closeWindows(this.occMenu);
     this.fit(this.occMenu);
     this.occMenu.setVisible(true);
   }
@@ -1269,6 +1285,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   private openTalents() {
+    this.closeWindows(this.talents);
     this.fit(this.talents);
     this.talents.setVisible(true);
   }
@@ -1454,6 +1471,7 @@ export class UIScene extends Phaser.Scene {
       this.drawer = null;
       return;
     }
+    this.closeWindows();
     const { W, H } = this.view();
     const w = 210;
     const entries: [string, string, () => void][] = [
@@ -1490,6 +1508,7 @@ export class UIScene extends Phaser.Scene {
 
   openLog() {
     const keepY = this.logBox?.y;
+    this.closeWindows();
     this.logBox?.destroy();
     const w = 620;
     const rowH = 30;
@@ -1516,6 +1535,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Hameaux et villes connus : aller y commercer. */
   openTradeList() {
+    this.closeWindows();
     this.tradeBox?.destroy();
     const c = this.colony;
     const known = c.hamlets.filter((h) => c.fog.isExplored(h));
@@ -1548,6 +1568,7 @@ export class UIScene extends Phaser.Scene {
   /** Marché d'un hameau : acheter (à gauche) et vendre (à droite). */
   openTrade(hm: Hamlet) {
     const keepY = this.tradeBox?.y;
+    this.closeWindows();
     this.tradeBox?.destroy();
     const c = this.colony;
     const m = c.market(hm);
@@ -1589,6 +1610,7 @@ export class UIScene extends Phaser.Scene {
   private peopleBox: Box | null = null;
 
   openPeople() {
+    this.closeWindows();
     this.peopleBox?.destroy();
     const c = this.colony;
     const team = c.villagers.filter((v) => v.recruited);
@@ -1629,6 +1651,7 @@ export class UIScene extends Phaser.Scene {
   private strangersBox: Box | null = null;
 
   openStrangers() {
+    this.closeWindows();
     this.strangersBox?.destroy();
     const c = this.colony;
     const met = c.villagers.filter((v) => !v.recruited && !v.raider && v.met);
