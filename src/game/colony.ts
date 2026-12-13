@@ -367,10 +367,16 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   /** Spécialité d'un PNJ : une classe ou un métier en principal, parfois l'autre en secondaire (souvent lié). */
+  /**
+   * Spécialités d'un PNJ : la plupart sont des civils (un métier, sans rien de guerrier) ;
+   * quelques artisans savent aussi se battre ; une minorité sont des combattants de métier.
+   * ≈ 55 % civils purs · 20 % métier + classe secondaire · 25 % combattants (dont la moitié avec un métier).
+   */
   rollSpec(v: Villager) {
     const pickClass = () => CLASS_LIST[Math.floor(Math.random() * CLASS_LIST.length)];
     const pickJob = () => JOB_LIST[Math.floor(Math.random() * JOB_LIST.length)];
-    if (Math.random() < 0.5) {
+    const r = Math.random();
+    if (r < 0.25) {
       v.mainKind = "class";
       v.cls = pickClass();
       v.job = null;
@@ -382,7 +388,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       v.mainKind = "job";
       v.job = pickJob();
       v.cls = "commoner";
-      if (Math.random() < 0.45) {
+      if (r < 0.45) {
         const aff = JOBS[v.job as JobId].affinity;
         v.cls = Math.random() < 0.6 ? aff[Math.floor(Math.random() * aff.length)] : pickClass();
       }

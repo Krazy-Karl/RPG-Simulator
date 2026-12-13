@@ -319,3 +319,9 @@ Réservées à leur classe. Les armes magiques lancent des projectiles de lumiè
   Chaque hameau a aussi son peuple.
 - Création en 3 étapes : le monde (graine, taille, évolution) · le chef (nom modifiable, homme/femme, apparence, peuple, spécialités) ·
   le départ : Colons ★, Pionniers ★★, Marchand ambulant ★★, Ermite ★★★, Rescapés ★★★, avec le peuple de chaque compagnon.
+
+## Spécialités des PNJ (v6)
+
+La plupart des inconnus et habitants sont des civils : ≈ 55 % n'ont qu'un métier, sans rien de guerrier ;
+≈ 20 % sont des artisans qui savent aussi se battre (métier + classe secondaire) ; ≈ 25 % sont des combattants
+de métier (classe principale, la moitié avec un métier secondaire).
