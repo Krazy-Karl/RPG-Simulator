@@ -5,6 +5,7 @@
 import { MAP_H, MAP_W } from "../config";
 import type { Colony } from "./colony";
 import type { Point } from "./pathfinding";
+import { type PeopleId, PEOPLES } from "./peoples";
 
 export const CHUNK = 16;
 export const chunksX = () => Math.ceil(MAP_W / CHUNK);
@@ -44,9 +45,9 @@ export class Fog {
   }
 
   /** Portée de vue d'un villageois : 4 cases, +2 pour un éclaireur ou un rôdeur, +1 sur un plateau. */
-  sight(v: { occupation: string; cls: string; tile: Point }) {
+  sight(v: { occupation: string; cls: string; tile: Point; race: PeopleId }) {
     // En hauteur (plateau, colline), on voit bien plus loin
-    return 4 + (v.occupation === "explore" ? 1 : 0) + (v.cls === "ranger" ? 2 : 0) + 3 * this.c.world.heightAt(v.tile);
+    return 4 + (v.occupation === "explore" ? 1 : 0) + (v.cls === "ranger" ? 2 : 0) + (PEOPLES[v.race]?.sight ?? 0) + 3 * this.c.world.heightAt(v.tile);
   }
 
   update(dt: number) {

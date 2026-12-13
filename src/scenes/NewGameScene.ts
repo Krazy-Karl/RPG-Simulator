@@ -2,6 +2,9 @@ import { DPR, MAP_SIZES, type MapSize } from "../config";
 import Phaser from "phaser";
 import { CLASS_LIST, CLASSES, type ClassId, EVOLUTIONS } from "../game/classes";
 import { hasAffinity, JOB_LIST, type JobId, JOBS } from "../game/jobs";
+import { type PeopleId, PEOPLE_LIST, PEOPLES, peopleUnlocked, type ScenarioId, SCENARIO_LIST, SCENARIOS } from "../game/peoples";
+import { SKINS } from "../game/appearance";
+import { NAMES } from "../game/traits";
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const COL = { bg: 0x142017, card: 0x1c2a21, on: 0x2f5d2c, edge: 0x34463a, gold: 0xe9c46a, text: "#f1ede2", muted: "#aab5a6" };
@@ -57,69 +60,133 @@ export class NewGameScene extends Phaser.Scene {
     return hasAffinity(job, cls);
   }
 
+  private step = 1;
+  private heroName = "Kael";
+  private gender: "h" | "f" = "h";
+  private skinIdx = 0;
+  private race: PeopleId = "human";
+  private scenario: ScenarioId = "pioneers";
+  private companions: PeopleId[] = ["human", "human"];
+
+  private button(x: number, y: number, label: string, onTap: () => void, size = 13, on = false) {
+    const t = this.text(x, y, label, size).setBackgroundColor(on ? "#3f7f3a" : "#243329").setPadding(10, 6, 10, 6).setInteractive({ useHandCursor: true });
+    t.on("pointerdown", onTap);
+    return t;
+  }
+
   private draw() {
     this.root?.destroy();
-    const W = 820;
     const items: Phaser.GameObjects.GameObject[] = [];
-    items.push(this.add.image(26, 26, "villager").setScale(1.1));
-    items.push(this.text(50, 12, "Nouvelle partie", 20).setFontStyle("bold"));
-    items.push(this.text(52, 38, "Une spécialité principale (classe ou métier), et si tu veux une secondaire de l'autre type", 11, COL.muted));
+    const titles = ["Le monde", "Ton chef", "Ton départ"];
+    items.push(this.add.image(26, 26, SKINS[this.skinIdx] ? `char-${SKINS[this.skinIdx]}` : "villager").setScale(1.1));
+    items.push(this.text(50, 10, "Nouvelle partie", 20).setFontStyle("bold"));
+    items.push(this.text(52, 36, `Étape ${this.step} sur 3 · ${titles[this.step - 1]}`, 12, COL.muted));
+    if (this.step === 1) this.drawWorld(items);
+    else if (this.step === 2) this.drawChief(items);
+    else this.drawStart(items);
+    // Navigation
+    if (this.step > 1) items.push(this.button(10, 318, "‹ Retour", () => { this.step--; this.draw(); }, 14));
+    const next = this.step < 3 ? this.button(0, 314, "Suivant ›", () => { this.step++; this.draw(); }, 16, true) : this.button(0, 314, "Commencer ▶", () => this.start(), 16, true);
+    next.setX(810 - next.width);
+    items.push(next);
+    this.root = this.add.container(0, 0, items);
+    this.layout();
+  }
 
-    // Spécialité principale : 4 classes + 10 métiers
-    items.push(this.text(10, 60, "Spécialité principale", 13, COL.muted));
+  /** Étape 1 : graine, taille de la carte, évolution du monde. */
+  private drawWorld(items: Phaser.GameObjects.GameObject[]) {
+    items.push(this.text(10, 64, "Monde", 13, COL.muted), this.text(10, 86, `Monde n° ${this.seed}`, 13));
+    items.push(this.button(190, 80, "Autre monde", () => { this.seed = Math.floor(Math.random() * 1e9); this.draw(); }, 12));
+    items.push(this.text(10, 124, "Taille de la carte", 13, COL.muted));
+    (Object.keys(MAP_SIZES) as MapSize[]).forEach((k, i) => {
+      items.push(...this.chip(10 + i * 160, 144, 150, 40, MAP_SIZES[k].name, k === "large" ? "128×96, deux villes" : "80×60, une ville", k === this.mapSize, false, () => { this.mapSize = k; this.draw(); }));
+    });
+    items.push(this.text(10, 198, "Évolution du monde sans toi", 13, COL.muted));
+    EVOLUTIONS.forEach((e, i) => {
+      items.push(...this.chip(10 + i * 160, 218, 150, 30, e.name, "", e.value === this.evolution, false, () => { this.evolution = e.value; this.draw(); }));
+    });
+    items.push(this.text(10, 256, EVOLUTIONS.find((e) => e.value === this.evolution)!.desc, 11, COL.muted));
+  }
+
+  /** Étape 2 : nom, genre, apparence, peuple, spécialités. */
+  private drawChief(items: Phaser.GameObjects.GameObject[]) {
+    // Identité
+    items.push(this.add.rectangle(10, 62, 76, 76, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge));
+    items.push(this.add.image(48, 100, SKINS[this.skinIdx] ? `char-${SKINS[this.skinIdx]}` : "villager").setScale(3));
+    const name = this.text(96, 64, `✎ ${this.heroName}`, 16).setFontStyle("bold").setBackgroundColor("#0d140f").setPadding(8, 4, 8, 4).setInteractive({ useHandCursor: true });
+    name.on("pointerdown", () => {
+      const n = window.prompt("Nom de ton chef", this.heroName);
+      if (n && n.trim()) this.heroName = n.trim().slice(0, 16);
+      this.draw();
+    });
+    items.push(name);
+    items.push(this.button(96, 100, "Autre nom", () => {
+      const pool = [...NAMES, "Kael", "Aria", "Elwen", "Torvin", "Maëlle", "Garrick"].filter((n) => n !== this.heroName);
+      this.heroName = pool[Math.floor(Math.random() * pool.length)];
+      this.draw();
+    }, 11));
+    items.push(this.button(190, 100, "Apparence ›", () => { this.skinIdx = (this.skinIdx + 1) % SKINS.length; this.draw(); }, 11));
+    items.push(this.button(96, 134, "Homme", () => { this.gender = "h"; this.draw(); }, 11, this.gender === "h"));
+    items.push(this.button(160, 134, "Femme", () => { this.gender = "f"; this.draw(); }, 11, this.gender === "f"));
+    // Peuple
+    items.push(this.text(10, 170, "Peuple", 13, COL.muted));
+    PEOPLE_LIST.forEach((id, i) => {
+      const unlocked = peopleUnlocked(id);
+      items.push(...this.chip(10 + (i % 3) * 102, 190 + Math.floor(i / 3) * 36, 98, 30, `${PEOPLES[id].name.split(" ")[0]}${unlocked ? "" : " 🔒"}`, "", id === this.race, false, () => {
+        if (!unlocked) return;
+        this.race = id;
+        this.draw();
+      }));
+    });
+    const p = PEOPLES[this.race];
+    items.push(this.text(10, 266, peopleUnlocked(this.race) ? p.desc : `${p.desc} (${p.locked?.how})`, 11, COL.muted).setWordWrapWidth(300));
+    // Spécialités (principale + secondaire facultative)
+    items.push(this.text(330, 64, "Spécialité principale", 13, COL.muted));
     const mains: Spec[] = [...CLASS_LIST.map((id) => ({ kind: "class" as const, id })), ...JOB_LIST.map((id) => ({ kind: "job" as const, id }))];
     mains.forEach((sp, i) => {
-      const x = 10 + (i % 7) * 115;
-      const y = 80 + Math.floor(i / 7) * 52;
       const on = sp.kind === this.main.kind && sp.id === this.main.id;
-      const desc = sp.kind === "class" ? CLASSES[sp.id].desc : JOBS[sp.id].desc;
-      items.push(...this.chip(x, y, 110, 46, this.specName(sp), desc, on, false, () => {
+      items.push(...this.chip(330 + (i % 4) * 120, 84 + Math.floor(i / 4) * 30, 116, 26, this.specName(sp), "", on, false, () => {
         this.main = sp;
         if (this.sub && this.sub.kind === sp.kind) this.sub = null;
         this.draw();
       }));
     });
-
-    // Secondaire : l'autre type
-    items.push(this.text(10, 190, "Spécialité secondaire (facultative, progresse moins vite ; ★ = affinité)", 13, COL.muted));
+    items.push(this.text(330, 210, "Secondaire (facultative, ★ = affinité)", 13, COL.muted));
     const subs: (Spec | null)[] = [null, ...(this.main.kind === "class" ? JOB_LIST.map((id) => ({ kind: "job" as const, id })) : CLASS_LIST.map((id) => ({ kind: "class" as const, id })))];
     subs.forEach((sp, i) => {
-      const x = 10 + (i % 6) * 134;
-      const y = 210 + Math.floor(i / 6) * 32;
-      const on = sp === null ? this.sub === null : !!this.sub && this.sub.id === sp.id;
-      items.push(...this.chip(x, y, 128, 28, sp ? this.specName(sp) : "Aucune", "", on, !!sp && this.affine(this.main, sp), () => {
-        this.sub = sp;
-        this.draw();
-      }));
+      const on = sp === null ? this.sub === null : !!this.sub && this.sub.kind === sp.kind && this.sub.id === sp.id;
+      items.push(...this.chip(330 + (i % 6) * 80, 230 + Math.floor(i / 6) * 26, 76, 22, sp ? this.specName(sp).replace(/^\S+ /, "") : "Aucune", "", on, !!sp && this.affine(this.main, sp), () => { this.sub = sp; this.draw(); }));
     });
+  }
 
-    // Évolution du monde
-    const ey = 282;
-    items.push(this.text(10, ey, "Évolution du monde sans toi", 13, COL.muted));
-    EVOLUTIONS.forEach((e, i) => {
-      items.push(...this.chip(10 + i * 112, ey + 20, 106, 28, e.name, "", e.value === this.evolution, false, () => {
-        this.evolution = e.value;
+  /** Étape 3 : scénario de départ et peuple des compagnons. */
+  private drawStart(items: Phaser.GameObjects.GameObject[]) {
+    items.push(this.text(10, 64, "Comment commences-tu ?", 13, COL.muted));
+    SCENARIO_LIST.forEach((id, i) => {
+      const sc = SCENARIOS[id];
+      items.push(...this.chip(10, 84 + i * 42, 260, 38, `${sc.name}  ${"★".repeat(sc.stars)}${"☆".repeat(3 - sc.stars)}`, "", id === this.scenario, false, () => {
+        this.scenario = id;
+        this.companions = Array.from({ length: SCENARIOS[id].companions }, (_, k) => this.companions[k] ?? "human");
         this.draw();
       }));
     });
-    items.push(this.text(10, ey + 56, EVOLUTIONS.find((e) => e.value === this.evolution)!.desc, 11, COL.muted));
-    items.push(this.text(470, ey + 26, `Monde n° ${this.seed}`, 12, COL.muted));
-    (Object.keys(MAP_SIZES) as MapSize[]).forEach((k, i) => {
-      items.push(...this.chip(600 + i * 76, ey + 4, 70, 24, MAP_SIZES[k].name, "", k === this.mapSize, false, () => {
-        this.mapSize = k;
-        this.draw();
-      }));
-    });
-    const other = this.text(470, ey + 50, "Autre monde", 12).setBackgroundColor("#243329").setPadding(10, 6, 10, 6).setInteractive({ useHandCursor: true });
-    other.on("pointerdown", () => {
-      this.seed = Math.floor(Math.random() * 1e9);
-      this.draw();
-    });
-    const start = this.text(W - 10, ey + 44, "Commencer ▶", 16).setOrigin(1, 0).setBackgroundColor("#3f7f3a").setPadding(12, 8, 12, 8).setInteractive({ useHandCursor: true });
-    start.on("pointerdown", () => this.start());
-    items.push(other, start);
-    this.root = this.add.container(0, 0, items);
-    this.layout();
+    const sc = SCENARIOS[this.scenario];
+    items.push(this.add.rectangle(286, 84, 524, 208, COL.card).setOrigin(0).setStrokeStyle(1, COL.edge));
+    items.push(this.text(298, 92, sc.name, 16).setFontStyle("bold"));
+    items.push(this.text(298, 116, `Difficulté : ${["facile", "normale", "difficile"][sc.stars - 1]} · ${sc.coins} pièces${sc.companions ? ` · ${sc.companions} compagnon${sc.companions > 1 ? "s" : ""}` : " · seul"}`, 11, "#e9c46a"));
+    items.push(this.text(298, 138, sc.desc, 12).setWordWrapWidth(500));
+    if (sc.companions) {
+      items.push(this.text(298, 196, "Peuple de tes compagnons", 12, COL.muted));
+      for (let k = 0; k < sc.companions; k++) {
+        const cur = this.companions[k] ?? "human";
+        items.push(this.text(298, 222 + k * 32, `Compagnon ${k + 1}`, 12));
+        items.push(this.button(420, 216 + k * 32, `${PEOPLES[cur].name} ›`, () => {
+          const list = PEOPLE_LIST.filter((id) => peopleUnlocked(id));
+          this.companions[k] = list[(list.indexOf(cur) + 1) % list.length];
+          this.draw();
+        }, 12));
+      }
+    } else items.push(this.text(298, 196, "Tu pars seul : recrute des compagnons en chemin.", 12, COL.muted));
   }
 
   private layout() {
@@ -133,6 +200,6 @@ export class NewGameScene extends Phaser.Scene {
   private start() {
     const cls: ClassId = this.main.kind === "class" ? this.main.id : this.sub?.kind === "class" ? this.sub.id : "commoner";
     const job: JobId | null = this.main.kind === "job" ? this.main.id : this.sub?.kind === "job" ? this.sub.id : null;
-    this.scene.start("game", { fresh: true, seed: this.seed, opts: { evolution: this.evolution, mapSize: this.mapSize, heroClass: cls, heroJob: job, heroMain: this.main.kind } });
+    this.scene.start("game", { fresh: true, seed: this.seed, opts: { evolution: this.evolution, mapSize: this.mapSize, heroClass: cls, heroJob: job, heroMain: this.main.kind, heroName: this.heroName, heroGender: this.gender, heroSkin: SKINS[this.skinIdx], heroRace: this.race, scenario: this.scenario, companions: this.companions } });
   }
 }

@@ -343,6 +343,8 @@ export class GameScene extends Phaser.Scene {
       heroClass: CLASSES[cls] ? cls : "warrior",
       heroJob: job && JOBS[job] ? job : null,
       heroMain: params.get("main") === "job" ? "job" : "class",
+      scenario: (params.get("scenario") as NewGameOptions["scenario"]) || "pioneers",
+      heroRace: (params.get("race") as NewGameOptions["heroRace"]) || "human",
     });
   }
 
@@ -731,6 +733,7 @@ export class GameScene extends Phaser.Scene {
       ["build:undo", () => this.undoLastPlan()],
       ["build:cancel", () => this.stopPlacing()],
       ["cam:follow", () => this.select(this.sel)],
+      ["move:to", (p: Point) => this.moveGroup(this.colony.world.nearestWalkable(p), 0)],
       ["cam:look", (p: Point) => {
         const cam = this.cameras.main;
         cam.stopFollow();
@@ -1034,7 +1037,8 @@ export class GameScene extends Phaser.Scene {
     if (b && ham && !b.seen) return c.fog.isExplored(tile) ? this.moveGroup(tile, 0) : undefined; // caché par le brouillard
     if (ham) {
       const people = c.villagers.filter((v) => v.hamletId === ham.id).length;
-      return this.game.events.emit("toast", `${HAMLET_TIERS[ham.tier ?? 0]} de ${ham.name} · ${ham.pop} habitants (${people} visibles)`);
+      this.game.events.emit("toast", `${ham.city ? "Ville" : HAMLET_TIERS[ham.tier ?? 0]} de ${ham.name} · ${ham.pop} habitants (${people} visibles)`);
+      return this.game.events.emit("trade:open", ham.id); // son marché
     }
     if (b) return this.game.events.emit("bld:open", b.id);
     if (isHarvestable(c.world.objectAt(tile))) return this.queueHarvest(tile);

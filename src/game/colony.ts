@@ -2,7 +2,7 @@ import Phaser from "phaser";
 import { MAP_H, MAP_W, type MapSize } from "../config";
 import { BLUEPRINTS, UPGRADES, bedsOf, type Building, type BuildingType, canAddFloor, comfortOf, countFurniture, floorCost, floorsOf, FURNITURE, type FurnitureId, furnitureOf, isHouse, remaining } from "./buildings";
 import { GameClock } from "./clock";
-import { type Bag, bagIsEmpty, bagToString, type Caps, ITEM_LIST, Stock } from "./items";
+import { type Bag, bagIsEmpty, bagToString, type Caps, type Item, ITEM_LIST, ITEMS, Stock } from "./items";
 import { findPath, type Point } from "./pathfinding";
 import { MS_PER_GAME_HOUR, Villager, type VillagerSave } from "./Villager";
 import { type Beast, Wolf } from "./Wolf";
@@ -15,6 +15,8 @@ import { CLASS_GEAR, JOB_LIST, type JobId, JOBS, type ToolId, TOOL_LIST, TOOLS }
 import { Council, type LeaderRole } from "./leaders";
 import { Fog } from "./fog";
 import { LORE, type LoreId } from "./lore";
+import { type PeopleId, PEOPLES, type ScenarioId, SCENARIOS, unlockPeople } from "./peoples";
+import { buyPrice, freshMarket, GEAR_VALUE, sellPrice, VALUE } from "./economy";
 import { isWeapon, weaponAffinity, BAGS, type BagId, type Enchant, type TrinketId, TRINKETS, ARMORS, craftName, emptyArmory, type GearId, gearInfo, isGear, WEAPONS, type ArmorId, type WeaponId } from "./gear";
 import { CLASS_LIST, CLASSES } from "./classes";
 const CLASSES_NAME: Record<string, string> = Object.fromEntries(Object.entries(CLASSES).map(([k, v]) => [k, v.name]));
@@ -50,6 +52,7 @@ export interface ColonySave {
   leaders?: Partial<Record<LeaderRole, number>>;
   explored?: string;
   sites?: Site[];
+  coins?: number;
   graves?: { name: string; x: number; y: number; day: number; how: string }[];
   blessUntil?: number;
   werewolfNight?: number;
@@ -73,6 +76,12 @@ export const SITE_NAMES: Record<Site["kind"], string> = { ruin: "Ruines ancienne
 
 export interface NewGameOptions {
   evolution: number;
+  heroName?: string;
+  heroRace?: PeopleId;
+  heroGender?: "h" | "f";
+  heroSkin?: number;
+  scenario?: ScenarioId;
+  companions?: PeopleId[];
   mapSize?: MapSize;
   /** Classe du héros (« commoner » = aucune). */
   heroClass: ClassId;
@@ -126,6 +135,8 @@ export class Colony extends Phaser.Events.EventEmitter {
   armory: Record<GearId, number> = emptyArmory();
   /** Leaders nommés à l'hôtel de ville. */
   council = new Council(this);
+  /** Pièces d'or du village (ne prennent pas de place au stock). */
+  coins = 0;
   /** Tombes des villageois morts. */
   graves: { name: string; x: number; y: number; day: number; how: string }[] = [];
   /** Lieux à explorer. */
@@ -193,6 +204,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       this.council.leaders = { ...(save.leaders ?? {}) };
       this.blessUntil = save.blessUntil ?? 0;
       this.graves = save.graves ?? [];
+      this.coins = save.coins ?? 0;
       // Anciennes parties : les morts « en attente de retour » se relèvent
       for (const v of this.villagers) if (v.recruited && v.dead) {
         v.dead = false;
@@ -233,10 +245,15 @@ export class Colony extends Phaser.Events.EventEmitter {
     const starter = this.addBuilding("stock", s.x + 2, s.y - 1, true);
     starter.storage = 100;
     starter.starter = true;
-    this.stock.items.food = 6;
+    const sc = SCENARIOS[opts.scenario ?? "pioneers"];
+    this.stock.add(sc.stock);
+    this.coins = sc.coins;
     this.evolution = opts.evolution;
     this.treeCap = Math.round(this.countTrees() * 1.15);
-    const hero = new Villager(this, this.nextId++, s, "Kael");
+    const hero = new Villager(this, this.nextId++, s, opts.heroName?.trim() || "Kael");
+    hero.race = opts.heroRace ?? "human";
+    hero.gender = opts.heroGender ?? "h";
+    if (opts.heroSkin !== undefined) hero.skin = opts.heroSkin;
     hero.weapon = "club"; // on part avec un simple gourdin
     hero.cls = opts.heroClass;
     hero.job = opts.heroJob ?? null;
@@ -244,6 +261,29 @@ export class Colony extends Phaser.Events.EventEmitter {
     hero.health = hero.maxHealth;
     hero.occupation = "wait"; // le héros attend tes ordres ; les recrues travaillent seules
     this.villagers.push(hero);
+    // Compagnons du scénario de départ
+    const comps = opts.companions ?? [];
+    for (let i = 0; i < sc.companions; i++) {
+      const used = new Set(this.villagers.map((x) => x.name));
+      const free = NAMES.filter((n) => !used.has(n));
+      const v = new Villager(this, this.nextId++, this.world.nearestWalkable({ x: s.x + (i ? 1 : -1), y: s.y + 1 }), free[Math.floor(Math.random() * free.length)] ?? `Compagnon ${i + 1}`);
+      v.recruited = true;
+      v.race = comps[i] ?? "human";
+      this.rollSpec(v);
+      v.traits = rollTraits();
+      v.skin = SKINS[1 + ((i * 5 + 2) % (SKINS.length - 1))];
+      v.occupation = v.mainKind === "job" && v.job ? JOBS[v.job].occupation : "free";
+      v.health = v.maxHealth * (sc.hurt ?? 1);
+      this.villagers.push(v);
+    }
+    hero.health = hero.maxHealth * (sc.hurt ?? 1);
+    if (sc.campfire) this.addBuilding("campfire", s.x - 2, s.y + 2, true);
+    if (sc.raidDay) this.nextRaidDay = sc.raidDay;
+    this.distributeGear();
+    // Les villes existent déjà (1 sur une carte normale, 2 sur une grande)
+    const big = this.world.terrain.length * this.world.terrain[0].length > 6000;
+    for (let i = 0; i < (big ? 2 : 1); i++) this.evo.foundCity();
+    for (const h of this.hamlets) h.rel = (h.rel ?? 0) + (sc.rel ?? 0);
     this.fog.reveal(s.x, s.y, 10); // on ne connaît que les environs du camp
     this.placeSites();
     for (const st of this.sites) this.world.setBlocked(st.x, st.y, 1, 1, true);
@@ -310,6 +350,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       v.arrivedDay = this.clock.day;
       v.traits = rollTraits();
       v.trust = 10 + Math.floor(Math.random() * 15);
+      v.race = (["human", "human", "human", "dwarf", "elf", "beastkin"] as PeopleId[])[Math.floor(Math.random() * 6)];
+      v.gender = Math.random() < 0.5 ? "h" : "f";
       const usedSkins = new Set(this.villagers.map((x) => x.skin));
       const skins = SKINS.slice(1).filter((k) => !usedSkins.has(k));
       v.skin = skins.length ? skins[Math.floor(Math.random() * skins.length)] : SKINS[1];
@@ -480,6 +522,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.rollSpec(v);
     v.traits = rollTraits();
     v.trust = Math.floor(Math.random() * 12);
+    v.race = h.people && Math.random() < 0.8 ? h.people : "human";
     v.arrivedDay = this.clock.day;
     v.home = { x: h.x, y: h.y + 2 };
     v.skin = SKINS[1 + Math.floor(Math.random() * (SKINS.length - 1))];
@@ -751,6 +794,65 @@ export class Colony extends Phaser.Events.EventEmitter {
     this.toast(`🚶 ${v.name}${this.hamlet(v.hamletId) ? ` de ${this.hamlet(v.hamletId)!.name}` : ""}, curieux, vient voir le village`);
   }
 
+  /** Marché d'un hameau ou d'une ville (renouvelé chaque jour). */
+  market(h: Hamlet) {
+    if (!h.market || h.market.day !== this.clock.day) h.market = freshMarket((h.city ? 1 : 0) + (h.tier ?? 0), this.clock.day);
+    return h.market;
+  }
+
+  /** Quelqu'un du village est-il sur place pour commercer (à moins de 10 cases) ? */
+  traderAt(h: Hamlet) {
+    return this.villagers.find((v) => v.recruited && !v.dead && !v.down && v.z === 0 && Math.abs(v.tile.x - h.x) + Math.abs(v.tile.y - h.y) <= 10);
+  }
+
+  /** Acheter (n > 0) ou vendre (n < 0) une ressource ou une pièce d'équipement. */
+  trade(h: Hamlet, what: Item | GearId, n: number): string {
+    if (this.isHostile({ hamletId: h.id } as Villager) || (h.rel ?? 0) <= RELATION.ENEMY) return `${h.name} refuse de commercer avec toi`;
+    if (!this.traderAt(h)) return `Personne du village n'est à ${h.name} pour commercer`;
+    const m = this.market(h);
+    const rel = h.rel ?? 0;
+    const gear = isGear(what);
+    const base = gear ? GEAR_VALUE[what as GearId] ?? 30 : VALUE[what as Item];
+    if (n > 0) {
+      const have = gear ? m.gear[what as GearId] ?? 0 : m.items[what as Item] ?? 0;
+      n = Math.min(n, have);
+      if (n <= 0) return "Plus rien à vendre de ce côté";
+      const price = buyPrice(base, rel) * n;
+      if (this.coins < price) return `Il te manque ${price - this.coins} pièces`;
+      if (!gear && !this.stock.fits({ [what]: n })) return "Pas de place au stock";
+      this.coins -= price;
+      m.coins += price;
+      if (gear) {
+        m.gear[what as GearId] = (m.gear[what as GearId] ?? 0) - n;
+        for (let i = 0; i < n; i++) this.addGear(what as GearId);
+      } else {
+        m.items[what as Item] = (m.items[what as Item] ?? 0) - n;
+        this.stock.add({ [what]: n });
+      }
+      this.tradeGoodwill(h, price);
+      return `Acheté : ${n} ${gear ? gearInfo(what as GearId).name : ITEMS[what as Item].name} pour ${price} pièces`;
+    }
+    n = -n;
+    if (gear) return "Le hameau n'achète pas d'équipement";
+    const price = sellPrice(base, rel) * n;
+    if (m.coins < price) return `${h.name} n'a plus que ${m.coins} pièces`;
+    if (!this.spend({ [what]: n })) return `Il te manque ${n} ${ITEMS[what as Item].name}`;
+    this.coins += price;
+    m.coins -= price;
+    m.items[what as Item] = (m.items[what as Item] ?? 0) + n;
+    this.tradeGoodwill(h, price);
+    return `Vendu : ${n} ${ITEMS[what as Item].name} pour ${price} pièces`;
+  }
+
+  /** Le commerce rapproche : +1 de relation par tranche de 40 pièces échangées (jusqu'à « Amical »). */
+  private tradeGoodwill(h: Hamlet, price: number) {
+    h.tradeVolume = (h.tradeVolume ?? 0) + price;
+    while (h.tradeVolume >= 40) {
+      h.tradeVolume -= 40;
+      if ((h.rel ?? 0) < 40) h.rel = (h.rel ?? 0) + 1;
+    }
+  }
+
   /** Le personnage principal : le premier villageois encore en vie. */
   hero() {
     return this.villagers.find((v) => v.recruited && !v.dead);
@@ -876,6 +978,11 @@ export class Colony extends Phaser.Events.EventEmitter {
       if (h) h.pop = Math.max(0, h.pop - 1);
       this.factionEvent(v.hamletId, FACTION_EVENTS.kill, `Tu as tué ${v.name}`);
     }
+    if (v.loot) {
+      this.coins += v.loot;
+      this.toast(`${v.loot} pièces récupérées sur ${v.name}`);
+      v.loot = 0;
+    }
     const loot = v.inv.takeAll();
     const left = by ? by.inv.addBag(loot) : loot;
     this.stock.add(left);
@@ -902,6 +1009,12 @@ export class Colony extends Phaser.Events.EventEmitter {
       room -= n;
     }
     this.stock.add(v.inv.addBag(stolen)); // ce qui ne rentre pas dans ses poches reste
+    const coins = Math.floor(this.coins * share);
+    if (coins > 0) {
+      this.coins -= coins;
+      v.loot = (v.loot ?? 0) + coins;
+      this.toast(`Des pillards ont volé ${coins} pièces !`);
+    }
     if (!bagIsEmpty(stolen)) this.toast(`Des pillards ont volé : ${bagToString(stolen)} !`);
   }
 
@@ -910,7 +1023,7 @@ export class Colony extends Phaser.Events.EventEmitter {
     const seen = new Set(points.map((p) => `${p.x},${p.y}`));
     const at = (x: number, y: number) => seen.has(`${x},${y}`);
     const who = (p: Point) => this.villagers.filter((v) => v.recruited && v.z === 0).sort((a, b) => Math.abs(a.tile.x - p.x) + Math.abs(a.tile.y - p.y) - (Math.abs(b.tile.x - p.x) + Math.abs(b.tile.y - p.y)))[0]?.name ?? "Quelqu'un";
-    for (const h of this.hamlets) if (at(h.x, h.y)) this.alert(`${who(h)} a découvert le hameau ${h.name}`, h);
+    for (const h of this.hamlets) if (at(h.x, h.y)) this.alert(`${who(h)} a découvert ${h.city ? "la ville" : "le hameau"} ${h.name}${h.people && h.people !== "human" ? ` (${PEOPLES[h.people].name.toLowerCase()}s)` : ""} : on peut y commercer`, h);
     for (const cv of this.world.caves) if (at(cv.x, cv.y)) this.alert(`${who(cv)} a découvert une grotte`, cv);
     for (const d of this.dens) if (at(d.x, d.y)) this.alert(`${who(d)} a repéré une tanière de loups !`, d);
     for (const st of this.sites) if (at(st.x, st.y)) this.alert(`${who(st)} a découvert : ${SITE_NAMES[st.kind]}`, st);
@@ -941,6 +1054,8 @@ export class Colony extends Phaser.Events.EventEmitter {
       for (const h of this.hamlets) if (h.rel) h.rel += h.rel > 0 ? -1 : 1;
       this.raidHour = 9 + Math.floor(Math.random() * 12);
       this.rotFood();
+      // Avoir traversé une nuit de pleine lune débloque le peuple Sang-lune
+      if (this.clock.moon === 5 && this.villagers.some((x) => x.recruited && !x.dead) && unlockPeople("moonborn")) this.toast("🌕 Vous avez survécu à la pleine lune : le peuple Sang-lune est débloqué pour tes prochaines parties !");
     }
     if (this.evolution > 0 && day >= this.nextRaidDay && this.clock.hour >= this.raidHour) {
       this.nextRaidDay = day + Math.max(2, Math.round(4 / this.evolution));
@@ -1040,7 +1155,7 @@ export class Colony extends Phaser.Events.EventEmitter {
   }
 
   interact(by: Villager, npc: Villager, what: "chat" | "gift" | "recruit") {
-    const need = 0.75 + 0.75 * this.satisfaction(npc); // ×0,75 à ×1,5 selon ses besoins
+    const need = (0.75 + 0.75 * this.satisfaction(npc)) * (PEOPLES[by.race].charm ?? 1) * (by.race === npc.race && by.race !== "human" ? 1.15 : 1); // besoins, et on fait confiance aux siens
     const day = this.clock.day;
     if (what === "chat") {
       if (npc.lastChatDay === day) return this.toast(`${npc.name} a déjà discuté avec toi aujourd'hui`);
@@ -1788,6 +1903,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       explored: this.fog.serialize(),
       sites: this.sites.map((x) => ({ ...x })),
       graves: this.graves.map((x) => ({ ...x })),
+      coins: this.coins,
       blessUntil: this.blessUntil,
       werewolfNight: this.werewolfNight,
       trollTimer: this.trollTimer,

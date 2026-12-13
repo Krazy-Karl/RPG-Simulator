@@ -13,6 +13,7 @@ import { CLASS_GEAR, hasAffinity, JOB_SKILL, jobNode, type JobId, JOBS, PROGRESS
 import { BONUS_PER_LEVEL, levelOf, type Occupation, occupationName, type PerkId, PERKS, type SkillId, SKILL_LIST, SKILLS, xpFactor } from "./skills";
 import { TRAITS, type TraitId } from "./traits";
 import { byproducts } from "./lore";
+import { type PeopleId, PEOPLES } from "./peoples";
 import { NOCTURNAL } from "./Wolf";
 import { HARVEST, isHarvestable, key, type ObjType, skillOfItem } from "./world";
 
@@ -46,6 +47,8 @@ export interface VillagerSave {
   armor?: ArmorId | null;
   bag?: BagId | null;
   gearLock?: boolean;
+  race?: PeopleId;
+  gender?: "h" | "f";
   met?: boolean;
   lastSeen?: Point | null;
   trinket?: TrinketId | null;
@@ -185,6 +188,11 @@ export class Villager {
   bag: BagId | null = null;
   /** Équipement choisi à la main (la distribution automatique ne le change plus). */
   gearLock = false;
+  /** Peuple (humain, nain, elfe…) et genre. */
+  race: PeopleId = "human";
+  /** Pièces volées par un pillard (rendues si on l'abat). */
+  loot = 0;
+  gender: "h" | "f" = "h";
   /** À terre (inconscient) : se relève au bout d'un moment… s'il n'est pas achevé ou mort de faim. */
   down = false;
   downLeft = 0;
@@ -224,7 +232,8 @@ export class Villager {
 
   /** Multiplicateur combiné des traits pour une caractéristique. */
   mul(k: "work" | "move" | "hunger" | "energy" | "damage" | "gift") {
-    return this.traits.reduce((m, t) => m * (TRAITS[t][k] ?? 1), 1);
+    const race = k === "move" ? PEOPLES[this.race].move ?? 1 : 1;
+    return race * this.traits.reduce((m, t) => m * (TRAITS[t][k] ?? 1), 1);
   }
 
   has(p: PerkId) {
@@ -335,6 +344,7 @@ export class Villager {
     }
     if (this.affinity) add(SYNERGY);
     if (this.trinket) add(TRINKETS[this.trinket].mods);
+    add(PEOPLES[this.race].mods);
     // Bâton, grimoire, sceptre, masse bénie : renforcent la boule de feu ou les soins
     if (this.weapon && WEAPONS[this.weapon].power) add({ abilityPower: WEAPONS[this.weapon].power! });
     // Outil de son métier au village : +20 % dans son activité
@@ -491,6 +501,8 @@ export class Villager {
     v.armor = s.armor ?? null;
     v.bag = s.bag ?? null;
     v.gearLock = s.gearLock ?? false;
+    v.race = s.race ?? "human";
+    v.gender = s.gender ?? "h";
     v.met = s.met ?? false;
     v.lastSeen = s.lastSeen ?? null;
     v.trinket = s.trinket ?? null;
@@ -528,6 +540,8 @@ export class Villager {
       armor: this.armor,
       bag: this.bag,
       gearLock: this.gearLock,
+      race: this.race,
+      gender: this.gender,
       met: this.met,
       lastSeen: this.lastSeen,
       trinket: this.trinket,

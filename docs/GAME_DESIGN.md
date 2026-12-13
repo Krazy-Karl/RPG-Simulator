@@ -305,3 +305,17 @@ Palissade → Mur de pierre, Cabane → Maison en pierre, Entrepôt → Grand en
 | Clerc | Sceptre sacré | 9, portée 3, magique, soins +60 % | 1 or, 1 mana, 2 bois | Chapelle |
 
 Réservées à leur classe. Les armes magiques lancent des projectiles de lumière : ×1,5 contre les créatures de la nuit.
+
+## Argent, commerce, peuples, villes et création de partie
+
+- Pièces d'or 🪙 (hors stock) : vendre son surplus aux hameaux et aux villes, y acheter ressources et équipement simple.
+  Il faut un villageois sur place (≤ 10 cases). Le hameau vend à ×1,3 la valeur et achète à ×0,7, mieux entre amis ;
+  son marché et sa bourse se renouvellent chaque jour. 40 pièces échangées = +1 de relation (jusqu'à Amical).
+  Les pillards volent aussi des pièces, rendues si on les abat. Toucher un hameau (ou ☰ → Commerce) ouvre son marché.
+- Peuples : Humain (polyvalent), Nain des roches (mine et forge +25 %, PV +20 %, lent), Elfe sylvestre (cueillette, plantes, arc, vue +2, fragile),
+  Homme-bête (dégâts +25 %, chasse, rapide, inspire moins confiance), Sang-lune (pouvoirs +20 %, fatigue −20 % ; débloqué en survivant à une nuit de pleine lune).
+  On gagne plus vite la confiance de ceux de son peuple.
+- Villes : une (carte normale) ou deux (grande carte) existent dès le départ, loin du camp, déjà bâties, d'un peuple donné, avec un marché mieux fourni.
+  Chaque hameau a aussi son peuple.
+- Création en 3 étapes : le monde (graine, taille, évolution) · le chef (nom modifiable, homme/femme, apparence, peuple, spécialités) ·
+  le départ : Colons ★, Pionniers ★★, Marchand ambulant ★★, Ermite ★★★, Rescapés ★★★, avec le peuple de chaque compagnon.

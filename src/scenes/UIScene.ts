@@ -7,10 +7,13 @@ import { classBranches, classTree } from "../game/classtree";
 import { JOBS, jobBranches, jobTree, TOOL_LIST, TOOLS } from "../game/jobs";
 import type { Colony } from "../game/colony";
 import { HAMLET_TIERS } from "../game/evolution";
-import { bagIsEmpty, bagToString, ITEM_LIST, ITEMS } from "../game/items";
+import { bagIsEmpty, bagToString, type Item, ITEM_LIST, ITEMS } from "../game/items";
 import { LEADER_ROLES, leaderLevel, LEADERS } from "../game/leaders";
 import { ARMOR_LIST, ARMORS, type ArmorId, BAG_LIST, type BagId, BAGS, craftName, type Enchant, ENCHANTS, GEAR_LIST, type GearId, gearInfo, TRINKET_LIST, type TrinketId, TRINKETS, WARD, weaponAffinity, WEAPON_LIST, type WeaponId, WEAPONS } from "../game/gear";
 import { LORE, LORE_LIST } from "../game/lore";
+import { PEOPLES } from "../game/peoples";
+import { buyPrice, GEAR_VALUE, sellPrice, VALUE } from "../game/economy";
+import type { Hamlet } from "../game/evolution";
 import { BRANCHES, levelOf, levelProgress, MAX_LEVEL, OCCUPATIONS, occupationName, PERK_LIST, PERKS, type PerkId, SKILL_LIST, SKILLS } from "../game/skills";
 import { TECH_LIST, TECHS, type TechId, TIERS } from "../game/tech";
 import { TRAITS, TRUST_TO_RECRUIT } from "../game/traits";
@@ -185,6 +188,10 @@ export class UIScene extends Phaser.Scene {
     const ev = this.game.events;
     const handlers: [string, (...a: never[]) => void][] = [
       ["toast", (m: string) => this.toast(m)],
+      ["trade:open", (id: number) => {
+        const hm = this.colony.hamlet(id);
+        if (hm) (this.colony.traderAt(hm) ? this.openTrade(hm) : this.openTradeList());
+      }],
       ["place:update", (s: { type: BuildingType; valid: boolean; set: boolean; moving?: boolean; unreachable?: boolean }) => this.showPlaceBar(s)],
       ["place:end", () => this.placeBar.setVisible(false)],
       ["npc:open", (id: number) => this.openNpc(id)],
@@ -224,7 +231,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Une fenêtre (ou le volet) est ouverte : la carte ne doit plus réagir au doigt. */
   isModalOpen() {
-    return this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox || !!this.strangersBox || !!this.drawer || !!this.peopleBox || !!this.councilBox || !!this.bldPanel || !!this.logBox;
+    return this.modals.some((m) => m.visible) || this.talents.visible || this.occMenu.visible || !!this.classBox?.visible || !!this.interior || !!this.toolsBox || !!this.gearBox || !!this.strangersBox || !!this.drawer || !!this.peopleBox || !!this.councilBox || !!this.bldPanel || !!this.logBox || !!this.tradeBox;
   }
 
   /** Un « tap » : appui puis relâché sans glisser (on peut faire défiler une liste sans rien sélectionner). */
@@ -470,7 +477,7 @@ export class UIScene extends Phaser.Scene {
     s.name.setText(v.name);
     const main = v.specLabel(v.mainKind);
     const sub = v.specLabel(v.mainKind === "class" ? "job" : "class");
-    s.cls.setText(`${main}${sub ? `  ·  ${sub} (secondaire)` : ""}`);
+    s.cls.setText(`${PEOPLES[v.race].name}${v.gender === "f" ? " (femme)" : ""} · ${main}${sub ? `  ·  ${sub} (secondaire)` : ""}`);
     s.ability.setText(`${v.affinity ? "Affinité ✓ (progression et synergie) · " : ""}${v.hasClass ? `${k.ability} : ${k.abilityDesc}` : v.job ? JOBS[v.job].desc : ""}`);
     s.traits.setText(v.traits.map((t) => `${TRAITS[t].good ? "+" : "−"} ${TRAITS[t].name}`).join("\n") || "Aucun trait particulier");
     const mal = v.maluses;
@@ -1359,7 +1366,7 @@ export class UIScene extends Phaser.Scene {
       this.stockTexts[k].setText(carried > 0 ? `${c.stock.items[i]}+${carried}` : String(c.stock.items[i])).setPosition(x + 18, 13);
       x += 18 + this.stockTexts[k].width + 10;
     });
-    this.capText.setText(`${c.stock.total()}/${c.stock.cap()}`).setPosition(x, 15).setColor(c.stock.free() === 0 ? "#f08a7a" : COL.muted);
+    this.capText.setText(`🪙${c.coins}  ${c.stock.total()}/${c.stock.cap()}`).setPosition(x, 15).setColor(c.stock.free() === 0 ? "#f08a7a" : COL.muted);
     this.stockBg.setPosition(8, 8).setSize(x + this.capText.width + 8 - 8, 28);
     this.clockText.setText(c.clock.label());
     const speed = this.gs.registry.get("speed") as number;
@@ -1440,6 +1447,7 @@ export class UIScene extends Phaser.Scene {
       ["⚒", "Équipement & forge", () => this.openTools()],
       ["👑", "Conseil", () => this.openCouncil()],
       ["🤝", "Relations", () => this.openFactions()],
+      ["🪙", "Commerce", () => this.openTradeList()],
       ["❔", "Inconnus rencontrés", () => this.openStrangers()],
       ["👥", "Villageois", () => this.openPeople()],
       ["📜", "Journal des messages", () => this.openLog()],
@@ -1485,6 +1493,81 @@ export class UIScene extends Phaser.Scene {
     this.logBox = this.add.container(0, 0, items).setDepth(69).setSize(w, h);
     this.fit(this.logBox);
     if (keepY !== undefined && this.logBox.getData("scroll")) this.logBox.y = keepY;
+  }
+
+  // ---------- Commerce ----------
+
+  private tradeBox: Box | null = null;
+
+  /** Hameaux et villes connus : aller y commercer. */
+  openTradeList() {
+    this.tradeBox?.destroy();
+    const c = this.colony;
+    const known = c.hamlets.filter((h) => c.fog.isExplored(h));
+    const w = 520;
+    const rowH = 34;
+    const h = 52 + Math.max(1, known.length) * rowH + 10;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 12, `🪙 Commerce · ${c.coins} pièces`, 16).setFontStyle("bold")];
+    if (!known.length) items.push(this.text(14, 50, "Aucun hameau ni ville découverts pour l'instant.", 11, COL.muted));
+    known.forEach((hm, i) => {
+      const y = 46 + i * rowH;
+      const here = c.traderAt(hm);
+      items.push(this.text(14, y + 2, `${hm.city ? "🏰" : "🏘"} ${hm.name}${hm.people ? ` · ${PEOPLES[hm.people].name}` : ""}`, 12).setFontStyle("bold"));
+      items.push(this.text(14, y + 18, `${relationLabel(hm.rel ?? 0)}${here ? ` · ${here.name} est sur place` : " · personne sur place"}`, 10, COL.muted));
+      items.push(this.button(here ? "Marché ›" : "Y aller", () => {
+        if (here) return this.openTrade(hm);
+        this.game.events.emit("move:to", { x: hm.x + 2, y: hm.y + 2 });
+        this.tradeBox?.destroy();
+        this.tradeBox = null;
+        this.toast(`${this.gs.sel.name} part commercer à ${hm.name}`);
+      }, 12, w - 110, y + 2));
+    });
+    items.push(this.button("✕", () => {
+      this.tradeBox?.destroy();
+      this.tradeBox = null;
+    }, 13, w - 36, 8));
+    this.tradeBox = this.add.container(0, 0, items).setDepth(68).setSize(w, h);
+    this.fit(this.tradeBox);
+  }
+
+  /** Marché d'un hameau : acheter (à gauche) et vendre (à droite). */
+  openTrade(hm: Hamlet) {
+    const keepY = this.tradeBox?.y;
+    this.tradeBox?.destroy();
+    const c = this.colony;
+    const m = c.market(hm);
+    const rel = hm.rel ?? 0;
+    const avail = c.available();
+    const buyRows = [...(Object.entries(m.items) as [Item, number][]).filter(([, n]) => n > 0).map(([id, n]) => ({ id: id as Item | GearId, n, name: ITEMS[id].name, price: buyPrice(VALUE[id], rel) })),
+      ...(Object.entries(m.gear) as [GearId, number][]).filter(([, n]) => n > 0).map(([id, n]) => ({ id: id as Item | GearId, n, name: gearInfo(id).name, price: buyPrice(GEAR_VALUE[id] ?? 30, rel) }))];
+    const sellRows = ITEM_LIST.filter((i) => (avail[i] ?? 0) > 0).map((i) => ({ id: i, n: avail[i] ?? 0, name: ITEMS[i].name, price: sellPrice(VALUE[i], rel) }));
+    const w = 640;
+    const rowH = 30;
+    const h = 70 + Math.max(buyRows.length, sellRows.length, 1) * rowH + 10;
+    const items: Phaser.GameObjects.GameObject[] = [this.panel(w, h, 0.98), this.text(14, 10, `${hm.city ? "🏰" : "🏘"} Marché de ${hm.name}`, 16).setFontStyle("bold")];
+    items.push(this.text(14, 34, `Tes pièces : 🪙${c.coins} · ${hm.name} : 🪙${m.coins} · ${relationLabel(rel)} (meilleurs prix entre amis) · renouvelé chaque jour`, 10, COL.muted).setWordWrapWidth(w - 60));
+    items.push(this.text(14, 50, "Acheter", 12, COL.muted), this.text(330, 50, "Vendre (stock + sacs)", 12, COL.muted));
+    const act = (id: Item | GearId, n: number) => {
+      this.toast(c.trade(hm, id, n));
+      this.openTrade(hm);
+    };
+    buyRows.forEach((r, i) => {
+      const y = 68 + i * rowH;
+      items.push(this.text(14, y + 4, `${r.name} ×${r.n} · ${r.price} 🪙`, 11, c.coins >= r.price ? COL.text : "#f08a7a").setWordWrapWidth(200).setMaxLines(1));
+      items.push(this.button("+1", () => act(r.id, 1), 11, 222, y), this.button("+10", () => act(r.id, 10), 11, 262, y));
+    });
+    sellRows.forEach((r, i) => {
+      const y = 68 + i * rowH;
+      items.push(this.text(330, y + 4, `${r.name} ×${r.n} · ${r.price} 🪙`, 11).setWordWrapWidth(200).setMaxLines(1));
+      items.push(this.button("−1", () => act(r.id, -1), 11, w - 106, y), this.button("−10", () => act(r.id, -10), 11, w - 64, y));
+    });
+    items.push(this.button("✕", () => {
+      this.tradeBox?.destroy();
+      this.tradeBox = null;
+    }, 13, w - 36, 8));
+    this.tradeBox = this.add.container(0, 0, items).setDepth(68).setSize(w, h);
+    this.fit(this.tradeBox);
+    if (keepY !== undefined && this.tradeBox.getData("scroll")) this.tradeBox.y = keepY;
   }
 
   /** Gestion des personnages : tous les villageois ; un toucher ouvre sa fiche. */
