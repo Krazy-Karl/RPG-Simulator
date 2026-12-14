@@ -21,12 +21,23 @@ var health := 100.0
 var inv := Inventory.new()
 var queue: Array = []  # ordres du joueur : {kind, at, id?}
 var tile := Vector2i()
+var weapon := ""
+var armor := ""
+var bag_gear := ""
+var weapon_wear := 100.0
+var armor_wear := 100.0
+var gear_lock := false
+var down := false
+var down_left := 0.0  # minutes de jeu avant de se relever
+var grace := 0.0  # minutes de jeu de répit après s'être relevé
 
 # État courant (non sauvegardé)
 var task := {}
 var path: Array[Vector2i] = []
 var timer := 0.0
 var sleeping := false
+var fight_cd := 0.0
+var flee_cd := 0.0
 var thought := "Se repose"
 var selected := false
 
@@ -98,8 +109,9 @@ static func px(p: Vector2i) -> Vector2:
 func to_data() -> Dictionary:
 	return {"id": id, "name": vname, "gender": gender, "skin": skin, "hero": hero, "occupation": occupation, "skills": skills,
 		"hunger": hunger, "energy": energy, "health": health, "inv": inv.to_data(),
-		"queue": queue.map(func(o): return {"kind": o["kind"], "x": o["at"].x, "y": o["at"].y, "id": o.get("id", 0)}),
-		"x": tile.x, "y": tile.y, "sleeping": sleeping}
+		"queue": queue.filter(func(o): return o["kind"] != "attack").map(func(o): return {"kind": o["kind"], "x": o["at"].x, "y": o["at"].y, "id": o.get("id", 0)}),
+		"x": tile.x, "y": tile.y, "sleeping": sleeping, "weapon": weapon, "armor": armor, "bag": bag_gear,
+		"ww": weapon_wear, "aw": armor_wear, "lock": gear_lock, "down": down, "down_left": down_left}
 
 
 func from_data(d: Dictionary) -> void:
@@ -117,6 +129,15 @@ func from_data(d: Dictionary) -> void:
 	queue = d.get("queue", []).map(func(o): return {"kind": o["kind"], "at": Vector2i(int(o["x"]), int(o["y"])), "id": int(o.get("id", 0))})
 	tile = Vector2i(int(d["x"]), int(d["y"]))
 	sleeping = d.get("sleeping", false)
+	weapon = d.get("weapon", "")
+	armor = d.get("armor", "")
+	bag_gear = d.get("bag", "")
+	weapon_wear = d.get("ww", 100.0)
+	armor_wear = d.get("aw", 100.0)
+	gear_lock = d.get("lock", false)
+	down = d.get("down", false)
+	down_left = d.get("down_left", 0.0)
+	_resize_bag()
 
 
 # ---------------------------------------------------------------- Compétences
@@ -147,6 +168,148 @@ func set_selected(on: bool) -> void:
 	selected = on
 	if ring:
 		ring.visible = on
+
+
+# ---------------------------------------------------------------- Combat et blessures
+
+func sheltered() -> bool:
+	return sleeping and not game.bed_of(self).is_empty()
+
+
+func weapon_stats() -> Dictionary:
+	return Data.WEAPONS[weapon] if weapon != "" else Data.UNARMED
+
+
+func _resize_bag() -> void:
+	var size := 8 + (int(Data.BAGS[bag_gear]["slots"]) if bag_gear != "" else 0)
+	if inv.slots.size() == size:
+		return
+	var overflow := []
+	while inv.slots.size() > size:
+		var sl = inv.slots.pop_back()
+		if sl != null:
+			overflow.append(sl)
+	while inv.slots.size() < size:
+		inv.slots.append(null)
+	for sl in overflow:
+		var left := inv.add(sl["item"], sl["n"])
+		if left > 0 and game:
+			game.stock[sl["item"]] = game.stock.get(sl["item"], 0) + left
+
+
+func set_bag(id: String) -> void:
+	bag_gear = id
+	_resize_bag()
+
+
+## Combat automatique : se défendre (ou fuir vers le feu sans arme). Renvoie vrai s'il frappe.
+func _combat(dt: float) -> bool:
+	var w := weapon_stats()
+	var target = task.get("beast") if task.get("kind", "") == "attack" else null
+	var foe: Beast = game.beast_near(tile, int(w["range"]), target)
+	if foe == null:
+		return false
+	var hurt_bad := health < 30.0
+	if foe.kind != "deer" and foe != target and (weapon == "" or hurt_bad):
+		if flee_cd <= 0.0 and task.get("kind", "") != "flee":
+			flee_cd = 4.0
+			var spot: Vector2i = game.fire_spot(self)
+			_drop_task()
+			if _go({"kind": "flee"}, spot):
+				thought = "Fuit vers le feu !"
+				if randf() < 0.3:
+					game.toast("%s fuit : il lui faut une arme !" % vname if weapon == "" else "%s, blessé, se replie vers le feu." % vname)
+		return false
+	fight_cd -= dt * (0.7 if weak() else 1.0)
+	sprite.flip_h = foe.tile.x < tile.x
+	thought = "Se bat contre un %s" % Beast.STATS[foe.kind]["name"].to_lower()
+	if fight_cd > 0.0:
+		return true
+	fight_cd = w["cd"]
+	var dmg: float = w["dmg"] * (1.0 + Data.BONUS_PER_LEVEL * level("combat"))
+	if int(w["range"]) > 1:
+		game.shoot_fx(position, foe.position)
+		game.play_sfx("swing2", position)
+	else:
+		game.play_sfx("swing", position)
+		var tw := create_tween()
+		tw.tween_property(sprite, "position:x", 4.0 * (-1.0 if sprite.flip_h else 1.0), 0.08)
+		tw.tween_property(sprite, "position:x", 0.0, 0.1)
+	foe.hurt(dmg, self)
+	gain_xp("combat", 2.0, 2)
+	if weapon != "":
+		weapon_wear -= 0.5
+		if weapon_wear <= 0.0:
+			game.log_msg("%s : %s cassé !" % [vname, Data.WEAPONS[weapon]["name"]], "error")
+			weapon = ""
+			weapon_wear = 100.0
+			game.distribute_gear()
+	return true
+
+
+func hurt(n: float, by: String) -> void:
+	var mult := 1.0
+	if armor != "":
+		mult -= Data.ARMORS[armor]["armor"]
+		armor_wear -= 0.8
+		if armor_wear <= 0.0:
+			game.log_msg("%s : %s hors d'usage !" % [vname, Data.ARMORS[armor]["name"]], "error")
+			armor = ""
+			armor_wear = 100.0
+			game.distribute_gear()
+	health = max(-50.0 if down else 0.0, health - n * mult)
+	if sleeping and game.bed_of(self).is_empty():
+		_wake()
+		energy = max(energy, 10.0)  # sursaut : de quoi se défendre
+	if sprite:
+		sprite.modulate = Color(1, 0.45, 0.45)
+		create_tween().tween_property(sprite, "modulate", Color.WHITE, 0.15)
+	game.play_sfx("hurt", position)
+	if down and health <= -50.0:
+		game.kill(self, ", tué par %s" % by if gender == "m" else ", tuée par %s" % by)
+	elif not down and health <= 0.0:
+		_fall("est à terre, mordu par %s" % by)
+
+
+## Tomber inconscient (comme dans Kenshi) : les compagnons ont un peu de temps pour le sauver.
+func _fall(how: String) -> void:
+	down = true
+	down_left = 60.0
+	_drop_task()
+	if sleeping:
+		_wake()
+	game.release_bed(self)
+	sprite.rotation = PI / 2.0
+	thought = "Inconscient"
+	game.log_msg("%s %s ! Éloignez les ennemis, sinon %s mourra." % [vname, how, "il" if gender == "m" else "elle"], "hurt")
+
+
+func _get_up() -> void:
+	down = false
+	health = max(health, 10.0)
+	grace = 30.0
+	sprite.rotation = 0.0
+	thought = "Reprend connaissance"
+	game.log_msg("%s reprend connaissance." % vname)
+
+
+func _chase(dt: float) -> void:
+	var b = task.get("beast")
+	if b == null or not is_instance_valid(b) or b.dead:
+		if task.get("from_queue", false) and not queue.is_empty():
+			queue.pop_front()
+		_drop_task()
+		timer = 0.3
+		return
+	fight_cd = max(fight_cd - dt, 0.0)
+	timer -= dt
+	if timer <= 0.0 or path.is_empty():
+		timer = 0.5
+		path = game.world.path(tile, game.world.stand_for(b.tile, tile))
+		if path.size() > 0 and path[0] == tile:
+			path.pop_front()
+	if not path.is_empty():
+		_walk(dt)
 
 
 # ---------------------------------------------------------------- Ordres
@@ -194,13 +357,23 @@ func step(dt: float, game_min: float) -> void:
 		energy = max(0.0, energy - game_min * 100.0 / (18.0 * 60.0))
 	if hunger <= 0.0:
 		health -= game_min * 100.0 / (12.0 * 60.0)
-		if health <= 0.0:
-			game.kill(self, "de faim")
+		if down and health <= -50.0:
+			game.kill(self, " de faim")
 			return
+		if not down and health <= 0.0:
+			_fall("s'effondre, affamé" if gender == "m" else "s'effondre, affamée")
 	elif health < 100.0:
 		health = min(100.0, health + game_min * 100.0 / (24.0 * 60.0))
+	if grace > 0.0:
+		grace -= game_min
+	flee_cd -= dt
 
 	bob += dt
+	if down:
+		down_left -= game_min
+		if health >= 15.0 or (down_left <= 0.0 and health >= 0.0):
+			_get_up()
+		return
 	if sleeping:
 		zz.visible = true
 		zz.position.y = -20 - fmod(bob * 6.0, 6.0)
@@ -210,6 +383,11 @@ func step(dt: float, game_min: float) -> void:
 			_wake()
 		return
 
+	if _combat(dt):
+		return
+	if task.get("kind", "") == "attack":
+		_chase(dt)
+		return
 	if task.is_empty():
 		timer -= dt
 		if timer <= 0.0:
@@ -366,11 +544,38 @@ func _start_order(o: Dictionary) -> bool:
 			if b.is_empty() or b["built"]:
 				return false
 			return _start_build(b, true)
+		"attack":
+			var beast = o.get("beast")
+			if beast == null or not is_instance_valid(beast) or beast.dead:
+				return false
+			task = {"kind": "attack", "beast": beast, "from_queue": true}
+			timer = 0.0
+			thought = "Attaque"
+			return true
+		"raid":
+			var den: Dictionary = game.den_by_id(o.get("id", 0))
+			if den.is_empty():
+				return false
+			var stand: Vector2i = game.world.stand_for(Vector2i(den["x"], den["y"]), tile)
+			if _go({"kind": "raid", "id": den["id"], "from_queue": true}, stand):
+				thought = "Va détruire la tanière"
+				return true
 	return false
 
 
 func _autonomous(night: bool) -> bool:
 	if occupation == "wait":
+		return false
+	if occupation == "guard" or occupation == "hunt":
+		if weapon == "":
+			thought = "Il lui faut une arme"
+			return false
+		var prey: Beast = game.prey_for(self, occupation == "hunt")
+		if prey:
+			task = {"kind": "attack", "beast": prey}
+			timer = 0.0
+			thought = "Chasse un cerf" if prey.kind == "deer" else "Traque un loup"
+			return true
 		return false
 	var light_only: bool = night
 	if occupation == "build" or occupation == "free":
@@ -455,6 +660,12 @@ func _idle(night: bool) -> void:
 
 func _act(dt: float) -> void:
 	match task["kind"]:
+		"flee":
+			thought = "À l'abri près du feu"
+			_drop_task()
+			timer = 1.0
+		"raid":
+			_do_raid(dt)
 		"move":
 			if task.get("from_queue", false) and not queue.is_empty():
 				queue.pop_front()
@@ -506,6 +717,30 @@ func _do_harvest(dt: float) -> void:
 		queue.pop_front()
 	_drop_task()
 	timer = 0.2
+
+
+func _do_raid(dt: float) -> void:
+	var den: Dictionary = game.den_by_id(task["id"])
+	if den.is_empty():
+		if not queue.is_empty():
+			queue.pop_front()
+		_drop_task()
+		return
+	game.den_attacked(den)
+	if game.den_guarded(den):
+		thought = "Attend que les gardiens tombent"
+		return
+	sprite.rotation = sin(bob * 14.0) * 0.12
+	bob += dt
+	timer += dt
+	if timer >= 6.0:
+		sprite.rotation = 0.0
+		game.destroy_den(den, self)
+		gain_xp("combat", 40.0, 2)
+		if not queue.is_empty():
+			queue.pop_front()
+		_drop_task()
+		timer = 0.5
 
 
 func _do_fetch() -> void:

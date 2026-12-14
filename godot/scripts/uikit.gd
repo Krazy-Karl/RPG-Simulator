@@ -47,7 +47,9 @@ static func theme() -> Theme:
 	t.set_stylebox("hover", "Button", _btn_box("res://assets/sprites/ui-btn.png"))
 	t.set_stylebox("pressed", "Button", _btn_box("res://assets/sprites/ui-btn-on-down.png", true))
 	t.set_stylebox("hover_pressed", "Button", _btn_box("res://assets/sprites/ui-btn-on-down.png", true))
-	t.set_stylebox("disabled", "Button", _btn_box("res://assets/sprites/ui-btn-grey.png"))
+	var dis := _btn_box("res://assets/sprites/ui-btn.png")
+	dis.modulate_color = Color(0.55, 0.5, 0.45)
+	t.set_stylebox("disabled", "Button", dis)
 	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	for c in ["font_color", "font_hover_color", "font_focus_color"]:
 		t.set_color(c, "Button", Color.WHITE)

@@ -385,6 +385,20 @@ func info_at(t: Vector2i, v: Villager) -> void:
 	if v:
 		info(v.vname, "%s\n%s\nSanté %d · Faim %d · Énergie %d\nSac : %s" % [Data.OCCUPATIONS[v.occupation]["name"], v.thought, v.health, v.hunger, v.energy, Data.bag_text(v.inv.contents()) if not v.inv.is_empty() else "vide"])
 		return
+	var bst: Beast = game.beast_at(Vector2(t) * Data.TILE + Vector2(16, 16))
+	if bst:
+		var st: Dictionary = bst.stats()
+		var d := "PV %d/%d." % [bst.hp, st["hp"]]
+		if bst.kind == "wolf":
+			d += " Morsure %d. Craint la lumière des feux. Donne de la viande, et une peau à qui sait dépecer (Combat 3)." % st["bite"]
+		else:
+			d += " Fuit à l'approche. Un chasseur armé le rapporte : %d viande, et une peau à qui sait dépecer." % st["meat"]
+		info(st["name"], d)
+		return
+	var den: Dictionary = game.den_at(t)
+	if not den.is_empty():
+		info("Tanière de loups (niveau %d)" % den["level"], "Des loups en sortent la nuit. Sélectionnez des villageois armés puis touchez-la : ses %d gardiens sortiront, et elle tombe une fois ceux-ci tués." % (1 + den["level"]))
+		return
 	var o = game.world.objects.get(t)
 	if o:
 		var h: Dictionary = Data.HARVEST[o["type"]]
@@ -530,7 +544,7 @@ func open_village() -> void:
 	for k in [["wood", "bois"], ["stone", "pierre"], ["food", "nourriture"], ["goods", "marchandises"]]:
 		if caps[k[0]] > 0:
 			cap_txt += " · %s %d/%d" % [k[1], min(used[k[0]], caps[k[0]]), caps[k[0]]]
-	_row([_col("Jour %d · %d villageois" % [game.clock.day() + 1, game.villagers.size()], cap_txt)])
+	_row([_col("Jour %d · %d villageois" % [game.clock.day() + 1, game.villagers.size()], cap_txt)], _button("Équipement", open_gear, 140))
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 18)
@@ -599,11 +613,62 @@ func open_sheet(v: Villager) -> void:
 		row.add_child(pb)
 		row.add_child(UiKit.label("+%d %%" % int(100 * Data.BONUS_PER_LEVEL * Data.level_of(xp)), 13, MUTED))
 		modal_body.add_child(row)
+	modal_body.add_child(UiKit.label("Équipement" + (" (choisi à la main)" if v.gear_lock else " (réparti par le village)"), 15, GOLD))
+	for part in [["weapon", "Arme", Data.WEAPONS], ["armor", "Armure", Data.ARMORS], ["bag", "Sac", Data.BAGS]]:
+		var cur: String = {"weapon": v.weapon, "armor": v.armor, "bag": v.bag_gear}[part[0]]
+		var txt: String = part[2][cur]["name"] if cur != "" else ("Mains nues" if part[0] == "weapon" else "Aucun" if part[0] == "bag" else "Aucune")
+		if part[0] == "weapon" and cur != "":
+			txt += "  (usure %d %%)" % int(v.weapon_wear)
+		elif part[0] == "armor" and cur != "":
+			txt += "  (usure %d %%)" % int(v.armor_wear)
+		var options := [""]
+		for id in part[2]:
+			if game.armory.get(id, 0) > 0 and id != cur:
+				options.append(id)
+		var pp: String = part[0]
+		var change := _button("Changer", func():
+			var nxt: String = options[1] if options.size() > 1 else ""
+			game.equip(v, pp, nxt)
+			open_sheet(v), 100)
+		change.disabled = options.size() <= 1 and cur == ""
+		_row([_col(part[1], txt)], change)
+	if v.gear_lock:
+		_row([_col("", "Rendre l'équipement à la répartition automatique du village.")], _button("Auto", func():
+			v.gear_lock = false
+			game.distribute_gear()
+			open_sheet(v), 90))
 	modal_body.add_child(UiKit.label("Sac", 15, GOLD))
 	var bag := HBoxContainer.new()
 	for sl in v.inv.slots:
 		bag.add_child(UiKit.slot(sl, 36))
 	modal_body.add_child(bag)
+
+
+func open_gear() -> void:
+	_open("gear", "Équipement")
+	var stored := []
+	for id in game.armory:
+		if game.armory[id] > 0:
+			stored.append("%d %s" % [game.armory[id], Data.gear_info(id)["name"].to_lower()])
+	_row([_col("Réserve d'équipement", ", ".join(stored) if stored else "Vide : tout est porté.")])
+	_row([_col("", "L'équipement fabriqué est donné d'abord aux gardes, aux chasseurs et au chef. Sans arme, on ne chasse pas et on fuit les loups.")])
+	for group in [["Armes", Data.WEAPONS], ["Armures", Data.ARMORS], ["Sacs", Data.BAGS]]:
+		modal_body.add_child(UiKit.label(group[0], 15, GOLD))
+		for id in group[1]:
+			var g: Dictionary = group[1][id]
+			var stats := ""
+			if g.has("dmg"):
+				stats = "Dégâts %d · cadence %.1f s · portée %d" % [g["dmg"], g["cd"], g["range"]]
+			elif g.has("armor"):
+				stats = "Dégâts reçus −%d %%" % int(g["armor"] * 100)
+			else:
+				stats = "+%d places dans le sac" % g["slots"]
+			var gid: String = id
+			var btn := _button("Fabriquer", func():
+				game.craft(gid)
+				open_gear(), 120)
+			btn.disabled = not game.can_afford(g["cost"])
+			_row([_col(g["name"], "%s\nCoût : %s" % [stats, _cost_text(g["cost"])])], btn)
 
 
 func open_log() -> void:

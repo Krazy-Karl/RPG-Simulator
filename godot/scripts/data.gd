@@ -84,9 +84,11 @@ const OCCUPATIONS := {
 	"stone": {"name": "Mineur", "desc": "Extrait de la pierre près du camp"},
 	"food": {"name": "Cueilleur", "desc": "Cueille des baies près du camp"},
 	"build": {"name": "Bâtisseur", "desc": "Termine les chantiers en attente"},
+	"guard": {"name": "Garde", "desc": "Chasse les loups et ennemis près du camp (il lui faut une arme)"},
+	"hunt": {"name": "Chasseur", "desc": "Chasse le gibier : viande, et peaux pour qui sait dépecer"},
 	"wait": {"name": "Attente", "desc": "Ne fait rien sans ordre"},
 }
-const OCCUPATION_ORDER := ["free", "wood", "stone", "food", "build", "wait"]
+const OCCUPATION_ORDER := ["free", "wood", "stone", "food", "build", "guard", "hunt", "wait"]
 
 const SKILL_LIST := ["wood", "stone", "food", "build", "combat"]
 const SKILLS := {
@@ -136,3 +138,36 @@ const REAL_MIN_PER_DAY := 20.0
 const GAME_MIN_PER_SEC := 1440.0 / (REAL_MIN_PER_DAY * 60.0)  # 1,2 minute de jeu par seconde
 const DAYS_PER_SEASON := 7
 const SEASONS := ["Printemps", "Été", "Automne", "Hiver"]
+
+# ---------------------------------------------------------------- Équipement
+
+const UNARMED := {"name": "Mains nues", "dmg": 3.0, "cd": 0.9, "range": 1}
+const WEAPONS := {
+	"club": {"name": "Gourdin", "dmg": 7.0, "cd": 1.0, "range": 1, "cost": {"wood": 6}},
+	"spear": {"name": "Lance", "dmg": 10.0, "cd": 1.0, "range": 1, "cost": {"wood": 5, "stone": 3}},
+	"shortbow": {"name": "Arc court", "dmg": 8.0, "cd": 1.1, "range": 4, "cost": {"wood": 8, "hide": 1}},
+}
+const ARMORS := {
+	"hidearmor": {"name": "Armure de peau", "armor": 0.2, "cost": {"hide": 3}},
+}
+const BAGS := {
+	"hidebag": {"name": "Sac en peau", "slots": 2, "cost": {"hide": 3}},
+	"leatherbag": {"name": "Sac de cuir renforcé", "slots": 4, "cost": {"hide": 5, "resin": 1}},
+}
+
+
+static func gear_info(id: String) -> Dictionary:
+	if WEAPONS.has(id):
+		return WEAPONS[id]
+	if ARMORS.has(id):
+		return ARMORS[id]
+	return BAGS.get(id, {})
+
+
+static func gear_part(id: String) -> String:
+	return "weapon" if WEAPONS.has(id) else "armor" if ARMORS.has(id) else "bag"
+
+
+## Savoir-faire : dépecer les bêtes donne des peaux.
+static func can_skin(v) -> bool:
+	return v != null and v.level("combat") >= 3

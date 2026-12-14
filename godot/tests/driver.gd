@@ -190,6 +190,106 @@ func run() -> void:
 	await wait(0.3)
 	await shot("07_nuit")
 
+	# --- Étape 2 : équipement, chasse, loups, blessures, tanière
+	for x in g.villagers:
+		x.sleeping = false
+		x.energy = 100.0
+		x.hunger = 100.0
+	g.clock.minutes = floor(g.clock.minutes / 1440.0) * 1440.0 + 1440.0 + 9.0 * 60.0  # le lendemain, 9 h
+	g.stock["wood"] = 60
+	g.stock["stone"] = 20
+	var hunter: Villager = g.villagers[1]
+	hunter.occupation = "hunt"
+	check(g.craft("spear") and g.craft("shortbow") == false, "fabriquer une lance (l'arc demande une peau)")
+	check(hunter.weapon != "", "le chasseur reçoit une arme (%s)" % hunter.weapon)
+	var deer: Beast = g._add_beast("deer", g.world.nearest_free(hunter.tile + Vector2i(6, 0)))
+	var food0: int = total("food")
+	hunter.clear_orders()
+	hunter.timer = 0.0
+	g.speed = 3.0
+	for i in 40:
+		await wait(0.5)
+		if deer.dead:
+			break
+	check(deer.dead, "le chasseur abat un cerf")
+	await wait(1.0)
+	check(total("food") > food0, "le cerf rapporte de la viande (%d -> %d)" % [food0, total("food")])
+	# Loup de nuit : un garde armé le tue, un villageois sans arme fuit
+	g.clock.minutes = floor(g.clock.minutes / 1440.0) * 1440.0 + 23.0 * 60.0
+	var guard: Villager = g.villagers[0]
+	guard.occupation = "guard"
+	guard.weapon = "spear"
+	guard.skills["combat"] = 400.0
+	guard.health = 100.0
+	guard.energy = 100.0
+	for x in g.villagers:
+		x.energy = 100.0
+		x.clear_orders()
+	var wolf: Beast = g._add_beast("wolf", g.world.nearest_free(g.camp_center() + Vector2i(7, 0)))
+	for i in 60:
+		await wait(0.5)
+		if wolf.dead:
+			break
+	check(wolf.dead, "un garde armé tue le loup qui approche")
+	var poor: Villager = g.villagers[2]
+	poor.weapon = ""
+	poor.gear_lock = true
+	poor.clear_orders()
+	poor.tile = g.world.nearest_free(g.camp_center() + Vector2i(10, 6))
+	poor.position = Villager.px(poor.tile)
+	guard.occupation = "wait"
+	guard.weapon = ""
+	guard.gear_lock = true
+	var w2: Beast = g._add_beast("wolf", g.world.nearest_free(poor.tile + Vector2i(2, 0)))
+	w2.prowl = Vector2i(-1, -1)
+	var d0: float = Vector2(poor.tile).distance_to(Vector2(g.camp_center()))
+	await wait(2.5)
+	check(Vector2(poor.tile).distance_to(Vector2(g.camp_center())) < d0 or poor.task.get("kind", "") == "flee", "sans arme, on fuit vers le feu")
+	g._remove_beast(w2)
+	# Blessure : à terre puis relevé
+	poor.hurt(500.0, "un loup")
+	check(poor.down and g.villagers.has(poor), "à 0 PV on tombe inconscient (pas mort tout de suite)")
+	poor.health = 20.0
+	await wait(0.5)
+	check(not poor.down, "soigné, il se relève")
+	poor.hurt(500.0, "un loup")
+	poor.hurt(500.0, "un loup")
+	check(not g.villagers.has(poor), "frappé encore à terre, il meurt (mort définitive)")
+	check(not g.graves.is_empty(), "une tombe marque l'endroit")
+	# Tanière : ses gardiens sortent, puis elle tombe
+	g.clock.minutes = floor(g.clock.minutes / 1440.0) * 1440.0 + 1440.0 + 10.0 * 60.0
+	var hero: Villager = g.villagers[0]
+	hero.weapon = "spear"
+	hero.armor = "hidearmor"
+	hero.skills["combat"] = 3000.0
+	for x in g.villagers:
+		x.health = 100.0
+		x.hunger = 100.0
+		if x.weapon == "":
+			x.weapon = "club"
+	var dp: Vector2i = g.world.nearest_free(g.camp_center() + Vector2i(0, 8))
+	g._add_den(dp, 1, g.next_id)
+	g.next_id += 1
+	var den: Dictionary = g.dens.back()
+	g.select_all()
+	await look(Villager.px(dp))
+	await tap(on_screen(Villager.px(dp)))
+	check(not hero.queue.is_empty() and hero.queue[0]["kind"] == "raid", "toucher une tanière donne l'ordre de la détruire")
+	await shot("08_taniere")
+	for i in 80:
+		await wait(0.5)
+		if not g.dens.has(den):
+			break
+	check(not g.dens.has(den), "la tanière est détruite après ses gardiens")
+	print("chef : santé %d, combat niv. %d" % [hero.health, hero.level("combat")])
+	g.ui.open_gear()
+	await wait(0.2)
+	await shot("09_equipement")
+	g.ui.open_sheet(hero)
+	await wait(0.2)
+	await shot("10_fiche_equipement")
+	g.ui.close_window()
+
 	# --- Sauvegarde et chargement
 	g.test_mode = false
 	g.save_game()

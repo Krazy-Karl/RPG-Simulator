@@ -14,6 +14,13 @@ var stock := {}
 var claimed := {}  # matériaux réservés par des porteurs en route
 var reserved := {}  # ressources visées par un villageois
 var graves: Array = []
+var beasts: Array = []
+var dens: Array = []  # {id, x, y, level, defended}
+var den_nodes := {}
+var armory := {}  # équipement rangé : id -> nombre
+var wolf_timer := 0.0
+var deer_timer := 0.0
+var den_quiet_until := 0
 var log_lines: Array = []
 var next_id := 1
 var speed := 1.0
@@ -59,6 +66,8 @@ func new_game(opts: Dictionary) -> void:
 	_add_building("stock", spawn + Vector2i(2, 0), true, true)
 	var hero := _add_villager({"name": opts.get("name", "Aldric"), "gender": opts.get("gender", "m"), "skin": opts.get("skin", Data.SKINS[0]), "hero": true, "occupation": "wait"}, world.nearest_free(spawn + Vector2i(0, 2)))
 	hero.skills = {"combat": 60.0}
+	armory["club"] = 1
+	distribute_gear()
 	var used := [hero.vname]
 	for i in 2:
 		var g := "f" if randf() < 0.5 else "m"
@@ -106,6 +115,12 @@ func load_game() -> bool:
 		v.from_data(vd)
 		_attach_villager(v)
 	speed = float(d.get("speed", 1.0))
+	armory = {}
+	for k in d.get("armory", {}):
+		armory[k] = int(d["armory"][k])
+	den_quiet_until = int(d.get("den_quiet", 0))
+	for dd in d.get("dens", []):
+		_add_den(Vector2i(int(dd["x"]), int(dd["y"])), int(dd["level"]), int(dd["id"]))
 	cam.position = Vector2(float(d["cam"][0]), float(d["cam"][1]))
 	var z := float(d["cam"][2])
 	cam.zoom = Vector2(z, z)
@@ -140,7 +155,8 @@ func save_game() -> void:
 		"version": SAVE_VERSION, "seed": seed_value, "w": world.W, "h": world.H, "spawn": [spawn.x, spawn.y],
 		"minutes": clock.minutes, "stock": stock, "next_id": next_id, "speed": speed,
 		"buildings": bl, "objects": world.objects_data(), "villagers": villagers.map(func(v): return v.to_data()),
-		"graves": graves, "log": log_lines.slice(-80), "cam": [cam.position.x, cam.position.y, cam.zoom.x],
+		"graves": graves, "armory": armory, "den_quiet": den_quiet_until,
+		"dens": dens.map(func(x): return {"id": x["id"], "x": x["x"], "y": x["y"], "level": x["level"]}), "log": log_lines.slice(-80), "cam": [cam.position.x, cam.position.y, cam.zoom.x],
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
@@ -677,8 +693,15 @@ func fire_spot(v: Villager) -> Vector2i:
 # ================================================================ Mort
 
 func kill(v: Villager, why: String) -> void:
-	log_msg("%s est mort %s." % [v.vname, why] if v.gender == "m" else "%s est morte %s." % [v.vname, why], "hurt")
+	log_msg("%s est mort%s." % [v.vname, why] if v.gender == "m" else "%s est morte%s." % [v.vname, why], "hurt")
 	release_bed(v)
+	for it in v.inv.contents():
+		var half: int = v.inv.count(it) / 2
+		if half > 0:
+			stock[it] = stock.get(it, 0) + half
+	for g in [v.weapon, v.armor, v.bag_gear]:
+		if g != "":
+			armory[g] = armory.get(g, 0) + 1
 	for k in reserved.keys():
 		if reserved[k] == v:
 			reserved.erase(k)
@@ -687,6 +710,7 @@ func kill(v: Villager, why: String) -> void:
 	villagers.erase(v)
 	v.queue_free()
 	ui.refresh_team()
+	distribute_gear()
 	if villagers.is_empty():
 		game_over = true
 		delete_save()
@@ -718,8 +742,9 @@ func _process(delta: float) -> void:
 	for v in villagers.duplicate():
 		if is_instance_valid(v):
 			v.step(dt, game_min)
+	_update_beasts(dt)
 	if night_before != clock.is_night():
-		log_msg("La nuit tombe." if clock.is_night() else "Le jour se lève.")
+		log_msg("La nuit tombe : attention aux loups loin du feu." if clock.is_night() else "Le jour se lève.")
 	if season_before != clock.season():
 		_new_season()
 	var h := int(clock.minutes / 60.0)
@@ -758,6 +783,7 @@ func _hourly() -> void:
 				stock["food"] = stock.get("food", 0) + 1
 	if int(clock.hour()) == 6:
 		_daily_flags.clear()
+		_daily_dens()
 
 
 func _new_season() -> void:
@@ -1029,6 +1055,20 @@ func _tap(sp: Vector2) -> void:
 		return
 	if selection.is_empty():
 		return
+	var bst := beast_at(wp)
+	if bst:
+		for x in selection:
+			x.order({"kind": "attack", "at": bst.tile, "beast": bst}, append_orders)
+		play_sfx("click")
+		toast("Ordre : attaquer le %s." % Beast.STATS[bst.kind]["name"].to_lower())
+		return
+	var den := den_at(t)
+	if not den.is_empty():
+		for x in selection:
+			x.order({"kind": "raid", "at": t, "id": den["id"]}, append_orders)
+		play_sfx("click")
+		toast("Ordre : détruire la tanière (ses gardiens vont sortir).")
+		return
 	var o = world.objects.get(t)
 	if World.harvestable(o):
 		order_harvest([t])
@@ -1061,3 +1101,335 @@ func _long_press(sp: Vector2) -> void:
 		toast("Ramassage de zone : %d %s." % [targets.size(), Data.HARVEST[o["type"]]["name"].to_lower() + ("s" if targets.size() > 1 else "")])
 		return
 	ui.info_at(t, villager_at(wp))
+
+
+# ================================================================ Bêtes
+
+func _update_beasts(dt: float) -> void:
+	var night := clock.is_night()
+	for b in beasts.duplicate():
+		if not is_instance_valid(b) or b.dead:
+			continue
+		if not night and b.kind == "wolf" and b.guard_den == 0:
+			_remove_beast(b)  # au lever du jour, les loups repartent
+			continue
+		b.step(dt)
+	# Cerfs : jusqu'à 5, jour et nuit
+	deer_timer -= dt
+	if deer_timer <= 0.0:
+		deer_timer = randf_range(20.0, 40.0)
+		if beasts.filter(func(x): return x.kind == "deer").size() < 5:
+			_spawn_far("deer", 12, 40)
+	if not night:
+		wolf_timer = 0.0
+		return
+	wolf_timer -= dt
+	var wolves := beasts.filter(func(x): return x.kind == "wolf" and x.guard_den == 0).size()
+	if wolf_timer <= 0.0 and wolves < max_wolves():
+		wolf_timer = randf_range(25.0, 45.0)
+		_spawn_pack()
+
+
+func max_wolves() -> int:
+	var lv := 0
+	for d in dens:
+		lv += d["level"]
+	var n: int = min(12, 1 + clock.day() / 2 + lv * (2 if clock.day() >= 5 else 1))
+	return n
+
+
+func _spawn_pack() -> void:
+	for tries in 80:
+		var den = dens[randi() % dens.size()] if not dens.is_empty() and randf() < 0.7 else null
+		var p := Vector2i(den["x"] + randi_range(-3, 3), den["y"] + randi_range(-3, 3)) if den else Vector2i(randi() % world.W, randi() % world.H)
+		if not world.walkable(p) or lit(p):
+			continue
+		if villagers.any(func(v): return absi(v.tile.x - p.x) + absi(v.tile.y - p.y) < 14):
+			continue
+		if not den and villagers.all(func(v): return absi(v.tile.x - p.x) + absi(v.tile.y - p.y) > 30):
+			continue
+		var wolves := beasts.filter(func(x): return x.kind == "wolf" and x.guard_den == 0).size()
+		var pack: int = max(1, min(4, 1 + clock.day() / 4, max_wolves() - wolves))
+		# Une meute sur deux part chasser vers le village (dès la 2e nuit)
+		var prowl := Vector2i(-1, -1)
+		if clock.day() >= 1 and randf() < 0.5:
+			var outside := villagers.filter(func(v): return not v.sheltered() and not lit(v.tile))
+			prowl = outside[0].tile if not outside.is_empty() else camp_center()
+		for i in pack:
+			var q := p if i == 0 else world.nearest_free(p + Vector2i(1 if i % 2 else -1, 1 if i > 1 else 0))
+			var w := _add_beast("wolf", q)
+			w.prowl = prowl
+		play_sfx("wolf", Villager.px(p))
+		return
+
+
+func _spawn_far(kind: String, dmin: int, dmax: int) -> Beast:
+	for tries in 60:
+		var p := Vector2i(randi() % world.W, randi() % world.H)
+		if not world.walkable(p) or world.at(p.x, p.y) != World.T.GRASS:
+			continue
+		var d := Vector2(p).distance_to(Vector2(camp_center()))
+		if d < dmin or d > dmax:
+			continue
+		return _add_beast(kind, p)
+	return null
+
+
+func _add_beast(kind: String, at: Vector2i) -> Beast:
+	var b := Beast.new()
+	b.game = self
+	b.kind = kind
+	b.tile = at
+	things.add_child(b)
+	beasts.append(b)
+	return b
+
+
+func _remove_beast(b: Beast) -> void:
+	beasts.erase(b)
+	b.queue_free()
+
+
+func beast_near(t: Vector2i, rng: int, prefer = null) -> Beast:
+	if prefer != null and is_instance_valid(prefer) and not prefer.dead:
+		if max(absi(prefer.tile.x - t.x), absi(prefer.tile.y - t.y)) <= rng:
+			return prefer
+	var best: Beast = null
+	var bd := 999
+	for b in beasts:
+		if b.dead or b.kind == "deer":
+			continue
+		var d: int = max(absi(b.tile.x - t.x), absi(b.tile.y - t.y))
+		if d <= rng and d < bd:
+			bd = d
+			best = b
+	return best
+
+
+func beast_at(wp: Vector2) -> Beast:
+	for b in beasts:
+		if not b.dead and b.position.distance_to(wp + Vector2(0, 4)) < 20.0:
+			return b
+	return null
+
+
+## Proie d'un chasseur (cerf) ou d'un garde (loup près du camp).
+func prey_for(v: Villager, hunt: bool) -> Beast:
+	var best: Beast = null
+	var bd := INF
+	for b in beasts:
+		if b.dead or (b.kind == "deer") != hunt:
+			continue
+		var d := Vector2(b.tile).distance_to(Vector2(v.tile))
+		if not hunt and Vector2(b.tile).distance_to(Vector2(camp_center())) > 14:
+			continue
+		if hunt and d > 30:
+			continue
+		if beasts_targeted_by_others(b, v):
+			continue
+		if d < bd:
+			bd = d
+			best = b
+	return best
+
+
+func beasts_targeted_by_others(b: Beast, me: Villager) -> bool:
+	if b.kind != "deer":
+		return false
+	return villagers.any(func(x): return x != me and x.task.get("beast") == b)
+
+
+func beast_killed(b: Beast, by: Villager) -> void:
+	var st: Dictionary = b.stats()
+	var loot := {}
+	if st["meat"] > 0:
+		loot["food"] = st["meat"]
+	if Data.can_skin(by):
+		loot["hide"] = 1
+	if by:
+		by.gain_xp("combat", 20.0 if b.kind == "wolf" else 10.0, st["rank"])
+		for it in loot:
+			var left: int = by.inv.add(it, loot[it])
+			if left > 0 and space_for(it) > 0:
+				stock[it] = stock.get(it, 0) + left
+	if not loot.is_empty():
+		float_text("+" + Data.bag_text(loot), b.position + Vector2(-10, -24), "food")
+	if b.kind == "wolf" and by:
+		toast("%s a tué un loup." % by.vname)
+	var tw := create_tween()
+	tw.tween_property(b, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(func(): _remove_beast(b))
+
+
+func shoot_fx(from: Vector2, to: Vector2) -> void:
+	var l := Line2D.new()
+	l.points = PackedVector2Array([from + Vector2(0, -6), from + Vector2(0, -6) + (to - from).normalized() * 10.0])
+	l.width = 2.0
+	l.default_color = Color(0.95, 0.9, 0.7)
+	l.z_index = 15
+	add_child(l)
+	var tw := create_tween()
+	tw.tween_property(l, "position", to - from, 0.18)
+	tw.tween_callback(l.queue_free)
+
+
+# ================================================================ Tanières
+
+## Une nouvelle tanière tous les 4 jours (5 au plus), loin du camp.
+func _daily_dens() -> void:
+	var day := clock.day()
+	if day < den_quiet_until:
+		return
+	for d in dens:
+		d["level"] = min(3, 1 + (day - int(d.get("born", 0))) / 6)
+	var want: int = min(5, 1 + day / 4)
+	if dens.size() >= want:
+		return
+	for tries in 100:
+		var p := Vector2i(randi() % world.W, randi() % world.H)
+		if world.at(p.x, p.y) != World.T.GRASS or not world.walkable(p) or world.buildings.has(p):
+			continue
+		if Vector2(p).distance_to(Vector2(camp_center())) < 20:
+			continue
+		if dens.any(func(d): return Vector2(p).distance_to(Vector2(d["x"], d["y"])) < 12):
+			continue
+		_add_den(p, 1, next_id)
+		next_id += 1
+		return
+
+
+func _add_den(p: Vector2i, level: int, id: int) -> void:
+	var d := {"id": id, "x": p.x, "y": p.y, "level": level, "defended": false, "born": clock.day()}
+	dens.append(d)
+	world.set_blocked(p, true)
+	var s := Sprite2D.new()
+	s.texture = preload("res://assets/sprites/den.png")
+	s.centered = false
+	s.position = Vector2(p.x * Data.TILE, (p.y + 1) * Data.TILE)
+	s.offset = Vector2(0, -32)
+	things.add_child(s)
+	den_nodes[id] = s
+
+
+func den_by_id(id: int) -> Dictionary:
+	for d in dens:
+		if d["id"] == id:
+			return d
+	return {}
+
+
+func den_at(t: Vector2i) -> Dictionary:
+	for d in dens:
+		if d["x"] == t.x and d["y"] == t.y:
+			return d
+	return {}
+
+
+## Attaquer une tanière fait sortir ses gardiens (1 + niveau loups), même le jour.
+func den_attacked(d: Dictionary) -> void:
+	if d["defended"]:
+		return
+	d["defended"] = true
+	for i in 1 + int(d["level"]):
+		var w := _add_beast("wolf", world.nearest_free(Vector2i(d["x"], d["y"]) + Vector2i(randi_range(-2, 2), randi_range(-2, 2))))
+		w.guard_den = d["id"]
+	play_sfx("wolf", Villager.px(Vector2i(d["x"], d["y"])))
+	log_msg("Les gardiens de la tanière sortent !")
+
+
+func den_guarded(d: Dictionary) -> bool:
+	return beasts.any(func(b): return not b.dead and b.guard_den == d["id"])
+
+
+func destroy_den(d: Dictionary, by: Villager) -> void:
+	dens.erase(d)
+	world.set_blocked(Vector2i(d["x"], d["y"]), false)
+	if den_nodes.has(d["id"]):
+		den_nodes[d["id"]].queue_free()
+		den_nodes.erase(d["id"])
+	den_quiet_until = clock.day() + 3
+	log_msg("%s a détruit une tanière de loups !" % by.vname, "confirm")
+
+
+# ================================================================ Équipement
+
+func craft(id: String) -> bool:
+	var cost: Dictionary = Data.gear_info(id)["cost"]
+	if not can_afford(cost):
+		play_sfx("error")
+		toast("Pas assez de ressources.")
+		return false
+	for k in cost:
+		stock[k] -= cost[k]
+	armory[id] = armory.get(id, 0) + 1
+	play_sfx("build")
+	toast("%s fabriqué." % Data.gear_info(id)["name"])
+	distribute_gear()
+	ui.refresh_top()
+	return true
+
+
+func can_afford(cost: Dictionary) -> bool:
+	for k in cost:
+		if stock.get(k, 0) < cost[k]:
+			return false
+	return true
+
+
+## Répartition automatique : gardes, chasseurs et chef d'abord ; les chasseurs préfèrent l'arc.
+func distribute_gear() -> void:
+	var order := villagers.filter(func(v): return not v.gear_lock)
+	order.sort_custom(func(a, b): return _gear_priority(a) > _gear_priority(b))
+	for v in order:
+		if v.weapon == "":
+			var best := ""
+			var bd := -1.0
+			for w in Data.WEAPONS:
+				if armory.get(w, 0) <= 0:
+					continue
+				var score: float = Data.WEAPONS[w]["dmg"] / Data.WEAPONS[w]["cd"] + (20.0 if v.occupation == "hunt" and int(Data.WEAPONS[w]["range"]) > 1 else 0.0)
+				if score > bd:
+					bd = score
+					best = w
+			if best != "":
+				armory[best] -= 1
+				v.weapon = best
+				v.weapon_wear = 100.0
+		if v.armor == "":
+			for a in Data.ARMORS:
+				if armory.get(a, 0) > 0:
+					armory[a] -= 1
+					v.armor = a
+					v.armor_wear = 100.0
+					break
+		if v.bag_gear == "":
+			var best_bag := ""
+			for bg in Data.BAGS:
+				if armory.get(bg, 0) > 0 and (best_bag == "" or Data.BAGS[bg]["slots"] > Data.BAGS[best_bag]["slots"]):
+					best_bag = bg
+			if best_bag != "":
+				armory[best_bag] -= 1
+				v.set_bag(best_bag)
+
+
+func _gear_priority(v: Villager) -> float:
+	return (10.0 if v.occupation == "guard" else 0.0) + (8.0 if v.occupation == "hunt" else 0.0) + (3.0 if v.hero else 0.0) + v.level("combat")
+
+
+## Équiper à la main (fiche du personnage) : la répartition automatique ne le touche plus.
+func equip(v: Villager, part: String, id: String) -> void:
+	var cur: String = {"weapon": v.weapon, "armor": v.armor, "bag": v.bag_gear}[part]
+	if cur != "":
+		armory[cur] = armory.get(cur, 0) + 1
+	if id != "":
+		armory[id] -= 1
+	match part:
+		"weapon":
+			v.weapon = id
+			v.weapon_wear = 100.0
+		"armor":
+			v.armor = id
+			v.armor_wear = 100.0
+		"bag":
+			v.set_bag(id)
+	v.gear_lock = true
