@@ -81,6 +81,7 @@ func _make_top() -> void:
 	clock_label = UiKit.label("", 14, GOLD)
 	clock_label.custom_minimum_size = Vector2(150, 0)
 	h.add_child(clock_label)
+	UiNight.make_moon(self, h)  # phase de lune
 
 	var sp := PanelContainer.new()
 	sp.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -133,6 +134,7 @@ func refresh_top() -> void:
 	res_labels["cap"].text = "%d/%d" % [used, game.total_capacity()]
 	res_labels["coins"].text = str(game.coins)
 	clock_label.text = game.clock.label() + ("  Nuit" if game.clock.is_night() else "")
+	UiNight.refresh_moon(self)
 
 
 # ================================================================ Équipe (portraits à gauche)
@@ -418,6 +420,8 @@ func info_at(t: Vector2i, v: Villager) -> void:
 			d += " Morsure %d. Craint la lumière des feux. Donne de la viande, et une peau à qui sait dépecer (Combat 3)." % st["bite"]
 		elif bst.kind == "spider":
 			d += " Morsure %d. Rôde au sous-sol jour et nuit, le feu ne l'effraie pas. Laisse un croc." % st["bite"]
+		elif st.has("desc"):
+			d += " " + st["desc"]
 		else:
 			d += " Fuit à l'approche. Un chasseur armé le rapporte : %d viande, et une peau à qui sait dépecer." % st["meat"]
 		info(st["name"], d)

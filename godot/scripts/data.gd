@@ -68,9 +68,9 @@ const DIG_TIME := 3.2  # secondes pour creuser une case de roche (+3 pierre)
 # w, h : emprise au sol (cases). work : secondes de travail à x1.
 
 const BUILDINGS := {
-	"stock": {"name": "Entrepôt", "desc": "+150 places de stockage", "w": 1, "h": 1, "cost": {"wood": 12}, "work": 5.0, "tex": "b-stock", "storage": 150},
+	"stock": {"name": "Entrepôt", "desc": "+150 places de stockage", "w": 1, "h": 1, "cost": {"wood": 12}, "work": 5.0, "tex": "b-stock", "storage": 150, "max_floors": 2},
 	"campfire": {"name": "Feu de camp", "desc": "Éclaire la nuit, tient les loups à distance", "w": 1, "h": 1, "cost": {"wood": 6, "stone": 4}, "work": 3.0, "tex": "b-campfire", "light": 5},
-	"hut": {"name": "Cabane", "desc": "Une maison avec un lit", "w": 2, "h": 2, "cost": {"wood": 24, "stone": 8}, "work": 9.0, "tex": "b-hut", "houses": 1, "beds": 1},
+	"hut": {"name": "Cabane", "desc": "Une maison avec un lit", "w": 2, "h": 2, "cost": {"wood": 24, "stone": 8}, "work": 9.0, "tex": "b-hut", "houses": 1, "beds": 1, "max_floors": 3},
 	"field": {"name": "Champ", "desc": "Produit 1 nourriture par heure (sauf en hiver)", "w": 1, "h": 1, "cost": {"wood": 8}, "work": 3.0, "tex": "b-field", "walkable": true},
 	"woodpile": {"name": "Bûcher", "desc": "+250 places, bois et planches seulement", "w": 1, "h": 1, "cost": {"wood": 10}, "work": 4.0, "tex": "b-woodpile", "storage": 250, "kind": "wood"},
 	"stoneyard": {"name": "Dépôt de pierre", "desc": "+250 places, pierre et pierre taillée seulement", "w": 1, "h": 1, "cost": {"wood": 8, "stone": 6}, "work": 4.0, "tex": "b-stoneyard", "storage": 250, "kind": "stone"},
