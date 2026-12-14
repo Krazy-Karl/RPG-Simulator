@@ -924,6 +924,10 @@ func lit(t: Vector2i) -> bool:
 	for f in buildings.values():
 		if f["built"] and Data.BUILDINGS[f["type"]].has("light") and Vector2(t).distance_to(Vector2(f["x"], f["y"])) <= Data.BUILDINGS[f["type"]]["light"]:
 			return true
+	# La lueur d'un mage (à la surface) éclaire et repousse les loups
+	for v in villagers:
+		if v.cls == "mage" and v.z == 0 and not v.dead and not v.sheltered() and Vector2(t).distance_to(Vector2(v.tile)) <= 3.0:
+			return true
 	return false
 
 
@@ -1541,10 +1545,11 @@ func beast_killed(b: Beast, by: Villager) -> void:
 	var loot := {}
 	if st["meat"] > 0:
 		loot["food"] = st["meat"]
-	if Data.can_skin(by) and b.kind != "spider":
-		loot["hide"] = 1
 	if b.kind == "spider":
 		loot["fang"] = 1
+	var more: Dictionary = progress.beast_loot(by, b.kind)  # savoir-faire : peaux, crocs ; rôdeur : +1 viande
+	for it in more:
+		loot[it] = loot.get(it, 0) + more[it]
 	if by:
 		by.gain_xp("combat", 10.0 if b.kind == "deer" else 20.0, st["rank"])
 		for it in loot:
@@ -1859,12 +1864,9 @@ func team_size() -> int:
 	return villagers.size()
 
 
-## Équipe maximale : 4, +2 par maison (lit) du village.
+## Équipe maximale : selon le rang du village, +2 par étage de l'hôtel de ville (Progress).
 func team_cap() -> int:
-	var n := 0
-	for b in beds():
-		n += int(Data.BUILDINGS[b["type"]]["beds"])
-	return 4 + 2 * n
+	return progress.team_cap()
 
 
 func _attach_npc(n: Villager) -> void:
@@ -1916,6 +1918,8 @@ func spawn_stranger() -> Villager:
 		if not world.walkable(p) or world.path(world.nearest_free(c + Vector2i(0, 1)), p).is_empty():
 			continue
 		var n := _new_npc(nm, p, ["human", "human", "human", "dwarf", "elf", "beastkin"][randi() % 6])
+		progress.roll_spec(n)
+		n.health = n.max_health()
 		n.trust = randf_range(10.0, 25.0)
 		n.home = p
 		return n
@@ -1953,7 +1957,7 @@ func needs_of(n: Villager) -> Array:
 	var team := team_size()
 	var owned := func(t: String) -> bool: return buildings.values().any(func(b): return b["built"] and own(b) and b["type"] == t)
 	var out := [
-		{"label": "Un lit pour lui", "ok": team_cap() - 4 > team},
+		{"label": "Un lit pour lui", "ok": houses() > team},
 		{"label": "Des réserves de nourriture", "ok": stock.get("food", 0) + stock.get("meal", 0) >= 5 * (team + 1)},
 		{"label": "Un feu de camp", "ok": owned.call("campfire")},
 	]
@@ -2024,7 +2028,7 @@ func recruit(n: Villager) -> bool:
 		return false
 	npcs.erase(n)
 	n.recruited = true
-	n.occupation = "free"
+	n.occupation = progress.default_occupation(n)
 	var h := hamlet_by_id(n.hamlet_id)
 	if not h.is_empty():
 		h["pop"] = max(0, int(h["pop"]) - 1)
@@ -2278,7 +2282,7 @@ func _update_towers(dt: float) -> void:
 	tower_cd -= dt
 	if tower_cd > 0.0:
 		return
-	tower_cd = 1.5
+	tower_cd = 0.75 if progress.has_tech("watchtower") else 1.5
 	for b in buildings.values():
 		if not (b["built"] and own(b) and b["type"] == "tower"):
 			continue
@@ -2452,6 +2456,9 @@ func _spawn_resident(h: Dictionary) -> void:
 	var p := world.nearest_free(Vector2i(h["x"] + 1, h["y"] + 1))
 	var n := _new_npc(nm, p, h["people"] if randf() < 0.8 else "human")
 	n.hamlet_id = h["id"]
+	modules()
+	progress.roll_spec(n)
+	n.health = n.max_health()
 	n.trust = randf_range(0.0, 12.0)
 	n.home = world.nearest_free(Vector2i(h["x"], h["y"] + 2))
 

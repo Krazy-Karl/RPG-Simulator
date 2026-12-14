@@ -575,12 +575,21 @@ func _cost_text(cost: Dictionary) -> String:
 
 func open_build() -> void:
 	_open("build", "Construire")
-	for id in Data.BUILD_ORDER:
+	for id in Data.BUILD_ORDER + ["@"] + Data.WORKSHOPS:
+		if id == "@":
+			modal_body.add_child(UiKit.label("Ateliers (un seul de chaque, il faut le spécialiste)", 15, GOLD))
+			continue
 		var bp: Dictionary = Data.BUILDINGS[id]
+		var why: String = game.can_build(id)  # technologie, rang, atelier (étape 5a)
 		var btn := _button("Placer", func():
 			close_window()
 			game.start_build(id), 100)
-		_row([UiKit.icon(bp["tex"], 44), _col(bp["name"] + "  (%d×%d)" % [bp["w"], bp["h"]], "%s\nCoût : %s" % [bp["desc"], _cost_text(bp["cost"])])], btn)
+		btn.disabled = why != ""
+		btn.set_meta("build", id)
+		var sub: String = "%s\nCoût : %s" % [bp["desc"], _cost_text(bp["cost"])] + ("\nBloqué : " + why if why != "" else "")
+		var r := _row([UiKit.icon(bp["tex"], 44), _col(bp["name"] + "  (%d×%d)" % [bp["w"], bp["h"]], sub)], btn)
+		if why != "":
+			r.modulate = Color(1, 1, 1, 0.6)
 	_row([_col("", "Les villageois vont chercher les matériaux au stock et les livrent au chantier. Un plan peut être posé même si le stock ne suffit pas encore.")])
 
 
@@ -780,6 +789,8 @@ func open_npc(n: Villager) -> void:
 	var origin := "Pillard" if n.raider else ("Habitant de %s" % h["name"]) if not h.is_empty() else (("Voyageur, arrivé aujourd'hui") if game.clock.day() == n.arrived_day else "Voyageur, arrivé il y a %d jour%s" % [game.clock.day() - n.arrived_day, "s" if game.clock.day() - n.arrived_day > 1 else ""])
 	var hostile: bool = game.is_hostile(n)
 	_row([UiKit.icon(n.skin, 48), _col(origin, "%s  ·  %s\n%s" % [Data.PEOPLES[n.people]["name"], n.traits_text() if not n.traits.is_empty() else "", "HOSTILE" if hostile else n.thought])])
+	if not n.raider:
+		modal_body.add_child(UiKit.label("Spécialité : " + game.progress.spec_summary(n), 14, GOLD))
 	if n.raider:
 		modal_body.add_child(UiKit.label("Il vient piller le village. Vos villageois armés le combattent d'eux-mêmes.", 14, MUTED))
 		return
