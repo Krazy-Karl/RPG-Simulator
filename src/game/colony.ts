@@ -1291,6 +1291,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       for (let i = 0; i < Math.max(1, pack); i++) {
         const q = i === 0 ? p : w.nearestWalkable({ x: p.x + (i % 2 ? 1 : -1), y: p.y + (i > 1 ? 1 : 0) });
         const wolf = new Wolf(this, this.nextId++, q);
+        if (i === 0) this.emit("sfx", "wolf", q, 0); // hurlement de la meute
         wolf.prowl = prowl && { ...prowl };
         this.wolves.push(wolf);
         this.emit("wolf:added", wolf);
@@ -1502,6 +1503,7 @@ export class Colony extends Phaser.Events.EventEmitter {
       return;
     }
     b.built = true;
+    this.emit("sfx", "build", { x: b.x, y: b.y }, 0);
     if (b.upgradeFrom) {
       // Amélioration terminée : nouvelle capacité, plus de trace de l'ancien type
       const bp = BLUEPRINTS[b.type];

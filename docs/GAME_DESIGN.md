@@ -329,3 +329,9 @@ de métier (classe principale, la moitié avec un métier secondaire).
   (affinité : progression plus rapide et synergie) : fermier-cuisinier, chasseur-cuisinier, mineur-forgeron, bûcheron-bâtisseur,
   cueilleur-druide, cueilleur-cuisinier, érudit-druide, bâtisseur-forgeron, bûcheron-druide, chasseur-cueilleur.
   Le second métier a son propre arbre (rangs 1-2) ; le chef peut aussi le choisir à la création.
+
+## Son
+
+Effets (récolte, construction, combat, magie, créatures, pièces, interface) joués selon la distance à la caméra ;
+musique de jour (« Le Grand Village » — Komiku, « The Bard's Tale » — RandomMind) et de nuit (« A small fire will do » — trex0n),
+en fondu. Réglages ⚙ : Musique oui/non, Sons oui/non. Tous les sons sont CC0 (voir src/assets/audio/CREDITS.md).

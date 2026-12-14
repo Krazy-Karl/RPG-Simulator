@@ -10,6 +10,7 @@ import uiBtnOnDown from "../assets/kenney/ui/buttonLong_beige_pressed.png";
 import uiBtnGrey from "../assets/kenney/ui/buttonLong_grey.png";
 import uiBtnGreyDown from "../assets/kenney/ui/buttonLong_grey_pressed.png";
 import { TILE } from "../config";
+import { loadAudio } from "./audio";
 import { HERO_SKIN, SKINS } from "../game/appearance";
 import { WORKSHOP_COLORS, WORKSHOPS } from "../game/buildings";
 
@@ -35,6 +36,7 @@ export class BootScene extends Phaser.Scene {
     this.load.image("ui-btn-on-down", uiBtnOnDown);
     this.load.image("ui-btn-grey", uiBtnGrey);
     this.load.image("ui-btn-grey-down", uiBtnGreyDown);
+    loadAudio(this);
   }
 
   create() {

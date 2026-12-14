@@ -12,6 +12,7 @@ import { type Occupation, occupationName, type PerkId } from "../game/skills";
 import type { TechId } from "../game/tech";
 import { NOCTURNAL, type Wolf } from "../game/Wolf";
 import type { UIScene } from "./UIScene";
+import { Audio, type SfxId } from "./audio";
 import { LORE, type LoreId } from "../game/lore";
 import { CHUNK, chunksX } from "../game/fog";
 import { HARVEST, isHarvestable, key, skillOfItem, type WorldObject } from "../game/world";
@@ -616,6 +617,18 @@ export class GameScene extends Phaser.Scene {
     c.on("toast", (msg: string) => this.game.events.emit("toast", msg));
     c.on("wolf:added", (w: Wolf) => w.attach(this));
     c.on("fog:changed", () => this.drawFog());
+    // Sons du monde : plus forts près de la caméra, muets loin ou sur l'autre couche
+    c.on("sfx", (id: SfxId, p: Point, z = 0) => {
+      if (z !== this.viewZ) return;
+      const v = this.cameras.main.worldView;
+      const d = Math.hypot((p.x + 0.5) * TILE - v.centerX, (p.y + 0.5) * TILE - v.centerY) / TILE;
+      const reach = id === "wolf" || id === "werewolf" ? 40 : 18;
+      Audio.play(this, id, 1 - d / reach);
+    });
+    c.on("fx", (e: { kind: string; to: Point; z: number }) => {
+      const id: SfxId | null = e.kind === "fireball" ? "magic" : e.kind === "arrow" ? "swing2" : null;
+      if (id) c.emit("sfx", id, e.to, e.z);
+    });
     c.on("villager:added", (v: Villager) => this.addVillager(v));
     c.on("villager:left", (v: Villager) => {
       v.sprite?.destroy();

@@ -123,6 +123,7 @@ export class Wolf {
       this.biteCd -= dt;
       if (this.biteCd <= 0) {
         this.biteCd = this.stats.biteMs;
+        this.colony.emit("sfx", this.kind === "troll" ? "troll" : this.kind === "werewolf" ? "werewolf" : this.kind === "wisp" ? "wisp" : "bite", this.tile, this.z);
         if (this.stats.drain) target.energy = Math.max(0, target.energy - this.stats.drain); // feu follet : épuise
         else if (this.kind === "spider" || this.kind === "wolf") target.hurt(this.stats.bite, this.kind === "spider" ? "araignée" : "loup");
         else target.hurt(this.stats.bite, "bête", this.kind === "troll" ? "le troll des cavernes" : "un loup-garou");

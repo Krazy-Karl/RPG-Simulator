@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { UIButton } from "./ui/UIButton";
+import { Audio, type SfxId } from "./audio";
 import { DPR, TILE } from "../config";
 import { BLUEPRINTS, bedsOf, WORKSHOPS, type BuildingType, buildingName, canAddFloor, comfortOf, floorCost, floorsOf, FURNITURE, FURNITURE_LIST, furnitureOf, isHouse, maxHp, remaining, repairCost, slotsPerFloor } from "../game/buildings";
 import { relationColor, relationLabel } from "../game/factions";
@@ -250,7 +251,10 @@ export class UIScene extends Phaser.Scene {
     let down: { x: number; y: number } | null = null;
     obj.on("pointerdown", (p: Phaser.Input.Pointer) => (down = { x: p.x, y: p.y }));
     obj.on("pointerup", (p: Phaser.Input.Pointer) => {
-      if (down && Math.hypot(p.x - down.x, p.y - down.y) < 12 * DPR) fn();
+      if (down && Math.hypot(p.x - down.x, p.y - down.y) < 12 * DPR) {
+        Audio.play(this, "click", 0.7);
+        fn();
+      }
       down = null;
     });
     obj.on("pointerout", () => (down = null));
@@ -311,6 +315,7 @@ export class UIScene extends Phaser.Scene {
 
   /** Une seule fenêtre à la fois : en ouvrir une ferme toutes les autres (plus de fenêtres superposées). */
   private closeWindows(keep?: Phaser.GameObjects.GameObject) {
+    Audio.play(this, "open", 0.6);
     for (const m of this.modals) if (m !== keep) m.setVisible(false);
     for (const b of [this.occMenu, this.talents, this.classBox]) if (b && b !== keep) b.setVisible(false);
     const dyn: (keyof this)[] = ["bldPanel", "interior", "toolsBox", "gearBox", "strangersBox", "peopleBox", "councilBox", "logBox", "tradeBox", "drawer"] as (keyof this)[];
@@ -1059,7 +1064,7 @@ export class UIScene extends Phaser.Scene {
 
   private createGearPanel() {
     const w = 270;
-    const bg = this.panel(w, 96, 0.97);
+    const bg = this.panel(w, 132, 0.97);
     const seed = this.text(12, 10, `Monde n° ${this.colony.seed}`, 12, COL.muted);
     this.newGameBtn = this.button("Nouvelle partie", () => {
       if (!this.confirmNew) {
@@ -1070,7 +1075,15 @@ export class UIScene extends Phaser.Scene {
       this.game.events.emit("game:new");
     }, 13, 12, 32);
     const saved = this.text(12, 72, `Évolution du monde : ${evolutionName(this.colony.evolution)} · sauvegarde auto`, 11, COL.muted);
-    this.gearPanel = this.add.container(0, 0, [bg, seed, this.newGameBtn, saved]).setDepth(80).setVisible(false).setSize(w, 96);
+    const musicBtn = this.button(Audio.musicOn ? "🎵 Musique : oui" : "🎵 Musique : non", () => {
+      Audio.setMusic(!Audio.musicOn, this);
+      musicBtn.setText(Audio.musicOn ? "🎵 Musique : oui" : "🎵 Musique : non");
+    }, 12, 12, 96);
+    const sfxBtn = this.button(Audio.sfxOn ? "🔊 Sons : oui" : "🔊 Sons : non", () => {
+      Audio.setSfx(!Audio.sfxOn);
+      sfxBtn.setText(Audio.sfxOn ? "🔊 Sons : oui" : "🔊 Sons : non");
+    }, 12, 150, 96);
+    this.gearPanel = this.add.container(0, 0, [bg, seed, this.newGameBtn, saved, musicBtn, sfxBtn]).setDepth(80).setVisible(false).setSize(w, 132);
   }
 
   private toggleGear() {
@@ -1322,6 +1335,15 @@ export class UIScene extends Phaser.Scene {
   private log: { at: string; msg: string }[] = [];
 
   toast(msg: string) {
+    // Un son selon le message
+    const sfx: SfxId | null = /^(Il manque|Impossible|Pas de place|Pas assez|Personne du village|.*refuse)/.test(msg) ? "error"
+      : /niveau \d+|débloqué|apprend |reprend connaissance/.test(msg) ? "levelup"
+      : /^(Vendu|Acheté)|pièces récupérées|ont volé/.test(msg) ? "coins"
+      : /Recherche lancée|Technologie découverte|grimoire/.test(msg) ? "book"
+      : /^✝|est à terre/.test(msg) ? "hurt"
+      : /🌕/.test(msg) ? "werewolf"
+      : /Fabriqué|Forgé|Amélioration terminée|Meuble installé/.test(msg) ? "confirm" : null;
+    if (sfx) Audio.play(this, sfx, 0.8);
     this.log.unshift({ at: this.colony?.clock.label().replace(/ \S+$/, "") ?? "", msg });
     if (this.log.length > 150) this.log.length = 150;
     if (this.logBox) this.openLog();
@@ -1383,8 +1405,14 @@ export class UIScene extends Phaser.Scene {
 
   // ---------- Rafraîchissement ----------
 
+  private musicTimer = 0;
+
   update() {
     const c = this.colony;
+    if (this.time.now > this.musicTimer) {
+      this.musicTimer = this.time.now + 1000;
+      Audio.updateMusic(this, c.clock.isNight());
+    }
     const v = this.gs.sel;
 
     // Ressources

@@ -848,6 +848,7 @@ export class Villager {
         if (this.weapon) this.wearWeapon();
         const dmg = ench * wpn.dmg * this.mul("damage") * this.skillMul("combat") * (this.has("brawler") ? 1.3 : 1) * (this.klass.damage ?? 1) * (1 + (this.cm.dmg ?? 0));
         if (baseRange > 1) this.colony.emit("fx", { kind: this.weapon && WEAPONS[this.weapon].magic ? "fireball" : "arrow", from: this.tile, to: foe.tile, z: this.z });
+        else this.colony.emit("sfx", Math.random() < 0.5 ? "swing" : "swing2", this.tile, this.z);
         this.gainXp("combat", 2, foe instanceof Villager ? 3 : foe.kind === "deer" ? 1 : 2);
         if (foe instanceof Villager) foe.hurtBy(Math.round(dmg), this);
         else foe.hurt(Math.round(dmg), this);
@@ -1361,6 +1362,7 @@ export class Villager {
           run: () => {
             if (isHarvestable(w.objectAt(o.at)) && this.inv.canAdd(h.item, h.n)) {
               this.inv.add(h.item, h.n);
+              c.emit("sfx", h.item === "wood" ? "chop" : h.item === "food" ? "pickup" : "stone", o.at, this.z);
               // Savoir-faire : sous-produits (résine, gemmes, mana, herbes) ; ce qui ne rentre pas va au stock
               for (const [it, n] of Object.entries(byproducts(this, obj!.type, this.z))) {
                 const left = this.inv.add(it as Item, n!);
@@ -1524,6 +1526,7 @@ export class Villager {
           wobble: true,
           run: () => {
             if (c.dig(o.at, w.heightAt(this.tile), this.z)) {
+              c.emit("sfx", "stone", o.at, this.z);
               this.inv.add("stone", 3);
               // Sous terre, une galerie révèle parfois du fer
               if (this.z === 1 && Math.random() < 0.2) this.inv.add("iron", 1);
@@ -1927,6 +1930,7 @@ export class Villager {
       this.potionAt = this.elapsed;
       this.heal(this.maxHealth * 0.5);
       this.colony.toast(`${this.name} boit une potion de soin`);
+      this.colony.emit("sfx", "potion", this.tile, this.z);
     }
     if (!this.recruited) {
       if (this.health <= 0) this.die(cause, by);
