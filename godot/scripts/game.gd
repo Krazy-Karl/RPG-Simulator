@@ -6,6 +6,8 @@ const SAVE_VERSION := 1
 const NIGHT_TINT := Color(0.3, 0.34, 0.52)
 
 var world: World
+var under: World  # sous-sol
+var fog: Fog
 var clock := GameClock.new()
 var villagers: Array = []
 var buildings := {}  # id -> {id, type, x, y, w, h, built, delivered, progress, starter, sleepers}
@@ -26,10 +28,21 @@ var next_id := 1
 var speed := 1.0
 var seed_value := 0
 var spawn := Vector2i()
+var dug: Array = []  # cases de roche creusées : [x, y, hauteur, couche]
+var spider_timer := 20.0
+var fog_left := 0.0
+var view_z := 0  # couche regardée : 0 surface, 1 sous-sol
 
 var ground: TileMapLayer
-var things: Node2D
-var obj_sprites := {}
+var things: Node2D  # objets, bâtiments et personnages de la surface (triés en profondeur)
+var obj_sprites := {}  # surface
+var roots: Array = []  # une racine par couche (sol, relief, choses)
+var grounds: Array = []
+var reliefs: Array = []
+var things_layers: Array = []
+var layer_sprites: Array = []
+var entrance_nodes: Array = []
+var fog_sprite: Sprite2D
 var shade: CanvasModulate
 var cam: Camera2D
 var ui: CanvasLayer
@@ -58,9 +71,10 @@ var pinch_dist := 0.0
 func new_game(opts: Dictionary) -> void:
 	seed_value = int(opts.get("seed", randi() % 1000000))
 	var size: Vector2i = opts.get("size", Vector2i(80, 60))
-	world = World.new(seed_value, size.x, size.y)
+	_make_worlds(size)
 	spawn = world.spawn
 	_build_scene()
+	fog.reveal(spawn, 10, false)  # on ne connaît que les environs du camp
 	stock = {"food": 6, "wood": 10}
 	_add_building("campfire", spawn, true)
 	_add_building("stock", spawn + Vector2i(2, 0), true, true)
@@ -87,8 +101,22 @@ func load_game() -> bool:
 	if typeof(d) != TYPE_DICTIONARY or int(d.get("version", 0)) != SAVE_VERSION:
 		return false
 	seed_value = int(d["seed"])
-	world = World.new(seed_value, int(d["w"]), int(d["h"]))
+	_make_worlds(Vector2i(int(d["w"]), int(d["h"])))
 	spawn = Vector2i(int(d["spawn"][0]), int(d["spawn"][1]))
+	dug = d.get("dug", [])
+	for e in dug:
+		layer(int(e[3])).dig(Vector2i(int(e[0]), int(e[1])), int(e[2]))
+	if d.has("explored"):
+		fog.load(d["explored"])
+	else:
+		fog.reveal(spawn, 30, false)  # anciennes parties : presque tout est connu
+	for b in d["buildings"]:
+		if b["type"] == "mine" and b["built"]:
+			under.carve(Vector2i(int(b["x"]), int(b["y"])), 1)
+		if b["type"] == "stairs" and b["built"]:
+			world.set_ramp(Vector2i(int(b["x"]), int(b["y"])))
+	if d.has("under_objects"):
+		under.load_objects(d["under_objects"])
 	_build_scene()
 	clock.minutes = float(d["minutes"])
 	stock = {}
@@ -109,7 +137,8 @@ func load_game() -> bool:
 	for p in world.objects:
 		_make_object_sprite(p)
 	for g in d.get("graves", []):
-		_add_grave(Vector2i(int(g["x"]), int(g["y"])), g["name"], false)
+		_add_grave(Vector2i(int(g["x"]), int(g["y"])), g["name"], false, int(g.get("z", 0)))
+		graves.append(g)
 	for vd in d["villagers"]:
 		var v := Villager.new()
 		v.from_data(vd)
@@ -124,6 +153,8 @@ func load_game() -> bool:
 	cam.position = Vector2(float(d["cam"][0]), float(d["cam"][1]))
 	var z := float(d["cam"][2])
 	cam.zoom = Vector2(z, z)
+	set_view(int(d.get("view", 0)))
+	_update_fog()
 	for v in villagers:
 		if v.sleeping:
 			claim_bed(v)
@@ -156,6 +187,7 @@ func save_game() -> void:
 		"minutes": clock.minutes, "stock": stock, "next_id": next_id, "speed": speed,
 		"buildings": bl, "objects": world.objects_data(), "villagers": villagers.map(func(v): return v.to_data()),
 		"graves": graves, "armory": armory, "den_quiet": den_quiet_until,
+		"under_objects": under.objects_data(), "dug": dug, "explored": fog.serialize(), "view": view_z,
 		"dens": dens.map(func(x): return {"id": x["id"], "x": x["x"], "y": x["y"], "level": x["level"]}), "log": log_lines.slice(-80), "cam": [cam.position.x, cam.position.y, cam.zoom.x],
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -186,6 +218,24 @@ func _free_name(g: String, used: Array) -> String:
 
 # ================================================================ Scène
 
+## Surface et sous-sol : même taille, même graine. Les grottes ouvrent une salle sous terre.
+func _make_worlds(size: Vector2i) -> void:
+	world = World.new(seed_value, size.x, size.y)
+	under = World.new(seed_value, size.x, size.y, true)
+	fog = Fog.new(size.x, size.y)
+	world.fog = fog
+	for c in world.caves:
+		under.carve(c, 2)
+
+
+func layer(z: int) -> World:
+	return under if z == 1 else world
+
+
+func things_of(z: int) -> Node2D:
+	return things_layers[z]
+
+
 func _build_scene() -> void:
 	var ts := TileSet.new()
 	ts.tile_size = Vector2i(Data.TILE, Data.TILE)
@@ -195,17 +245,45 @@ func _build_scene() -> void:
 	for i in 13:
 		src.create_tile(Vector2i(i, 0))
 	ts.add_source(src, 0)
-	ground = TileMapLayer.new()
-	ground.tile_set = ts
-	add_child(ground)
-	for y in world.H:
-		for x in world.W:
-			ground.set_cell(Vector2i(x, y), 0, Vector2i(world.tile_index(x, y), 0))
-	things = Node2D.new()
-	things.y_sort_enabled = true
-	add_child(things)
-	for p in world.objects:
-		_make_object_sprite(p)
+	for z in 2:
+		var w := layer(z)
+		var root := Node2D.new()
+		root.name = "Surface" if z == 0 else "SousSol"
+		add_child(root)
+		roots.append(root)
+		var g := TileMapLayer.new()
+		g.tile_set = ts
+		root.add_child(g)
+		grounds.append(g)
+		for y in w.H:
+			for x in w.W:
+				g.set_cell(Vector2i(x, y), 0, Vector2i(w.tile_index(x, y), 0))
+		var rel := Node2D.new()
+		rel.set_script(preload("res://scripts/relief.gd"))
+		rel.world = w
+		root.add_child(rel)
+		reliefs.append(rel)
+		var th := Node2D.new()
+		th.y_sort_enabled = true
+		root.add_child(th)
+		things_layers.append(th)
+		layer_sprites.append({})
+		entrance_nodes.append({})
+	ground = grounds[0]
+	things = things_layers[0]
+	obj_sprites = layer_sprites[0]
+	roots[1].visible = false
+	for z in 2:
+		for p in layer(z).objects:
+			_make_object_sprite(p, z)
+	_refresh_entrances()
+	fog_sprite = Sprite2D.new()
+	fog_sprite.centered = false
+	fog_sprite.scale = Vector2(Data.TILE, Data.TILE)
+	fog_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	fog_sprite.texture = fog.make_texture()
+	fog_sprite.z_index = 30
+	add_child(fog_sprite)
 	shade = CanvasModulate.new()
 	add_child(shade)
 	cam = Camera2D.new()
@@ -232,21 +310,23 @@ func _tree_texture(p: Vector2i) -> String:
 	return ("treeA" if autumn else "tree") + ["0", "2", "0", "2", "1"][(p.x * 7 + p.y * 13) % 5]
 
 
-func _make_object_sprite(p: Vector2i) -> void:
-	var o: Dictionary = world.objects[p]
+func _make_object_sprite(p: Vector2i, z := 0) -> void:
+	var o: Dictionary = layer(z).objects[p]
 	var s := Sprite2D.new()
 	var tex := "rock"
 	if o["type"] == "tree":
 		tex = _tree_texture(p)
 	elif o["type"] == "bush":
 		tex = "bush" if o["berries"] else "bush-empty"
+	elif o["type"] == "iron" or o["type"] == "gold":
+		tex = "ore-" + o["type"]
 	s.texture = load("res://assets/sprites/%s.png" % tex)
 	s.centered = false
 	s.position = Vector2(p.x * Data.TILE, (p.y + 1) * Data.TILE)
 	s.offset = Vector2(0, -s.texture.get_height())
 	s.set_meta("obj", true)
-	things.add_child(s)
-	obj_sprites[p] = s
+	things_of(z).add_child(s)
+	layer_sprites[z][p] = s
 
 
 func _add_villager(d: Dictionary, at: Vector2i) -> Villager:
@@ -266,8 +346,86 @@ func _add_villager(d: Dictionary, at: Vector2i) -> Villager:
 
 func _attach_villager(v: Villager) -> void:
 	v.game = self
-	things.add_child(v)
+	things_of(v.z).add_child(v)
 	villagers.append(v)
+
+
+## Un villageois franchit une entrée (mine ou grotte) : il change de couche.
+func change_layer(v: Villager, z: int) -> void:
+	v.z = z
+	v.get_parent().remove_child(v)
+	things_of(z).add_child(v)
+	if follow == v or (selection.size() == 1 and selection[0] == v):
+		set_view(z)
+
+
+## Montrer la surface ou le sous-sol.
+func set_view(z: int) -> void:
+	view_z = z
+	roots[0].visible = z == 0
+	roots[1].visible = z == 1
+	fog_sprite.visible = z == 0
+	ghost.visible = false
+	_update_light()
+	ui.refresh_view()
+
+
+## Passages entre surface et sous-sol : grottes naturelles et entrées de mine terminées.
+func entrances() -> Array:
+	var out: Array = world.caves.duplicate()
+	for b in buildings.values():
+		if b["type"] == "mine" and b["built"]:
+			out.append(Vector2i(b["x"], b["y"]))
+	return out
+
+
+## Grottes (surface) et échelles (sous-sol) aux entrées.
+func _refresh_entrances() -> void:
+	for z in 2:
+		for k in entrance_nodes[z]:
+			entrance_nodes[z][k].queue_free()
+		entrance_nodes[z].clear()
+	for c in world.caves:
+		entrance_nodes[0][c] = _deco("cave", c, 0)
+	for e in entrances():
+		entrance_nodes[1][e] = _deco("ladder", e, 1)
+
+
+func _deco(tex: String, at: Vector2i, z: int) -> Sprite2D:
+	var s := Sprite2D.new()
+	s.texture = load("res://assets/sprites/%s.png" % tex)
+	s.centered = false
+	s.position = Vector2(at.x * Data.TILE, (at.y + 1) * Data.TILE)
+	s.offset = Vector2(0, -s.texture.get_height())
+	s.z_index = -1  # au sol : les personnages passent devant
+	things_of(z).add_child(s)
+	return s
+
+
+## Une case de terrain a changé (creusée, salle de mine) : on redessine.
+func refresh_terrain(z: int, cells := []) -> void:
+	var w := layer(z)
+	if cells.is_empty():
+		for y in w.H:
+			for x in w.W:
+				grounds[z].set_cell(Vector2i(x, y), 0, Vector2i(w.tile_index(x, y), 0))
+	else:
+		for c in cells:
+			grounds[z].set_cell(c, 0, Vector2i(w.tile_index(c.x, c.y), 0))
+	for p in layer_sprites[z].keys():
+		if not w.objects.has(p):
+			layer_sprites[z][p].queue_free()
+			layer_sprites[z].erase(p)
+	reliefs[z].queue_redraw()
+
+
+## Creuser une case de roche (montagne en surface, paroi au sous-sol).
+func dig(p: Vector2i, h: int, z: int) -> bool:
+	if not layer(z).dig(p, h):
+		return false
+	dug.append([p.x, p.y, h, z])
+	refresh_terrain(z, [p])
+	return true
 
 
 # ================================================================ Bâtiments
@@ -317,7 +475,7 @@ func _make_building_nodes(b: Dictionary) -> void:
 		bar.max_value = bp["work"]
 		bar.value = b["progress"]
 		bar.z_index = 5
-		add_child(bar)
+		roots[0].add_child(bar)
 		n["bar"] = bar
 	if b["built"] and bp.has("light"):
 		var l := PointLight2D.new()
@@ -326,7 +484,7 @@ func _make_building_nodes(b: Dictionary) -> void:
 		l.color = Color(1.0, 0.7, 0.35)
 		l.energy = 0.0
 		l.position = Vector2((b["x"] + 0.5) * Data.TILE, (b["y"] + 0.5) * Data.TILE)
-		add_child(l)
+		roots[0].add_child(l)
 		n["light"] = l
 	bnodes[b["id"]] = n
 
@@ -386,6 +544,15 @@ func build_work(b: Dictionary, work: float, v: Villager) -> bool:
 	log_msg("%s terminé%s." % [bp["name"], "e" if bp["name"].ends_with("e") and bp["name"] != "Entrepôt" else ""])
 	if bp.get("beds", 0) > 0:
 		_maybe_newcomer(b)
+	if b["type"] == "mine":
+		under.carve(Vector2i(b["x"], b["y"]), 1)
+		refresh_terrain(1)
+		_refresh_entrances()
+		log_msg("La mine est ouverte : le sous-sol (fer, or… et araignées) est accessible.")
+		ui.refresh_view()
+	if b["type"] == "stairs":
+		world.set_ramp(Vector2i(b["x"], b["y"]))
+		reliefs[0].queue_redraw()
 	ui.refresh_top()
 	return true
 
@@ -406,21 +573,37 @@ func _maybe_newcomer(b: Dictionary) -> void:
 
 func can_place(type: String, at: Vector2i) -> String:
 	var bp: Dictionary = Data.BUILDINGS[type]
+	if view_z != 0:
+		return "On ne construit qu'à la surface."
 	for dy in bp["h"]:
 		for dx in bp["w"]:
 			var c := at + Vector2i(dx, dy)
 			if not world.inside(c):
 				return "Hors de la carte."
+			if not fog.is_explored(c):
+				return "Endroit inexploré."
 			var t := world.at(c.x, c.y)
-			if t != World.T.GRASS and t != World.T.SAND:
+			if t != World.T.GRASS and t != World.T.SAND and not (t == World.T.ROCKY and type in ["mine", "stairs", "campfire", "stock"]):
 				return "Il faut un sol d'herbe ou de sable."
+			if world.height_at(c) != world.height_at(at):
+				return "Le sol doit être plat (pas à cheval sur une falaise)."
+			if world.is_cave(c) or (world.is_ramp(c) and type != "stairs"):
+				return "Ne bouche pas une rampe ou une grotte."
 			if world.objects.has(c):
 				return "Il y a une ressource ici."
 			if world.buildings.has(c):
 				return "Il y a déjà un bâtiment."
 			for v in villagers:
-				if v.tile == c and not Data.BUILDINGS[type].get("walkable", false):
+				if v.z == 0 and v.tile == c and not Data.BUILDINGS[type].get("walkable", false):
 					return "Un villageois se tient ici."
+	if type == "stairs":
+		var edge := false
+		for d in World.DIRS4:
+			var n: Vector2i = at + d
+			if world.walkable(n) and world.height_at(n) != world.height_at(at):
+				edge = true
+		if not edge:
+			return "L'escalier se pose au bord d'une falaise (plaine contre plateau)."
 	return ""
 
 
@@ -616,7 +799,8 @@ func eat_from_stock(v: Villager) -> void:
 
 
 func harvested(v: Villager, at: Vector2i, n: int) -> void:
-	var o: Dictionary = world.objects[at]
+	var w := layer(v.z)
+	var o: Dictionary = w.objects[at]
 	var info: Dictionary = Data.HARVEST[o["type"]]
 	play_sfx(info["sfx"], v.position)
 	float_text("+%d" % n, Villager.px(at) + Vector2(0, -20), info["item"])
@@ -626,10 +810,10 @@ func harvested(v: Villager, at: Vector2i, n: int) -> void:
 		o["regrow_at"] = clock.minutes + 2.0 * 1440.0
 		obj_sprites[at].texture = preload("res://assets/sprites/bush-empty.png")
 		return
-	world.objects.erase(at)
-	world.set_blocked(at, false)
-	var s: Sprite2D = obj_sprites.get(at)
-	obj_sprites.erase(at)
+	w.objects.erase(at)
+	w.set_blocked(at, false)
+	var s: Sprite2D = layer_sprites[v.z].get(at)
+	layer_sprites[v.z].erase(at)
 	if s:
 		var tw := create_tween()
 		tw.tween_property(s, "modulate:a", 0.0, 0.4)
@@ -705,7 +889,7 @@ func kill(v: Villager, why: String) -> void:
 	for k in reserved.keys():
 		if reserved[k] == v:
 			reserved.erase(k)
-	_add_grave(v.tile, v.vname, true)
+	_add_grave(v.tile, v.vname, true, v.z)
 	selection.erase(v)
 	villagers.erase(v)
 	v.queue_free()
@@ -717,16 +901,16 @@ func kill(v: Villager, why: String) -> void:
 		ui.show_game_over()
 
 
-func _add_grave(at: Vector2i, n: String, record: bool) -> void:
+func _add_grave(at: Vector2i, n: String, record: bool, z := 0) -> void:
 	var s := Sprite2D.new()
 	s.texture = preload("res://assets/sprites/tomb.png")
 	s.centered = false
 	s.position = Vector2(at.x * Data.TILE, (at.y + 1) * Data.TILE)
 	s.offset = Vector2(0, -32)
 	s.set_meta("grave", n)
-	things.add_child(s)
+	things_of(z).add_child(s)
 	if record:
-		graves.append({"x": at.x, "y": at.y, "name": n, "day": clock.day() + 1})
+		graves.append({"x": at.x, "y": at.y, "name": n, "day": clock.day() + 1, "z": z})
 
 
 # ================================================================ Boucle
@@ -743,6 +927,10 @@ func _process(delta: float) -> void:
 		if is_instance_valid(v):
 			v.step(dt, game_min)
 	_update_beasts(dt)
+	fog_left -= delta
+	if fog_left <= 0.0:
+		fog_left = 0.5
+		_update_fog()
 	if night_before != clock.is_night():
 		log_msg("La nuit tombe : attention aux loups loin du feu." if clock.is_night() else "Le jour se lève.")
 	if season_before != clock.season():
@@ -763,6 +951,7 @@ func _process(delta: float) -> void:
 		autosave_left = 20.0
 		save_game()
 	if Engine.get_process_frames() % 10 == 0:
+		ui.refresh_view()
 		ui.refresh_top()
 		ui.refresh_card()
 
@@ -796,6 +985,9 @@ func _new_season() -> void:
 
 
 func _update_light() -> void:
+	if view_z == 1:
+		shade.color = Color(0.8, 0.76, 0.86)  # sous terre : pénombre constante
+		return
 	var dk := clock.darkness()
 	shade.color = Color.WHITE.lerp(NIGHT_TINT, dk)
 	if dk > 0.0 and dk < 1.0:
@@ -890,6 +1082,8 @@ func select_all() -> void:
 
 
 func focus_on(v: Villager) -> void:
+	if v.z != view_z:
+		set_view(v.z)
 	cam.position = v.position
 	follow = v
 
@@ -905,7 +1099,7 @@ func order_harvest(targets: Array) -> void:
 		var ref: Vector2i = v.queue.back()["at"] if not v.queue.is_empty() and append_orders else v.tile
 		pool.sort_custom(func(a, b): return Vector2(a).distance_squared_to(Vector2(ref)) < Vector2(b).distance_squared_to(Vector2(ref)))
 		var t: Vector2i = pool.pop_front()
-		v.order({"kind": "harvest", "at": t}, append_orders or i >= selection.size())
+		v.order({"kind": "harvest", "at": t, "z": view_z}, append_orders or i >= selection.size())
 		i += 1
 	play_sfx("click")
 
@@ -913,7 +1107,7 @@ func order_harvest(targets: Array) -> void:
 func order_move(t: Vector2i) -> void:
 	var offsets := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(0, -1), Vector2i(2, 0), Vector2i(-2, 0)]
 	for i in selection.size():
-		selection[i].order({"kind": "move", "at": t + offsets[i % offsets.size()]}, append_orders)
+		selection[i].order({"kind": "move", "at": t + offsets[i % offsets.size()], "z": view_z}, append_orders)
 	play_sfx("click")
 
 
@@ -927,6 +1121,8 @@ func order_build(b: Dictionary) -> void:
 # ================================================================ Construction (mode plan)
 
 func start_build(type: String) -> void:
+	if view_z != 0:
+		set_view(0)
 	build_mode = type
 	ghost.texture = load("res://assets/sprites/%s.png" % Data.BUILDINGS[type]["tex"])
 	ghost.offset = Vector2(0, -ghost.texture.get_height())
@@ -1028,6 +1224,8 @@ func villager_at(wp: Vector2) -> Villager:
 	var best: Villager = null
 	var bd := 22.0
 	for v in villagers:
+		if v.z != view_z:
+			continue
 		var d: float = v.position.distance_to(wp + Vector2(0, 4))
 		if d < bd:
 			bd = d
@@ -1055,6 +1253,13 @@ func _tap(sp: Vector2) -> void:
 		return
 	if selection.is_empty():
 		return
+	var L := layer(view_z)
+	if view_z == 0 and not fog.is_explored(t):
+		# Terre inconnue : on ne peut que s'y rendre.
+		if world.inside(t):
+			order_move(t)
+			toast("Ordre : explorer par là.")
+		return
 	var bst := beast_at(wp)
 	if bst:
 		for x in selection:
@@ -1062,23 +1267,29 @@ func _tap(sp: Vector2) -> void:
 		play_sfx("click")
 		toast("Ordre : attaquer le %s." % Beast.STATS[bst.kind]["name"].to_lower())
 		return
-	var den := den_at(t)
+	var den := den_at(t) if view_z == 0 else {}
 	if not den.is_empty():
 		for x in selection:
 			x.order({"kind": "raid", "at": t, "id": den["id"]}, append_orders)
 		play_sfx("click")
 		toast("Ordre : détruire la tanière (ses gardiens vont sortir).")
 		return
-	var o = world.objects.get(t)
+	var o = L.objects.get(t)
 	if World.harvestable(o):
 		order_harvest([t])
 		toast("Ordre : %s." % Data.HARVEST[o["type"]]["verb"].to_lower())
 		return
-	var bid: int = world.buildings.get(t, 0)
+	var bid: int = L.buildings.get(t, 0)
 	if bid and not buildings[bid]["built"]:
 		order_build(buildings[bid])
 		return
-	if world.walkable(t):
+	if L.inside(t) and L.at(t.x, t.y) == World.T.MOUNTAIN and t.x > 0 and t.y > 0 and t.x < L.W - 1 and t.y < L.H - 1:
+		for i in selection.size():
+			selection[i].order({"kind": "dig", "at": t, "z": view_z}, append_orders)
+		play_sfx("click")
+		toast("Ordre : creuser la roche (+3 pierre).")
+		return
+	if L.walkable(t):
 		order_move(t)
 		return
 	select_only(null)
@@ -1087,14 +1298,15 @@ func _tap(sp: Vector2) -> void:
 func _long_press(sp: Vector2) -> void:
 	var wp := screen_to_world(sp)
 	var t := _tile_of(wp)
-	var o = world.objects.get(t)
+	var L := layer(view_z)
+	var o = L.objects.get(t) if view_z == 1 or fog.is_explored(t) else null
 	# Avec une sélection : ramassage par zone (toutes les ressources du même type autour).
 	if not selection.is_empty() and World.harvestable(o):
 		var targets := []
 		for dy in range(-3, 4):
 			for dx in range(-3, 4):
 				var c := t + Vector2i(dx, dy)
-				var oc = world.objects.get(c)
+				var oc = L.objects.get(c)
 				if World.harvestable(oc) and oc["type"] == o["type"] and not reserved.has(c):
 					targets.append(c)
 		order_harvest(targets)
@@ -1120,6 +1332,7 @@ func _update_beasts(dt: float) -> void:
 		deer_timer = randf_range(20.0, 40.0)
 		if beasts.filter(func(x): return x.kind == "deer").size() < 5:
 			_spawn_far("deer", 12, 40)
+	_update_spiders(dt)
 	if not night:
 		wolf_timer = 0.0
 		return
@@ -1144,16 +1357,16 @@ func _spawn_pack() -> void:
 		var p := Vector2i(den["x"] + randi_range(-3, 3), den["y"] + randi_range(-3, 3)) if den else Vector2i(randi() % world.W, randi() % world.H)
 		if not world.walkable(p) or lit(p):
 			continue
-		if villagers.any(func(v): return absi(v.tile.x - p.x) + absi(v.tile.y - p.y) < 14):
+		if villagers.any(func(v): return v.z == 0 and absi(v.tile.x - p.x) + absi(v.tile.y - p.y) < 14):
 			continue
-		if not den and villagers.all(func(v): return absi(v.tile.x - p.x) + absi(v.tile.y - p.y) > 30):
+		if not den and villagers.all(func(v): return v.z == 1 or absi(v.tile.x - p.x) + absi(v.tile.y - p.y) > 30):
 			continue
 		var wolves := beasts.filter(func(x): return x.kind == "wolf" and x.guard_den == 0).size()
 		var pack: int = max(1, min(4, 1 + clock.day() / 4, max_wolves() - wolves))
 		# Une meute sur deux part chasser vers le village (dès la 2e nuit)
 		var prowl := Vector2i(-1, -1)
 		if clock.day() >= 1 and randf() < 0.5:
-			var outside := villagers.filter(func(v): return not v.sheltered() and not lit(v.tile))
+			var outside := villagers.filter(func(v): return v.z == 0 and not v.sheltered() and not lit(v.tile))
 			prowl = outside[0].tile if not outside.is_empty() else camp_center()
 		for i in pack:
 			var q := p if i == 0 else world.nearest_free(p + Vector2i(1 if i % 2 else -1, 1 if i > 1 else 0))
@@ -1175,12 +1388,13 @@ func _spawn_far(kind: String, dmin: int, dmax: int) -> Beast:
 	return null
 
 
-func _add_beast(kind: String, at: Vector2i) -> Beast:
+func _add_beast(kind: String, at: Vector2i, z := 0) -> Beast:
 	var b := Beast.new()
 	b.game = self
 	b.kind = kind
 	b.tile = at
-	things.add_child(b)
+	b.z = z
+	things_of(z).add_child(b)
 	beasts.append(b)
 	return b
 
@@ -1190,14 +1404,14 @@ func _remove_beast(b: Beast) -> void:
 	b.queue_free()
 
 
-func beast_near(t: Vector2i, rng: int, prefer = null) -> Beast:
-	if prefer != null and is_instance_valid(prefer) and not prefer.dead:
+func beast_near(t: Vector2i, rng: int, prefer = null, z := 0) -> Beast:
+	if prefer != null and is_instance_valid(prefer) and not prefer.dead and prefer.z == z:
 		if max(absi(prefer.tile.x - t.x), absi(prefer.tile.y - t.y)) <= rng:
 			return prefer
 	var best: Beast = null
 	var bd := 999
 	for b in beasts:
-		if b.dead or b.kind == "deer":
+		if b.dead or b.kind == "deer" or b.z != z:
 			continue
 		var d: int = max(absi(b.tile.x - t.x), absi(b.tile.y - t.y))
 		if d <= rng and d < bd:
@@ -1208,7 +1422,7 @@ func beast_near(t: Vector2i, rng: int, prefer = null) -> Beast:
 
 func beast_at(wp: Vector2) -> Beast:
 	for b in beasts:
-		if not b.dead and b.position.distance_to(wp + Vector2(0, 4)) < 20.0:
+		if not b.dead and b.z == view_z and b.visible and b.position.distance_to(wp + Vector2(0, 4)) < 20.0:
 			return b
 	return null
 
@@ -1218,14 +1432,14 @@ func prey_for(v: Villager, hunt: bool) -> Beast:
 	var best: Beast = null
 	var bd := INF
 	for b in beasts:
-		if b.dead or (b.kind == "deer") != hunt:
+		if b.dead or (b.kind == "deer") != hunt or b.z != v.z:
 			continue
 		var d := Vector2(b.tile).distance_to(Vector2(v.tile))
-		if not hunt and Vector2(b.tile).distance_to(Vector2(camp_center())) > 14:
+		if not hunt and b.z == 0 and Vector2(b.tile).distance_to(Vector2(camp_center())) > 14:
 			continue
 		if hunt and d > 30:
 			continue
-		if beasts_targeted_by_others(b, v):
+		if beasts_targeted_by_others(b, v) or v.cant_reach.get(b.get_instance_id(), -1.0) > clock.minutes:
 			continue
 		if d < bd:
 			bd = d
@@ -1244,10 +1458,12 @@ func beast_killed(b: Beast, by: Villager) -> void:
 	var loot := {}
 	if st["meat"] > 0:
 		loot["food"] = st["meat"]
-	if Data.can_skin(by):
+	if Data.can_skin(by) and b.kind != "spider":
 		loot["hide"] = 1
+	if b.kind == "spider":
+		loot["fang"] = 1
 	if by:
-		by.gain_xp("combat", 20.0 if b.kind == "wolf" else 10.0, st["rank"])
+		by.gain_xp("combat", 10.0 if b.kind == "deer" else 20.0, st["rank"])
 		for it in loot:
 			var left: int = by.inv.add(it, loot[it])
 			if left > 0 and space_for(it) > 0:
@@ -1256,6 +1472,8 @@ func beast_killed(b: Beast, by: Villager) -> void:
 		float_text("+" + Data.bag_text(loot), b.position + Vector2(-10, -24), "food")
 	if b.kind == "wolf" and by:
 		toast("%s a tué un loup." % by.vname)
+	elif b.kind == "spider" and by:
+		toast("%s a abattu une araignée géante." % by.vname)
 	var tw := create_tween()
 	tw.tween_property(b, "modulate:a", 0.0, 0.5)
 	tw.tween_callback(func(): _remove_beast(b))
@@ -1271,6 +1489,83 @@ func shoot_fx(from: Vector2, to: Vector2) -> void:
 	var tw := create_tween()
 	tw.tween_property(l, "position", to - from, 0.18)
 	tw.tween_callback(l.queue_free)
+
+
+## Sous-sol : les araignées rôdent jour et nuit, dès qu'une entrée est ouverte.
+func _update_spiders(dt: float) -> void:
+	var ent := entrances()
+	if ent.is_empty():
+		return
+	spider_timer -= dt
+	var n := beasts.filter(func(x): return x.kind == "spider").size()
+	if spider_timer > 0.0 or n >= min(6, 2 + clock.day() / 3):
+		return
+	spider_timer = randf_range(30.0, 55.0)
+	for tries in 80:
+		var p := Vector2i(randi() % under.W, randi() % under.H)
+		if not under.walkable(p):
+			continue
+		if ent.any(func(e): return absi(e.x - p.x) + absi(e.y - p.y) < 8):
+			continue
+		if villagers.any(func(v): return v.z == 1 and absi(v.tile.x - p.x) + absi(v.tile.y - p.y) < 12):
+			continue
+		_add_beast("spider", p, 1)
+		return
+
+
+# ================================================================ Brouillard et découvertes
+
+## Portée de vue : 4 cases, +1 pour un éclaireur, +3 sur un plateau.
+func sight(v: Villager) -> int:
+	return 4 + (1 if v.occupation == "explore" else 0) + 3 * world.height_at(v.tile)
+
+
+func _update_fog() -> void:
+	fog.clear_visible()
+	var found: Array[Vector2i] = []
+	for v in villagers:
+		if v.z == 0:
+			found.append_array(fog.reveal(v.tile, sight(v)))
+	for b in buildings.values():
+		if b["built"]:
+			found.append_array(fog.reveal(Vector2i(b["x"], b["y"]), 8 if b["type"] == "campfire" else 5))
+	if not found.is_empty():
+		_discover(found)
+	if fog.dirty:
+		fog.make_texture()
+	# Bêtes hors de vue : cachées. Tanières : visibles une fois découvertes.
+	for b in beasts:
+		if is_instance_valid(b):
+			b.visible = b.z == 1 or fog.is_visible(b.tile)
+	for d in dens:
+		if den_nodes.has(d["id"]):
+			den_nodes[d["id"]].visible = fog.is_explored(Vector2i(d["x"], d["y"]))
+
+
+func _discover(cells: Array[Vector2i]) -> void:
+	var set := {}
+	for c in cells:
+		set[c] = true
+	for cv in world.caves:
+		if set.has(cv):
+			log_msg("%s a découvert une grotte : elle mène au sous-sol." % _closest_name(cv), "confirm")
+	for d in dens:
+		var p := Vector2i(d["x"], d["y"])
+		if set.has(p):
+			log_msg("%s a repéré une tanière de loups !" % _closest_name(p), "error")
+
+
+func _closest_name(p: Vector2i) -> String:
+	var best := "Quelqu'un"
+	var bd := INF
+	for v in villagers:
+		if v.z != 0:
+			continue
+		var d := Vector2(v.tile).distance_squared_to(Vector2(p))
+		if d < bd:
+			bd = d
+			best = v.vname
+	return best
 
 
 # ================================================================ Tanières
@@ -1326,15 +1621,36 @@ func den_at(t: Vector2i) -> Dictionary:
 
 
 ## Attaquer une tanière fait sortir ses gardiens (1 + niveau loups), même le jour.
-func den_attacked(d: Dictionary) -> void:
+func den_attacked(d: Dictionary, by: Villager = null) -> void:
 	if d["defended"]:
 		return
 	d["defended"] = true
+	var dp := Vector2i(d["x"], d["y"])
 	for i in 1 + int(d["level"]):
-		var w := _add_beast("wolf", world.nearest_free(Vector2i(d["x"], d["y"]) + Vector2i(randi_range(-2, 2), randi_range(-2, 2))))
+		# Les gardiens sortent du bon côté de la falaise : là d'où l'on atteint la tanière.
+		var spot := world.stand_for(dp, by.tile if by else dp)
+		for tries in 16:
+			var c := world.nearest_free(dp + Vector2i(randi_range(-2, 2), randi_range(-2, 2)))
+			if by == null or world.path(c, by.tile).size() > 0:
+				spot = c
+				break
+		var w := _add_beast("wolf", spot)
 		w.guard_den = d["id"]
 	play_sfx("wolf", Villager.px(Vector2i(d["x"], d["y"])))
 	log_msg("Les gardiens de la tanière sortent !")
+
+
+func den_guardian(d: Dictionary, v: Villager) -> Beast:
+	var best: Beast = null
+	var bd := INF
+	for b in beasts:
+		if b.dead or b.guard_den != d["id"] or v.cant_reach.get(b.get_instance_id(), -1.0) > clock.minutes:
+			continue
+		var dist := Vector2(b.tile).distance_squared_to(Vector2(v.tile))
+		if dist < bd:
+			bd = dist
+			best = b
+	return best
 
 
 func den_guarded(d: Dictionary) -> bool:

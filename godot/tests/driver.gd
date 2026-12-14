@@ -202,7 +202,13 @@ func run() -> void:
 	hunter.occupation = "hunt"
 	check(g.craft("spear") and g.craft("shortbow") == false, "fabriquer une lance (l'arc demande une peau)")
 	check(hunter.weapon != "", "le chasseur reçoit une arme (%s)" % hunter.weapon)
-	var deer: Beast = g._add_beast("deer", g.world.nearest_free(hunter.tile + Vector2i(6, 0)))
+	var deer_at := Vector2i(-1, -1)
+	for r in range(5, 12):
+		for d in [Vector2i(r, 0), Vector2i(-r, 0), Vector2i(0, r), Vector2i(0, -r), Vector2i(r, r), Vector2i(-r, r)]:
+			var c: Vector2i = g.world.nearest_free(hunter.tile + d)
+			if deer_at.x < 0 and g.world.walkable(c) and g.world.path(hunter.tile, c).size() > 0:
+				deer_at = c
+	var deer: Beast = g._add_beast("deer", deer_at)
 	var food0: int = total("food")
 	hunter.clear_orders()
 	hunter.timer = 0.0
@@ -281,6 +287,10 @@ func run() -> void:
 		if not g.dens.has(den):
 			break
 	check(not g.dens.has(den), "la tanière est détruite après ses gardiens")
+	if g.dens.has(den):
+		print("  tanière ", dp, " h", g.world.height_at(dp), " gardiens ", g.beasts.filter(func(b): return b.guard_den == den["id"]).map(func(b): return [b.tile, g.world.height_at(b.tile), b.hp, b.path.size(), b._target() != null, g.world.path_next_to(b.tile, hero.tile).size(), g.world.path_next_to(b.tile, dp).size()]))
+		for x in g.villagers:
+			print("  ", x.vname, " ", x.tile, " h", g.world.height_at(x.tile), " ", x.thought, " ", x.task.get("kind", ""), " q", x.queue.size())
 	print("chef : santé %d, combat niv. %d" % [hero.health, hero.level("combat")])
 	g.ui.open_gear()
 	await wait(0.2)
@@ -290,7 +300,12 @@ func run() -> void:
 	await shot("10_fiche_equipement")
 	g.ui.close_window()
 
+	await stage3(hero)
+
 	# --- Sauvegarde et chargement
+	var n_explored: int = g.fog.explored.count(1)
+	var n_dug: int = g.dug.size()
+	var hero_name: String = hero.vname
 	g.test_mode = false
 	g.save_game()
 	g.test_mode = true
@@ -304,6 +319,10 @@ func run() -> void:
 	g.test_mode = true
 	check(g.villagers.size() == n_v and g.buildings.size() == n_b and g.stock.get("wood", 0) == wood and g.world.objects.size() == n_obj,
 		"sauvegarde puis chargement : tout est conservé (%d/%d villageois, %d/%d bâtiments, %d/%d objets)" % [g.villagers.size(), n_v, g.buildings.size(), n_b, g.world.objects.size(), n_obj])
+	check(g.fog.explored.count(1) == n_explored and g.dug.size() == n_dug and g.under.walkable(mine_spot) and g.entrances().has(mine_spot),
+		"chargement : brouillard (%d/%d cases), roche creusée (%d/%d) et mine conservés" % [g.fog.explored.count(1), n_explored, g.dug.size(), n_dug])
+	var h2 = g.villagers.filter(func(x): return x.vname == hero_name)
+	check(not h2.is_empty() and h2[0].z == hero_z, "chargement : chacun reste sur sa couche")
 	g.speed = 3.0
 	await wait(3.0)
 	check(g.villagers.all(func(x): return is_instance_valid(x)), "la partie chargée tourne")
@@ -311,3 +330,161 @@ func run() -> void:
 
 	print("RESULTAT: ", "ECHEC " + str(errors) if errors else "TOUT VA BIEN")
 	get_tree().quit(1 if errors else 0)
+
+
+var mine_spot := Vector2i()
+var hero_z := 0
+
+
+func wait_until(cond: Callable, sec: float) -> bool:
+	var t := 0.0
+	while t < sec:
+		if cond.call():
+			return true
+		await wait(0.25)
+		t += 0.25
+	return cond.call()
+
+
+## Étape 3 : brouillard, relief, creusage, mine, sous-sol, araignées, éclaireur.
+func stage3(hero: Villager) -> void:
+	var w: World = g.world
+	var fog: Fog = g.fog
+	g.clock.minutes = floor(g.clock.minutes / 1440.0) * 1440.0 + 1440.0 + 9.0 * 60.0
+	for x in g.villagers:
+		x.health = 100.0
+		x.hunger = 100.0
+		x.energy = 100.0
+	var total_cells: int = w.W * w.H
+	check(fog.is_explored(g.spawn) and fog.explored.count(1) < total_cells * 0.6, "brouillard : on ne connaît que les environs (%d/%d cases)" % [fog.explored.count(1), total_cells])
+
+	# Relief : une falaise bloque, une rampe relie plaine et plateau.
+	var cliff := false
+	var ramp_ok := false
+	for y in w.H:
+		for x in w.W:
+			var p := Vector2i(x, y)
+			if not w.walkable(p):
+				continue
+			for d in World.DIRS4:
+				var n: Vector2i = p + d
+				if w.walkable(n) and w.height_at(n) != w.height_at(p):
+					if w.is_ramp(p) or w.is_ramp(n):
+						ramp_ok = ramp_ok or w.graph.are_points_connected(w._id(p), w._id(n))
+					elif not w.graph.are_points_connected(w._id(p), w._id(n)):
+						cliff = true
+	check(cliff and ramp_ok, "relief : les falaises bloquent, les rampes relient plaine et plateau")
+	var high := Vector2i(-1, -1)
+	var bd := INF
+	for y in w.H:
+		for x in w.W:
+			var p := Vector2i(x, y)
+			if w.walkable(p) and w.height_at(p) == 1 and not w.is_ramp(p) and Vector2(p).distance_to(Vector2(g.spawn)) < bd and not w.path(g.spawn, p).is_empty():
+				bd = Vector2(p).distance_to(Vector2(g.spawn))
+				high = p
+	var pth: Array = w.path(g.spawn, high) if high.x >= 0 else []
+	check(high.x >= 0 and pth.any(func(c): return w.is_ramp(c)), "le chemin vers le plateau passe par une rampe")
+
+	# Creuser la montagne
+	g.speed = 0.0
+	w.fog = null
+	var wall: Dictionary = w.nearest_wall(hero.tile, {}, 8000)
+	w.fog = fog
+	check(not wall.is_empty(), "il y a une montagne à creuser")
+	if not wall.is_empty():
+		var t: Vector2i = wall["target"]
+		fog.reveal(t, 2, false)
+		var stone0: int = hero.inv.count("stone")
+		hero.order({"kind": "dig", "at": t, "z": 0})
+		g.speed = 3.0
+		await wait_until(func(): return w.at(t.x, t.y) != World.T.MOUNTAIN, 60.0)
+		check(w.at(t.x, t.y) == World.T.ROCKY and hero.inv.count("stone") > stone0, "creuser la montagne la change en rocaille (+pierre)")
+
+	# Entrée de mine : posée et construite
+	g.speed = 0.0
+	g.set_view(0)
+	mine_spot = Vector2i(-1, -1)
+	for r in range(3, 9):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var c: Vector2i = g.camp_center() + Vector2i(dx, dy)
+				if mine_spot.x < 0 and g.can_place("mine", c) == "" and w.walkable(c) and not w.path(g.camp_center() + Vector2i(0, 1), c).is_empty():
+					mine_spot = c
+	check(mine_spot.x >= 0, "on trouve où poser l'entrée de mine")
+	var mb: Dictionary = g._add_building("mine", mine_spot, false)
+	mb["delivered"] = {"wood": 15, "stone": 5}
+	g.build_work(mb, 100.0, hero)
+	check(mb["built"] and g.under.walkable(mine_spot) and g.entrances().has(mine_spot), "l'entrée de mine ouvre une salle au sous-sol")
+	await wait(0.2)
+	check(g.ui.view_btn.visible, "le bouton Sous-sol apparaît")
+
+	# Descendre : on regarde le sous-sol et on touche une case de la salle.
+	g.select_only(hero)
+	await tap(g.ui.view_btn.get_global_rect().get_center())
+	check(g.view_z == 1, "le bouton montre le sous-sol")
+	var room := mine_spot + Vector2i(1, 0)
+	await look(Villager.px(room))
+	await tap(on_screen(Villager.px(room)))
+	check(not hero.queue.is_empty() and hero.queue[0]["kind"] == "move" and int(hero.queue[0]["z"]) == 1, "toucher le sous-sol donne un ordre sur cette couche")
+	g.set_view(0)
+	g.speed = 3.0
+	await wait_until(func(): return hero.z == 1, 40.0)
+	check(hero.z == 1 and g.view_z == 1, "le villageois descend par la mine (la vue le suit)")
+	await wait(1.0)
+	await look(hero.position)
+	await shot("11_sous_sol")
+
+	# Filon de fer : extraction
+	var u: World = g.under
+	var ore := Vector2i(-1, -1)
+	for d in World.DIRS8:
+		var c: Vector2i = mine_spot + d
+		if ore.x < 0 and u.walkable(c) and c != hero.tile and c != mine_spot:
+			ore = c
+	u.objects[ore] = {"type": "iron", "berries": true, "regrow_at": 0.0}
+	u.set_blocked(ore, true)
+	g._make_object_sprite(ore, 1)
+	var iron0: int = hero.inv.count("iron")
+	hero.order({"kind": "harvest", "at": ore, "z": 1})
+	await wait_until(func(): return not u.objects.has(ore), 30.0)
+	check(not u.objects.has(ore) and hero.inv.count("iron") >= iron0 + 2, "extraire un filon de fer (+2 fer)")
+
+	# Creuser une galerie
+	var gal := Vector2i(-1, -1)
+	for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+		var c: Vector2i = mine_spot + d
+		if gal.x < 0 and u.at(c.x, c.y) == World.T.MOUNTAIN:
+			gal = c
+	if gal.x >= 0:
+		hero.order({"kind": "dig", "at": gal, "z": 1})
+		await wait_until(func(): return u.at(gal.x, gal.y) != World.T.MOUNTAIN, 30.0)
+		check(u.walkable(gal), "creuser une galerie au sous-sol")
+
+	# Araignée géante
+	var sp_at: Vector2i = u.nearest_free(mine_spot + Vector2i(-1, -1))
+	var spider: Beast = g._add_beast("spider", sp_at, 1)
+	await wait_until(func(): return spider.dead or not is_instance_valid(spider), 40.0)
+	check(not is_instance_valid(spider) or spider.dead, "une araignée attaque sous terre, le chef armé l'abat")
+	check(hero.inv.count("fang") >= 1 or g.stock.get("fang", 0) >= 1, "l'araignée laisse un croc")
+	check(g.beasts.all(func(b): return b.kind != "spider" or b.z == 1), "les araignées restent au sous-sol")
+
+	# Remonter
+	hero.order({"kind": "move", "at": g.camp_center() + Vector2i(0, 2), "z": 0})
+	await wait_until(func(): return hero.z == 0, 40.0)
+	check(hero.z == 0 and g.view_z == 0, "le villageois remonte à la surface")
+	hero_z = hero.z
+
+	# Éclaireur
+	var scout: Villager = g.villagers[1] if g.villagers.size() > 1 else hero
+	scout.clear_orders()
+	scout.occupation = "explore"
+	var e0: int = fog.explored.count(1)
+	await wait(20.0)
+	check(fog.explored.count(1) > e0 + 30, "l'éclaireur découvre de nouvelles terres (%d -> %d cases)" % [e0, fog.explored.count(1)])
+	g.speed = 0.0
+	g.cam.zoom = Vector2(0.7, 0.7)
+	await look(scout.position)
+	await shot("12_brouillard")
+	g.cam.zoom = Vector2(1.6, 1.6)
+	g.ui.info_at(Vector2i(0, 0) if not fog.is_explored(Vector2i(0, 0)) else Vector2i(w.W - 1, w.H - 1), null)
+	scout.occupation = "free"

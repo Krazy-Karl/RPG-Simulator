@@ -21,6 +21,7 @@ var health := 100.0
 var inv := Inventory.new()
 var queue: Array = []  # ordres du joueur : {kind, at, id?}
 var tile := Vector2i()
+var z := 0  # 0 surface, 1 sous-sol
 var weapon := ""
 var armor := ""
 var bag_gear := ""
@@ -39,6 +40,7 @@ var sleeping := false
 var fight_cd := 0.0
 var flee_cd := 0.0
 var thought := "Se repose"
+var cant_reach := {}  # bêtes hors d'atteinte (falaise, eau) : id -> minute de jeu jusqu'à laquelle on l'ignore
 var selected := false
 
 var sprite: Sprite2D
@@ -100,6 +102,10 @@ func _small_label(t: String, at: Vector2) -> Label:
 	return l
 
 
+func _w() -> World:
+	return game.layer(z)
+
+
 static func px(p: Vector2i) -> Vector2:
 	return Vector2(p.x * Data.TILE + Data.TILE / 2, p.y * Data.TILE + Data.TILE / 2)
 
@@ -109,8 +115,8 @@ static func px(p: Vector2i) -> Vector2:
 func to_data() -> Dictionary:
 	return {"id": id, "name": vname, "gender": gender, "skin": skin, "hero": hero, "occupation": occupation, "skills": skills,
 		"hunger": hunger, "energy": energy, "health": health, "inv": inv.to_data(),
-		"queue": queue.filter(func(o): return o["kind"] != "attack").map(func(o): return {"kind": o["kind"], "x": o["at"].x, "y": o["at"].y, "id": o.get("id", 0)}),
-		"x": tile.x, "y": tile.y, "sleeping": sleeping, "weapon": weapon, "armor": armor, "bag": bag_gear,
+		"queue": queue.filter(func(o): return o["kind"] != "attack").map(func(o): return {"kind": o["kind"], "x": o["at"].x, "y": o["at"].y, "id": o.get("id", 0), "z": o.get("z", 0)}),
+		"x": tile.x, "y": tile.y, "z": z, "sleeping": sleeping, "weapon": weapon, "armor": armor, "bag": bag_gear,
 		"ww": weapon_wear, "aw": armor_wear, "lock": gear_lock, "down": down, "down_left": down_left}
 
 
@@ -126,8 +132,9 @@ func from_data(d: Dictionary) -> void:
 	energy = d["energy"]
 	health = d["health"]
 	inv.from_data(d["inv"])
-	queue = d.get("queue", []).map(func(o): return {"kind": o["kind"], "at": Vector2i(int(o["x"]), int(o["y"])), "id": int(o.get("id", 0))})
+	queue = d.get("queue", []).map(func(o): return {"kind": o["kind"], "at": Vector2i(int(o["x"]), int(o["y"])), "id": int(o.get("id", 0)), "z": int(o.get("z", 0))})
 	tile = Vector2i(int(d["x"]), int(d["y"]))
+	z = int(d.get("z", 0))
 	sleeping = d.get("sleeping", false)
 	weapon = d.get("weapon", "")
 	armor = d.get("armor", "")
@@ -206,15 +213,20 @@ func set_bag(id: String) -> void:
 func _combat(dt: float) -> bool:
 	var w := weapon_stats()
 	var target = task.get("beast") if task.get("kind", "") == "attack" else null
-	var foe: Beast = game.beast_near(tile, int(w["range"]), target)
+	var foe: Beast = game.beast_near(tile, int(w["range"]), target, z)
 	if foe == null:
 		return false
 	var hurt_bad := health < 30.0
 	if foe.kind != "deer" and foe != target and (weapon == "" or hurt_bad):
-		if flee_cd <= 0.0 and task.get("kind", "") != "flee":
+		if flee_cd <= 0.0 and task.get("kind", "") != "flee" and task.get("kind", "") != "layer":
 			flee_cd = 4.0
-			var spot: Vector2i = game.fire_spot(self)
 			_drop_task()
+			if z == 1:
+				if _go_layer(0):
+					task["flee"] = true
+					thought = "Fuit vers la sortie !"
+				return false
+			var spot: Vector2i = game.fire_spot(self)
 			if _go({"kind": "flee"}, spot):
 				thought = "Fuit vers le feu !"
 				if randf() < 0.3:
@@ -305,7 +317,19 @@ func _chase(dt: float) -> void:
 	timer -= dt
 	if timer <= 0.0 or path.is_empty():
 		timer = 0.5
-		path = game.world.path(tile, game.world.stand_for(b.tile, tile))
+		if b.z != z:
+			_fail("La bête est hors d'atteinte")
+			return
+		path = _w().path_next_to(tile, b.tile)
+		if path.is_empty() and max(absi(b.tile.x - tile.x), absi(b.tile.y - tile.y)) > int(weapon_stats()["range"]):
+			task["miss"] = task.get("miss", 0) + 1
+			if task["miss"] >= 4:
+				# Hors d'atteinte (falaise, eau) : on laisse tomber un moment.
+				cant_reach[b.get_instance_id()] = game.clock.minutes + 120.0
+				_fail("Hors d'atteinte")
+				return
+		else:
+			task["miss"] = 0
 		if path.size() > 0 and path[0] == tile:
 			path.pop_front()
 	if not path.is_empty():
@@ -369,6 +393,7 @@ func step(dt: float, game_min: float) -> void:
 	flee_cd -= dt
 
 	bob += dt
+	zz.visible = sleeping
 	if down:
 		down_left -= game_min
 		if health >= 15.0 or (down_left <= 0.0 and health >= 0.0):
@@ -405,9 +430,9 @@ func _walk(dt: float) -> void:
 		if path.is_empty():
 			return
 	var next: Vector2i = path[0]
-	if not game.world.walkable(next) and next != task.get("stand", Vector2i(-99, -99)):
+	if (not _w().walkable(next) and next != task.get("stand", Vector2i(-99, -99))) or not _w().can_step(tile, next):
 		# Le chemin est coupé (bâtiment posé entre-temps) : on recalcule.
-		path = game.world.path(tile, task.get("stand", tile))
+		path = _w().path(tile, task.get("stand", tile))
 		if path.is_empty():
 			_fail("Chemin bloqué")
 		return
@@ -441,17 +466,56 @@ func _go(t: Dictionary, stand: Vector2i) -> bool:
 	if stand == tile:
 		path.clear()
 		return true
-	path = game.world.path(tile, stand)
+	path = _w().path(tile, stand)
 	if path.is_empty():
 		task = {}
 		return false
 	return true
 
 
+## Aller à côté d'une cible (ressource, roche, tanière) : la case voisine atteignable la plus proche.
+func _go_next_to(t: Dictionary, target: Vector2i) -> bool:
+	var p := _w().path_next_to(tile, target)
+	if p.is_empty():
+		return false
+	t["stand"] = p.back()
+	task = t
+	path = p
+	return true
+
+
+## Rejoindre l'autre couche par une entrée (mine ou grotte) d'où la cible est atteignable.
+func _go_layer(tz: int, goal := Vector2i(-1, -1), from_queue := false) -> bool:
+	var ent: Array = game.entrances()
+	if ent.is_empty():
+		thought = "Il faut une entrée de mine ou de grotte"
+		if from_queue:
+			game.toast("Il faut une entrée de mine ou une grotte pour descendre.")
+		return false
+	if goal.x >= 0:
+		var dest: World = game.layer(tz)
+		ent = ent.filter(func(e): return dest.walkable(e) and (not dest.path(e, goal).is_empty() or not dest.path_next_to(e, goal).is_empty()))
+		if ent.is_empty():
+			if from_queue:
+				game.toast("Inaccessible depuis les entrées : creusez une galerie.")
+			return false
+	ent.sort_custom(func(a, b): return Vector2(a).distance_squared_to(Vector2(tile)) < Vector2(b).distance_squared_to(Vector2(tile)))
+	for e in ent:
+		if _go({"kind": "layer", "to": tz, "from_queue": from_queue}, e):
+			thought = "Descend à la mine" if tz == 1 else "Remonte à la surface"
+			return true
+	if from_queue:
+		game.toast("Chemin bloqué jusqu'à l'entrée.")
+	return false
+
+
 # ---------------------------------------------------------------- Décision
 
 func _decide() -> void:
 	var night: bool = game.clock.is_night()
+	if z == 1:
+		_decide_under(night)
+		return
 	# 1. Manger
 	if hunger < EAT_BELOW:
 		if _eat_from_bag():
@@ -479,6 +543,72 @@ func _decide() -> void:
 		return
 	# 6. Rien à faire : on attend près du feu
 	_idle(night)
+
+
+## Sous terre : on y reste pour un ordre ou pour miner, sinon on remonte (manger, dormir, déposer).
+func _decide_under(night: bool) -> void:
+	if hunger < EAT_BELOW:
+		_eat_from_bag()
+	var must_up := hunger < EAT_BELOW or energy < 10.0 or (night and energy < SLEEP_BELOW) or inv.is_full()
+	if not must_up:
+		while not queue.is_empty():
+			if _start_order(queue[0]):
+				return
+			queue.pop_front()
+		if not night and _autonomous_under():
+			return
+	if not _go_layer(0):
+		thought = "Coincé sous terre"
+		timer = 3.0
+
+
+func _autonomous_under() -> bool:
+	if occupation != "stone" and not (occupation == "free" and game.needed_resources().has("rock")):
+		return false
+	var w := _w()
+	for kind in ["iron", "gold"]:
+		if not game.wants_more(kind):
+			continue
+		var found: Dictionary = w.nearest_resource(tile, [kind], game.reserved, 2500)
+		if not found.is_empty():
+			game.reserved[found["target"]] = self
+			if _go_next_to({"kind": "harvest", "target": found["target"], "reserve": found["target"]}, found["target"]):
+				thought = Data.HARVEST[kind]["verb"]
+				return true
+			game.reserved.erase(found["target"])
+	if game.wants_more("rock"):
+		var wall: Dictionary = w.nearest_wall(tile, game.reserved, 1500)
+		if not wall.is_empty():
+			game.reserved[wall["target"]] = self
+			if _go_next_to({"kind": "dig", "target": wall["target"], "reserve": wall["target"]}, wall["target"]):
+				thought = "Creuse une galerie"
+				return true
+			game.reserved.erase(wall["target"])
+	return false
+
+
+## Plus de rochers : le mineur descend à la mine (filons, galeries), sinon il creuse la montagne.
+func _stone_fallback() -> bool:
+	var u: World = game.under
+	for e in game.entrances():
+		if not u.walkable(e):
+			continue
+		var ore := false
+		for kind in ["iron", "gold"]:
+			if game.wants_more(kind) and not u.nearest_resource(e, [kind], game.reserved, 2500).is_empty():
+				ore = true
+		if ore or not u.nearest_wall(e, game.reserved, 600).is_empty():
+			if _go_layer(1):
+				return true
+	var wall: Dictionary = _w().nearest_wall(tile, game.reserved, 2500)
+	if wall.is_empty() or Vector2(wall["target"]).distance_to(Vector2(game.camp_center())) > 32:
+		return false
+	game.reserved[wall["target"]] = self
+	if _go_next_to({"kind": "dig", "target": wall["target"], "reserve": wall["target"]}, wall["target"]):
+		thought = "Creuse la montagne"
+		return true
+	game.reserved.erase(wall["target"])
+	return false
 
 
 func _eat_from_bag() -> bool:
@@ -519,26 +649,47 @@ func _go_deposit() -> bool:
 
 
 func _start_order(o: Dictionary) -> bool:
+	# L'ordre vise l'autre couche : on passe d'abord par une entrée.
+	var oz: int = int(o.get("z", 0))
+	if o["kind"] == "attack":
+		var bst = o.get("beast")
+		oz = bst.z if bst != null and is_instance_valid(bst) else z
+	if oz != z:
+		var goal: Vector2i = o.get("at", Vector2i(-1, -1))
+		if o["kind"] == "attack":
+			goal = o["beast"].tile
+		return _go_layer(oz, goal if o["kind"] in ["move", "harvest", "dig", "attack"] else Vector2i(-1, -1), true)
 	match o["kind"]:
 		"move":
-			var to: Vector2i = game.world.nearest_free(o["at"])
+			var to: Vector2i = _w().nearest_free(o["at"])
 			if _go({"kind": "move", "from_queue": true}, to):
 				thought = "Se déplace"
 				return true
+			game.toast("%s ne peut pas aller là (eau, falaise, roche…)." % vname)
 		"harvest":
-			var obj = game.world.objects.get(o["at"])
+			var obj = _w().objects.get(o["at"])
 			if not World.harvestable(obj):
 				return false
 			if inv.is_full():
-				return _go_deposit()
-			var stand: Vector2i = game.world.stand_for(o["at"], tile)
-			if stand.x < 0:
-				return false
+				return _go_deposit() if z == 0 else _go_layer(0)
 			game.reserved[o["at"]] = self
-			if _go({"kind": "harvest", "target": o["at"], "reserve": o["at"], "from_queue": true}, stand):
+			if _go_next_to({"kind": "harvest", "target": o["at"], "reserve": o["at"], "from_queue": true}, o["at"]):
 				thought = "Va récolter"
 				return true
 			game.reserved.erase(o["at"])
+			game.toast("%s : ressource inaccessible (falaise, forêt…)." % vname)
+		"dig":
+			var w := _w()
+			if w.at(o["at"].x, o["at"].y) != World.T.MOUNTAIN:
+				return false
+			if inv.space("stone") < 3:
+				return _go_deposit() if z == 0 else _go_layer(0)
+			game.reserved[o["at"]] = self
+			if _go_next_to({"kind": "dig", "target": o["at"], "reserve": o["at"], "from_queue": true}, o["at"]):
+				thought = "Creuse la roche"
+				return true
+			game.reserved.erase(o["at"])
+			game.toast("%s : roche inaccessible." % vname)
 		"build":
 			var b: Dictionary = game.buildings.get(o.get("id", 0), {})
 			if b.is_empty() or b["built"]:
@@ -556,8 +707,7 @@ func _start_order(o: Dictionary) -> bool:
 			var den: Dictionary = game.den_by_id(o.get("id", 0))
 			if den.is_empty():
 				return false
-			var stand: Vector2i = game.world.stand_for(Vector2i(den["x"], den["y"]), tile)
-			if _go({"kind": "raid", "id": den["id"], "from_queue": true}, stand):
+			if _go_next_to({"kind": "raid", "id": den["id"], "from_queue": true}, Vector2i(den["x"], den["y"])):
 				thought = "Va détruire la tanière"
 				return true
 	return false
@@ -575,6 +725,17 @@ func _autonomous(night: bool) -> bool:
 			task = {"kind": "attack", "beast": prey}
 			timer = 0.0
 			thought = "Chasse un cerf" if prey.kind == "deer" else "Traque un loup"
+			return true
+		return false
+	if occupation == "explore":
+		if night:
+			return false  # la nuit, l'éclaireur rentre au feu
+		var to: Vector2i = _w().nearest_frontier(tile)
+		if to.x < 0:
+			thought = "Plus rien à explorer à portée"
+			return false
+		if _go({"kind": "move"}, to):
+			thought = "Explore"
 			return true
 		return false
 	var light_only: bool = night
@@ -598,13 +759,13 @@ func _autonomous(night: bool) -> bool:
 	for kind in want:
 		if not game.wants_more(kind):
 			continue
-		var found: Dictionary = game.world.nearest_resource(tile, [kind], game.reserved, 900)
-		if found.is_empty():
+		var found: Dictionary = _w().nearest_resource(tile, [kind], game.reserved, 900)
+		var target: Vector2i = found.get("target", Vector2i(-1, -1))
+		if found.is_empty() or Vector2(target).distance_to(Vector2(game.camp_center())) > 32:
+			if kind == "rock" and not night and _stone_fallback():
+				return true
 			continue
-		var target: Vector2i = found["target"]
 		if light_only and not game.lit(target):
-			continue
-		if Vector2(target).distance_to(Vector2(game.camp_center())) > 32:
 			continue
 		game.reserved[target] = self
 		if _go({"kind": "harvest", "target": target, "reserve": target}, found["stand"]):
@@ -674,6 +835,19 @@ func _act(dt: float) -> void:
 			timer = 2.0
 		"harvest":
 			_do_harvest(dt)
+		"dig":
+			_do_dig(dt)
+		"layer":
+			timer += dt
+			thought = "Franchit l'entrée"
+			if timer >= 0.6:
+				var tz: int = task["to"]
+				var fled: bool = task.get("flee", false)
+				_drop_task()
+				game.change_layer(self, tz)
+				timer = 0.2
+				if fled:
+					flee_cd = 2.0
 		"deposit":
 			game.deposit(self, task["id"])
 			_drop_task()
@@ -694,7 +868,7 @@ func _act(dt: float) -> void:
 
 func _do_harvest(dt: float) -> void:
 	var at: Vector2i = task["target"]
-	var obj = game.world.objects.get(at)
+	var obj = _w().objects.get(at)
 	if not World.harvestable(obj):
 		_fail("La ressource a disparu")
 		return
@@ -719,6 +893,36 @@ func _do_harvest(dt: float) -> void:
 	timer = 0.2
 
 
+func _do_dig(dt: float) -> void:
+	var at: Vector2i = task["target"]
+	var w := _w()
+	if w.at(at.x, at.y) != World.T.MOUNTAIN:
+		_fail("Déjà creusé")
+		return
+	if timer <= 0.0 and not task.has("started"):
+		task["started"] = true
+		timer = Data.DIG_TIME
+	sprite.flip_h = at.x < tile.x
+	sprite.rotation = sin(bob * 14.0) * 0.12
+	bob += dt
+	timer -= dt * work_speed("stone")
+	if timer > 0.0:
+		return
+	sprite.rotation = 0.0
+	if game.dig(at, w.height_at(tile), z):
+		game.play_sfx("stone", position)
+		var got := {"stone": 3 - inv.add("stone", 3)}
+		# Sous terre, une galerie révèle parfois du fer
+		if z == 1 and randf() < 0.2:
+			got["iron"] = 1 - inv.add("iron", 1)
+		game.float_text("+" + Data.bag_text(got), px(at) + Vector2(0, -20), "stone")
+		gain_xp("stone", 12.0)
+	if task.get("from_queue", false) and not queue.is_empty():
+		queue.pop_front()
+	_drop_task()
+	timer = 0.2
+
+
 func _do_raid(dt: float) -> void:
 	var den: Dictionary = game.den_by_id(task["id"])
 	if den.is_empty():
@@ -726,8 +930,15 @@ func _do_raid(dt: float) -> void:
 			queue.pop_front()
 		_drop_task()
 		return
-	game.den_attacked(den)
+	game.den_attacked(den, self)
 	if game.den_guarded(den):
+		# On va chercher les gardiens (ceux qu'on peut atteindre) ; l'ordre de raid reste en file.
+		var gd: Beast = game.den_guardian(den, self)
+		if gd and weapon != "":
+			_drop_task()
+			task = {"kind": "attack", "beast": gd}
+			thought = "Affronte un gardien"
+			return
 		thought = "Attend que les gardiens tombent"
 		return
 	sprite.rotation = sin(bob * 14.0) * 0.12

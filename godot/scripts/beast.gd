@@ -4,6 +4,7 @@ extends Node2D
 
 const STATS := {
 	"wolf": {"name": "Loup", "speed": 86.0, "sight": 9, "bite": 12.0, "bite_s": 1.1, "hp": 45.0, "meat": 2, "tex": "wolf", "fears_light": true, "rank": 2},
+	"spider": {"name": "Araignée géante", "speed": 72.0, "sight": 7, "bite": 10.0, "bite_s": 1.1, "hp": 32.0, "meat": 0, "tex": "spider", "fears_light": false, "rank": 2},
 	"deer": {"name": "Cerf", "speed": 70.0, "sight": 6, "bite": 0.0, "bite_s": 99.0, "hp": 18.0, "meat": 3, "tex": "deer", "fears_light": false, "rank": 1},
 }
 
@@ -11,6 +12,7 @@ var game: Node
 var kind := "wolf"
 var hp := 45.0
 var tile := Vector2i()
+var z := 0  # couche : les araignées vivent au sous-sol
 var path: Array[Vector2i] = []
 var prowl := Vector2i(-1, -1)  # meute en chasse vers le village
 var guard_den := 0  # gardien d'une tanière (veille aussi le jour)
@@ -48,10 +50,14 @@ func _ready() -> void:
 	position = Villager.px(tile)
 
 
+func _w() -> World:
+	return game.layer(z)
+
+
 func _walkable(p: Vector2i) -> bool:
-	if not game.world.walkable(p):
+	if not _w().walkable(p):
 		return false
-	return not (stats()["fears_light"] and game.lit(p))
+	return not (stats()["fears_light"] and z == 0 and game.lit(p))
 
 
 func step(dt: float) -> void:
@@ -72,7 +78,7 @@ func _target() -> Villager:
 	var best: Villager = null
 	var bd: float = stats()["sight"] + 1
 	for v in game.villagers:
-		if v.sheltered() or v.grace > 0.0:
+		if v.z != z or v.sheltered() or v.grace > 0.0:
 			continue
 		if stats()["fears_light"] and game.lit(v.tile):
 			continue
@@ -92,13 +98,15 @@ func _hunt(dt: float) -> void:
 			_bite = stats()["bite_s"]
 			game.play_sfx("bite", position)
 			sprite.flip_h = t.tile.x < tile.x
-			t.hurt(stats()["bite"], "un loup")
+			t.hurt(stats()["bite"], "une araignée" if kind == "spider" else "un loup")
 		return
 	if t:
 		_repath -= dt
 		if _repath <= 0.0 or path.is_empty():
 			_repath = 0.5
-			path = _path_to(game.world.stand_for(t.tile, tile))
+			path = _w().path_next_to(tile, t.tile)
+			if path.size() > 0 and path[0] == tile:
+				path.pop_front()
 		return
 	if prowl.x >= 0:
 		if Vector2(prowl).distance_to(Vector2(tile)) <= 4.0:
@@ -115,13 +123,13 @@ func _hunt(dt: float) -> void:
 func _flee(dt: float) -> void:
 	var near: Villager = null
 	for v in game.villagers:
-		if absi(v.tile.x - tile.x) + absi(v.tile.y - tile.y) <= 4:
+		if v.z == z and absi(v.tile.x - tile.x) + absi(v.tile.y - tile.y) <= 4:
 			near = v
 			break
 	if near and path.is_empty():
 		var dx := signi(tile.x - near.tile.x) if tile.x != near.tile.x else 1
 		var dy := signi(tile.y - near.tile.y) if tile.y != near.tile.y else 1
-		path = _path_to(game.world.nearest_free(tile + Vector2i(dx * 4, dy * 4))).slice(0, 6)
+		path = _path_to(_w().nearest_free(tile + Vector2i(dx * 4, dy * 4))).slice(0, 6)
 	elif not near:
 		_wander_about(dt, 6)
 
@@ -143,7 +151,7 @@ func _wander_about(dt: float, r: int) -> void:
 func _path_to(goal: Vector2i) -> Array[Vector2i]:
 	if goal.x < 0:
 		return []
-	var p: Array[Vector2i] = game.world.path(tile, goal)
+	var p: Array[Vector2i] = _w().path(tile, goal)
 	if p.size() > 0 and p[0] == tile:
 		p.pop_front()
 	return p
@@ -153,7 +161,7 @@ func _walk(dt: float) -> void:
 	if path.is_empty():
 		return
 	var next: Vector2i = path[0]
-	if not _walkable(next):
+	if not _walkable(next) or not _w().can_step(tile, next):
 		path.clear()
 		return
 	var goal := Villager.px(next)
@@ -177,7 +185,7 @@ func hurt(n: float, by: Villager) -> void:
 	create_tween().tween_property(sprite, "modulate", Color.WHITE, 0.15)
 	if kind == "deer" and path.is_empty() and by:
 		var away := tile + (tile - by.tile).clampi(-1, 1) * 4
-		path = _path_to(game.world.nearest_free(away)).slice(0, 6)
+		path = _path_to(_w().nearest_free(away)).slice(0, 6)
 	if hp <= 0.0:
 		dead = true
 		game.beast_killed(self, by)

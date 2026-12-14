@@ -25,6 +25,7 @@ var info_title: Label
 var info_text: Label
 var current_window := ""
 var build_repeat := false
+var view_btn: Button
 var _card_sig := ""
 
 
@@ -92,6 +93,21 @@ func _make_top() -> void:
 		sh.add_child(b)
 		speed_btns.append(b)
 	set_speed(game.speed)
+	# Surface / sous-sol (dès qu'une entrée existe)
+	view_btn = _button("Sous-sol", func(): game.set_view(1 - game.view_z), 110)
+	view_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	view_btn.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	view_btn.offset_right = -8
+	view_btn.offset_top = 62
+	root.add_child(view_btn)
+	refresh_view()
+
+
+func refresh_view() -> void:
+	if view_btn == null or game.world == null or game.roots.is_empty():
+		return
+	view_btn.text = "Surface" if game.view_z == 1 else "Sous-sol"
+	view_btn.visible = game.view_z == 1 or game.buildings.values().any(func(b): return b["type"] == "mine" and b["built"]) or game.villagers.any(func(v): return v.z == 1) or game.world.caves.any(func(c): return game.fog.is_explored(c))
 
 
 func set_speed(s: float) -> void:
@@ -382,6 +398,10 @@ func info(title: String, text: String) -> void:
 
 ## Appui long sans sélection : fiche de ce qui est sous le doigt.
 func info_at(t: Vector2i, v: Villager) -> void:
+	var L: World = game.layer(game.view_z)
+	if game.view_z == 0 and not game.fog.is_explored(t):
+		info("Terre inconnue", "Personne n'est encore allé par là. Envoyez quelqu'un (touchez la zone avec un villageois sélectionné), ou nommez un éclaireur.")
+		return
 	if v:
 		info(v.vname, "%s\n%s\nSanté %d · Faim %d · Énergie %d\nSac : %s" % [Data.OCCUPATIONS[v.occupation]["name"], v.thought, v.health, v.hunger, v.energy, Data.bag_text(v.inv.contents()) if not v.inv.is_empty() else "vide"])
 		return
@@ -391,15 +411,17 @@ func info_at(t: Vector2i, v: Villager) -> void:
 		var d := "PV %d/%d." % [bst.hp, st["hp"]]
 		if bst.kind == "wolf":
 			d += " Morsure %d. Craint la lumière des feux. Donne de la viande, et une peau à qui sait dépecer (Combat 3)." % st["bite"]
+		elif bst.kind == "spider":
+			d += " Morsure %d. Rôde au sous-sol jour et nuit, le feu ne l'effraie pas. Laisse un croc." % st["bite"]
 		else:
 			d += " Fuit à l'approche. Un chasseur armé le rapporte : %d viande, et une peau à qui sait dépecer." % st["meat"]
 		info(st["name"], d)
 		return
-	var den: Dictionary = game.den_at(t)
+	var den: Dictionary = game.den_at(t) if game.view_z == 0 else {}
 	if not den.is_empty():
 		info("Tanière de loups (niveau %d)" % den["level"], "Des loups en sortent la nuit. Sélectionnez des villageois armés puis touchez-la : ses %d gardiens sortiront, et elle tombe une fois ceux-ci tués." % (1 + den["level"]))
 		return
-	var o = game.world.objects.get(t)
+	var o = L.objects.get(t)
 	if o:
 		var h: Dictionary = Data.HARVEST[o["type"]]
 		var txt := "Donne %d %s (%s)." % [h["n"], Data.item_name(h["item"]), Data.SKILLS[h["skill"]]]
@@ -407,7 +429,7 @@ func info_at(t: Vector2i, v: Villager) -> void:
 			txt = "Plus de baies : elles repoussent en deux jours (pas en hiver)."
 		info(h["name"], txt)
 		return
-	var bid: int = game.world.buildings.get(t, 0)
+	var bid: int = L.buildings.get(t, 0)
 	if bid:
 		var b: Dictionary = game.buildings[bid]
 		var bp: Dictionary = Data.BUILDINGS[b["type"]]
@@ -417,12 +439,33 @@ func info_at(t: Vector2i, v: Villager) -> void:
 			txt = "Chantier : %d %%.\n" % int(100.0 * b["progress"] / bp["work"]) + ("Il manque : %s." % Data.bag_text(m) if not m.is_empty() else "Matériaux livrés.")
 		info("Caisse de départ" if b["starter"] else bp["name"], txt)
 		return
+	if game.entrances().has(t):
+		if game.view_z == 1:
+			info("Sortie", "Une échelle remonte à la surface.")
+			return
+		if L.is_cave(t):
+			info("Grotte", "Une entrée naturelle vers le sous-sol : grottes, filons de fer et d'or… et araignées géantes. Touchez « Sous-sol » en haut à droite pour y regarder.")
+			return
 	for g in game.graves:
-		if Vector2i(int(g["x"]), int(g["y"])) == t:
+		if Vector2i(int(g["x"]), int(g["y"])) == t and int(g.get("z", 0)) == game.view_z:
 			info("Tombe", "Ici repose %s (jour %d)." % [g["name"], int(g["day"])])
 			return
-	var tname: String = ["Herbe", "Sable", "Eau", "Rocaille", "Montagne"][game.world.at(t.x, t.y)]
-	info(tname, "Case %d, %d" % [t.x, t.y])
+	if not L.inside(t):
+		return
+	var tt: int = L.at(t.x, t.y)
+	var tname: String = ["Herbe", "Sable", "Eau", "Rocaille", "Montagne"][tt]
+	var txt := ""
+	if game.view_z == 1:
+		tname = "Roche" if tt == World.T.MOUNTAIN else "Galerie"
+		txt = "Roche pleine : touchez-la avec des villageois sélectionnés pour creuser une galerie (+3 pierre, parfois du fer)." if tt == World.T.MOUNTAIN else "Sol de grotte."
+	elif tt == World.T.MOUNTAIN:
+		txt = "Roche pleine : on peut la creuser (+3 pierre). Les mineurs s'y mettent quand il n'y a plus de rochers."
+	elif L.is_ramp(t):
+		tname = "Rampe"
+		txt = "Un passage entre la plaine et le plateau."
+	elif L.height_at(t) == 1:
+		txt = "Plateau : on y voit plus loin. On n'y monte que par une rampe ou un escalier."
+	info(tname, txt if txt != "" else "Case %d, %d" % [t.x, t.y])
 
 
 # ================================================================ Fenêtre unique

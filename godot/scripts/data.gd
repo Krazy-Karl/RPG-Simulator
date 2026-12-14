@@ -59,7 +59,10 @@ const HARVEST := {
 	"tree": {"item": "wood", "n": 3, "time": 1.8, "skill": "wood", "verb": "Coupe du bois", "sfx": "chop", "name": "Arbre"},
 	"rock": {"item": "stone", "n": 2, "time": 2.6, "skill": "stone", "verb": "Taille la pierre", "sfx": "stone", "name": "Rocher"},
 	"bush": {"item": "food", "n": 3, "time": 0.9, "skill": "food", "verb": "Cueille des baies", "sfx": "pickup", "name": "Buisson de baies"},
+	"iron": {"item": "iron", "n": 2, "time": 3.2, "skill": "stone", "verb": "Extrait du fer", "sfx": "stone", "name": "Filon de fer"},
+	"gold": {"item": "gold", "n": 1, "time": 4.2, "skill": "stone", "verb": "Extrait de l'or", "sfx": "stone", "name": "Filon d'or"},
 }
+const DIG_TIME := 3.2  # secondes pour creuser une case de roche (+3 pierre)
 
 # ---------------------------------------------------------------- Bâtiments
 # w, h : emprise au sol (cases). work : secondes de travail à x1.
@@ -72,23 +75,26 @@ const BUILDINGS := {
 	"woodpile": {"name": "Bûcher", "desc": "+250 places, bois et planches seulement", "w": 1, "h": 1, "cost": {"wood": 10}, "work": 4.0, "tex": "b-woodpile", "storage": 250, "kind": "wood"},
 	"stoneyard": {"name": "Dépôt de pierre", "desc": "+250 places, pierre et pierre taillée seulement", "w": 1, "h": 1, "cost": {"wood": 8, "stone": 6}, "work": 4.0, "tex": "b-stoneyard", "storage": 250, "kind": "stone"},
 	"granary": {"name": "Grenier", "desc": "+200 places de nourriture ; rien n'y pourrit", "w": 1, "h": 1, "cost": {"wood": 20, "stone": 8}, "work": 7.0, "tex": "b-granary", "storage": 200, "kind": "food"},
+	"mine": {"name": "Entrée de mine", "desc": "Descend au sous-sol : grottes, fer, or (et araignées)", "w": 1, "h": 1, "cost": {"wood": 15, "stone": 5}, "work": 6.0, "tex": "b-mine", "walkable": true},
+	"stairs": {"name": "Escalier", "desc": "Relie la plaine et un plateau (à poser au pied ou au bord d'une falaise)", "w": 1, "h": 1, "cost": {"stone": 6}, "work": 4.0, "tex": "b-stairs", "walkable": true},
 	"vault": {"name": "Réserve", "desc": "+150 places : fer, or, peaux", "w": 1, "h": 1, "cost": {"wood": 12, "stone": 12}, "work": 6.0, "tex": "b-vault", "storage": 150, "kind": "goods"},
 }
-const BUILD_ORDER := ["stock", "campfire", "hut", "field", "woodpile", "stoneyard", "granary", "vault"]
+const BUILD_ORDER := ["stock", "campfire", "hut", "stairs", "mine", "field", "woodpile", "stoneyard", "granary", "vault"]
 
 # ---------------------------------------------------------------- Occupations et compétences
 
 const OCCUPATIONS := {
 	"free": {"name": "Libre", "desc": "Fait ce dont le village a le plus besoin"},
 	"wood": {"name": "Bûcheron", "desc": "Coupe des arbres près du camp"},
-	"stone": {"name": "Mineur", "desc": "Extrait de la pierre près du camp"},
+	"stone": {"name": "Mineur", "desc": "Extrait de la pierre ; sans rochers, creuse la montagne ou descend à la mine (fer, or)"},
 	"food": {"name": "Cueilleur", "desc": "Cueille des baies près du camp"},
 	"build": {"name": "Bâtisseur", "desc": "Termine les chantiers en attente"},
 	"guard": {"name": "Garde", "desc": "Chasse les loups et ennemis près du camp (il lui faut une arme)"},
 	"hunt": {"name": "Chasseur", "desc": "Chasse le gibier : viande, et peaux pour qui sait dépecer"},
+	"explore": {"name": "Éclaireur", "desc": "Explore les terres inconnues le jour (voit un peu plus loin)"},
 	"wait": {"name": "Attente", "desc": "Ne fait rien sans ordre"},
 }
-const OCCUPATION_ORDER := ["free", "wood", "stone", "food", "build", "guard", "hunt", "wait"]
+const OCCUPATION_ORDER := ["free", "wood", "stone", "food", "build", "guard", "hunt", "explore", "wait"]
 
 const SKILL_LIST := ["wood", "stone", "food", "build", "combat"]
 const SKILLS := {
