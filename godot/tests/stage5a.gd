@@ -23,7 +23,7 @@ static func _spot(g, type: String) -> Vector2i:
 							crowded = true
 				if crowded:
 					continue
-				var stand: Vector2i = p + Vector2i(0, int(b["h"]))
+				var stand: Vector2i = p if b.get("walkable", false) else p + Vector2i(0, int(b["h"]))  # un champ se travaille dessus
 				if not g.world.walkable(stand) or g.world.path(g.world.nearest_free(c + Vector2i(0, 1)), stand).is_empty():
 					continue
 				return p
