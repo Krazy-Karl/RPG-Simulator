@@ -99,6 +99,11 @@ static func run(t, hero: Villager) -> void:
 	while g.houses() < 2:
 		var hs := _spot(g, "hut")
 		if hs.x < 0:
+			var why := {}
+			for dx in range(-6, 7):
+				var r: String = g.can_place("hut", g.camp_center() + Vector2i(dx, 5))
+				why[r] = why.get(r, 0) + 1
+			print("debug cabane : camp %s, vue %d, raisons %s" % [g.camp_center(), g.view_z, why])
 			break
 		g._add_building("hut", hs, true)
 	t.check(g.can_build("hall") == "", "3 villageois et 2 maisons : l'hôtel de ville peut être posé")
