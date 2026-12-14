@@ -517,20 +517,22 @@ func _occupy(b: Dictionary) -> void:
 func _make_building_nodes(b: Dictionary) -> void:
 	var bp: Dictionary = Data.BUILDINGS[b["type"]]
 	var s := Sprite2D.new()
-	s.texture = load("res://assets/sprites/%s.png" % bp["tex"])
+	s.texture = load("res://assets/sprites/%s.png" % NightData.building_tex(b))
 	s.centered = false
 	s.position = Vector2(b["x"] * Data.TILE, (b["y"] + b["h"]) * Data.TILE)
 	s.offset = Vector2(0, -s.texture.get_height())
 	things.add_child(s)
 	var n := {"sprite": s}
-	if not b["built"]:
-		s.modulate = Color(1, 1, 1, 0.45)
+	var floor_site: bool = b.get("upgrading", false)  # étage en construction (night.gd)
+	if not b["built"] or floor_site:
+		if not floor_site:
+			s.modulate = Color(1, 1, 1, 0.45)
 		var bar := ProgressBar.new()
 		bar.show_percentage = false
 		bar.size = Vector2(b["w"] * Data.TILE, 5)
 		bar.position = Vector2(b["x"] * Data.TILE, (b["y"] + b["h"]) * Data.TILE + 2)
-		bar.max_value = bp["work"]
-		bar.value = b["progress"]
+		bar.max_value = NightData.floor_work(b) if floor_site else bp["work"]
+		bar.value = b.get("floor_progress", 0.0) if floor_site else b["progress"]
 		bar.z_index = 5
 		roots[0].add_child(bar)
 		n["bar"] = bar
@@ -555,7 +557,7 @@ func _refresh_building(b: Dictionary) -> void:
 
 func site_missing(b: Dictionary) -> Dictionary:
 	var out := {}
-	var cost: Dictionary = Data.BUILDINGS[b["type"]]["cost"]
+	var cost: Dictionary = NightData.floor_cost(b) if b.get("upgrading", false) else Data.BUILDINGS[b["type"]]["cost"]
 	for it in cost:
 		var m: int = cost[it] - b["delivered"].get(it, 0)
 		if m > 0:
@@ -564,7 +566,12 @@ func site_missing(b: Dictionary) -> Dictionary:
 
 
 func sites() -> Array:
-	return buildings.values().filter(func(b): return not b["built"] and own(b))
+	return buildings.values().filter(func(b): return (not b["built"] or b.get("upgrading", false)) and own(b))
+
+
+## Chantier terminé (un étage en construction compte comme un chantier, voir night.gd).
+func site_done(b: Dictionary) -> bool:
+	return b["built"] and not b.get("upgrading", false)
 
 
 ## Bâtiment du village (et non d'un hameau).
@@ -592,6 +599,8 @@ func site_for(v: Villager) -> Dictionary:
 
 
 func build_work(b: Dictionary, work: float, v: Villager) -> bool:
+	if b.get("upgrading", false):
+		return night.floor_work(b, work, v)
 	var bp: Dictionary = Data.BUILDINGS[b["type"]]
 	b["progress"] += work
 	v.gain_xp("build", 30.0 * work / bp["work"])
@@ -655,6 +664,8 @@ func can_place(type: String, at: Vector2i) -> String:
 				return "Il y a une ressource ici."
 			if world.buildings.has(c):
 				return "Il y a déjà un bâtiment."
+			if not night.site_at(c).is_empty():
+				return "Il y a un lieu ancien ici."
 			for v in villagers:
 				if v.z == 0 and v.tile == c and not Data.BUILDINGS[type].get("walkable", false):
 					return "Un villageois se tient ici."
@@ -735,7 +746,7 @@ func capacity() -> Dictionary:
 		if not b["built"] or not own(b):
 			continue
 		var bp: Dictionary = Data.BUILDINGS[b["type"]]
-		var s: int = 100 if b["starter"] else bp.get("storage", 0)
+		var s: int = NightData.storage_of(b, 100 if b["starter"] else bp.get("storage", 0))
 		caps[bp.get("kind", "general")] += s
 	return caps
 
@@ -900,7 +911,7 @@ func claim_bed(v: Villager) -> Dictionary:
 	if not mine.is_empty():
 		return mine
 	for b in beds():
-		if b["sleepers"].size() < Data.BUILDINGS[b["type"]]["beds"] * 2:
+		if b["sleepers"].size() < NightData.sleep_slots(b):
 			b["sleepers"].append(v.id)
 			return b
 	return {}
@@ -1334,6 +1345,8 @@ func _tap(sp: Vector2) -> void:
 	if not hm.is_empty() and fog.is_explored(t):
 		ui.open_hamlet(hm)
 		return
+	if view_z == 0 and fog.is_explored(t) and night.tap(t):
+		return  # lieu ancien ou bâtiment du village : sa fenêtre
 	if selection.is_empty():
 		return
 	var L := layer(view_z)
@@ -1431,7 +1444,7 @@ func max_wolves() -> int:
 	for d in dens:
 		lv += d["level"]
 	var n: int = min(12, 1 + clock.day() / 2 + lv * (2 if clock.day() >= 5 else 1))
-	return n
+	return ceili(n / 2.0) if clock.new_moon() else n  # la nouvelle lune est plus calme
 
 
 func _spawn_pack() -> void:
@@ -1545,8 +1558,9 @@ func beast_killed(b: Beast, by: Villager) -> void:
 		loot["hide"] = 1
 	if b.kind == "spider":
 		loot["fang"] = 1
+	loot = night.beast_loot(b, by, loot)
 	if by:
-		by.gain_xp("combat", 10.0 if b.kind == "deer" else 20.0, st["rank"])
+		by.gain_xp("combat", float(st.get("xp", 10.0 if b.kind == "deer" else 20.0)), st["rank"])
 		for it in loot:
 			var left: int = by.inv.add(it, loot[it])
 			if left > 0 and space_for(it) > 0:
@@ -1863,7 +1877,7 @@ func team_size() -> int:
 func team_cap() -> int:
 	var n := 0
 	for b in beds():
-		n += int(Data.BUILDINGS[b["type"]]["beds"])
+		n += NightData.beds_of(b)
 	return 4 + 2 * n
 
 

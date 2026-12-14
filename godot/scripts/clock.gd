@@ -62,6 +62,24 @@ func is_night() -> bool:
 	return darkness() > 0.5
 
 
+## Lune : cycle de 8 jours (0 = nouvelle lune, 4 = pleine lune).
+func moon() -> int:
+	return day() % 8
+
+
+func full_moon() -> bool:
+	return moon() == 4
+
+
+## La nuit de pleine lune : de 18 h le jour de pleine lune à 6 h le lendemain.
+func full_moon_night() -> bool:
+	return (moon() == 4 and hour() >= 18.0) or (moon() == 5 and hour() < 6.0)
+
+
+func new_moon() -> bool:
+	return moon() == 0
+
+
 func label() -> String:
 	var h := hour()
 	return "%s j%d  %02d:%02d" % [Data.SEASONS[season()], day_of_season(), int(h), int(fmod(minutes, 60.0))]

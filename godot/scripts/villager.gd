@@ -846,7 +846,7 @@ func _start_order(o: Dictionary) -> bool:
 			game.toast("%s : roche inaccessible." % vname)
 		"build":
 			var b: Dictionary = game.buildings.get(o.get("id", 0), {})
-			if b.is_empty() or b["built"]:
+			if b.is_empty() or game.site_done(b):
 				return false
 			return _start_build(b, true)
 		"attack":
@@ -1160,7 +1160,7 @@ func _do_fetch() -> void:
 	var site: Dictionary = game.buildings.get(task["site"], {})
 	var from_queue: bool = task.get("from_queue", false)
 	_drop_task()
-	if site.is_empty() or site["built"]:
+	if site.is_empty() or game.site_done(site):
 		timer = 0.2
 		return
 	if not _go({"kind": "build", "id": site["id"], "from_queue": from_queue}, game.stand_near(site, tile)):
@@ -1169,7 +1169,7 @@ func _do_fetch() -> void:
 
 func _do_build(dt: float) -> void:
 	var b: Dictionary = game.buildings.get(task["id"], {})
-	if b.is_empty() or b["built"]:
+	if b.is_empty() or game.site_done(b):
 		if task.get("from_queue", false) and not queue.is_empty():
 			queue.pop_front()
 		_drop_task()
