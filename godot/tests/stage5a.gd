@@ -368,7 +368,7 @@ static func run(t, hero: Villager) -> void:
 		await t.wait_until(func(): return fb.has("tended_at"), 25.0)
 		g.speed = 0.0
 		if not fb.has("tended_at"):
-			print("debug fermier : champ %s, pensée « %s », tâche %s, case %s" % [fs, a.thought, a.task, a.tile])
+			print("debug fermier : champ %s, pensée « %s », tâche %s, case %s, place nourriture %d, hiver %s, heure %.1f, chemin %d, occupation %s" % [fs, a.thought, a.task, a.tile, g.space_for("food"), g.clock.winter(), g.clock.hour(), g.world.path(a.tile, g.stand_near(fb, a.tile)).size(), a.occupation])
 		t.check(fb.has("tended_at") and g.stock.get("food", 0) > food0 and a.job_xp > 0.0, "le fermier entretient un champ (+nourriture, XP de fermier)")
 		a.occupation = "free"
 

@@ -122,6 +122,8 @@ static func run(t, _hero: Villager) -> void:
 		if smith.task.get("kind", "") == "forge" and smith.path.is_empty() and not forge.is_empty():
 			seen["at_forge"] = max(absi(smith.tile.x - forge["x"] - 1), absi(smith.tile.y - forge["y"] - 1)) <= 2
 		return c.has_tool("tongs"), 40.0)
+	if not ok:
+		print("debug forge : pensée « %s », tâche %s, case %s, heure %.1f, énergie %d, faim %d" % [smith.thought, smith.task, smith.tile, g.clock.hour(), smith.energy, smith.hunger])
 	t.check(ok and c.queue.is_empty(), "le forgeron fabrique la pince de forge (has_tool vrai, file vide)")
 	t.check(seen.get("at_forge", false), "il travaille à côté de la forge")
 	t.check(g.stock["iron"] <= 57, "la pince a coûté du fer (%d restant)" % g.stock["iron"])
