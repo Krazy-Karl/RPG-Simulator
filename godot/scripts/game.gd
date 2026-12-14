@@ -945,7 +945,7 @@ func kill(v: Villager, why: String) -> void:
 		var half: int = v.inv.count(it) / 2
 		if half > 0:
 			stock[it] = stock.get(it, 0) + half
-	for g in [v.weapon, v.armor, v.bag_gear]:
+	for g in [v.weapon, v.armor, v.bag_gear, v.trinket]:
 		if g != "":
 			armory[g] = armory.get(g, 0) + 1
 	for k in reserved.keys():
@@ -1761,20 +1761,14 @@ func destroy_den(d: Dictionary, by: Villager) -> void:
 
 # ================================================================ Équipement
 
+## Fabriquer ou commander une pièce (module Craft : les pièces en fer vont à la forge).
 func craft(id: String) -> bool:
-	var cost: Dictionary = Data.gear_info(id)["cost"]
-	if not can_afford(cost):
-		play_sfx("error")
-		toast("Pas assez de ressources.")
-		return false
-	for k in cost:
-		stock[k] -= cost[k]
-	armory[id] = armory.get(id, 0) + 1
-	play_sfx("build")
-	toast("%s fabriqué." % Data.gear_info(id)["name"])
-	distribute_gear()
+	var msg: String = crafting.order(id)
+	var ok := msg.begins_with("Fabriqué") or msg.begins_with("Commande")
+	play_sfx("build" if ok else "error")
+	toast(msg)
 	ui.refresh_top()
-	return true
+	return ok
 
 
 func can_afford(cost: Dictionary) -> bool:
@@ -1784,63 +1778,14 @@ func can_afford(cost: Dictionary) -> bool:
 	return true
 
 
-## Répartition automatique : gardes, chasseurs et chef d'abord ; les chasseurs préfèrent l'arc.
+## Répartition automatique (module Craft) : gardes et combattants d'abord, affinités de classe et de métier.
 func distribute_gear() -> void:
-	var order := villagers.filter(func(v): return not v.gear_lock)
-	order.sort_custom(func(a, b): return _gear_priority(a) > _gear_priority(b))
-	for v in order:
-		if v.weapon == "":
-			var best := ""
-			var bd := -1.0
-			for w in Data.WEAPONS:
-				if armory.get(w, 0) <= 0:
-					continue
-				var score: float = Data.WEAPONS[w]["dmg"] / Data.WEAPONS[w]["cd"] + (20.0 if v.occupation == "hunt" and int(Data.WEAPONS[w]["range"]) > 1 else 0.0)
-				if score > bd:
-					bd = score
-					best = w
-			if best != "":
-				armory[best] -= 1
-				v.weapon = best
-				v.weapon_wear = 100.0
-		if v.armor == "":
-			for a in Data.ARMORS:
-				if armory.get(a, 0) > 0:
-					armory[a] -= 1
-					v.armor = a
-					v.armor_wear = 100.0
-					break
-		if v.bag_gear == "":
-			var best_bag := ""
-			for bg in Data.BAGS:
-				if armory.get(bg, 0) > 0 and (best_bag == "" or Data.BAGS[bg]["slots"] > Data.BAGS[best_bag]["slots"]):
-					best_bag = bg
-			if best_bag != "":
-				armory[best_bag] -= 1
-				v.set_bag(best_bag)
-
-
-func _gear_priority(v: Villager) -> float:
-	return (10.0 if v.occupation == "guard" else 0.0) + (8.0 if v.occupation == "hunt" else 0.0) + (3.0 if v.hero else 0.0) + v.level("combat")
+	crafting.distribute()
 
 
 ## Équiper à la main (fiche du personnage) : la répartition automatique ne le touche plus.
 func equip(v: Villager, part: String, id: String) -> void:
-	var cur: String = {"weapon": v.weapon, "armor": v.armor, "bag": v.bag_gear}[part]
-	if cur != "":
-		armory[cur] = armory.get(cur, 0) + 1
-	if id != "":
-		armory[id] -= 1
-	match part:
-		"weapon":
-			v.weapon = id
-			v.weapon_wear = 100.0
-		"armor":
-			v.armor = id
-			v.armor_wear = 100.0
-		"bag":
-			v.set_bag(id)
-	v.gear_lock = true
+	crafting.equip(v, part, id)
 
 
 
@@ -2039,9 +1984,10 @@ func recruit(n: Villager) -> bool:
 	n.clear_orders()
 	n.visible = true
 	n.label.add_theme_color_override("font_color", Color.WHITE)
-	for g in [n.weapon, n.armor, n.bag_gear]:
+	for g in [n.weapon, n.armor, n.bag_gear, n.trinket]:
 		if g != "":
 			armory[g] = armory.get(g, 0) + 1
+	n.trinket = ""
 	n.weapon = ""
 	n.armor = ""
 	n.set_bag("")

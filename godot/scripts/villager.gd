@@ -299,6 +299,7 @@ func weapon_stats() -> Dictionary:
 
 
 func _resize_bag() -> void:
+	inv.item_mul = {"stone": 2, "iron": 2, "gold": 2, "gem": 2, "mana": 2, "block": 2} if bag_gear == "minerbag" else {}
 	var size := 8 + (int(Data.BAGS[bag_gear]["slots"]) if bag_gear != "" else 0)
 	if inv.slots.size() == size:
 		return
