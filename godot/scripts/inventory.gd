@@ -3,6 +3,7 @@ extends RefCounted
 ## Sac d'un personnage : emplacements limités, piles plafonnées par type d'objet.
 
 var slots: Array = []  # chaque case : null ou {item, n}
+var item_mul := {}  # piles plus hautes pour certains objets (besace de mineur : ×2)
 
 
 func _init(size := 8) -> void:
@@ -10,7 +11,7 @@ func _init(size := 8) -> void:
 
 
 func stack(item: String) -> int:
-	return Data.ITEMS[item]["stack"]
+	return int(Data.ITEMS[item]["stack"]) * int(item_mul.get(item, 1))
 
 
 func space(item: String) -> int:

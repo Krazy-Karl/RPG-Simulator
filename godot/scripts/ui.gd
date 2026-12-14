@@ -81,6 +81,7 @@ func _make_top() -> void:
 	clock_label = UiKit.label("", 14, GOLD)
 	clock_label.custom_minimum_size = Vector2(150, 0)
 	h.add_child(clock_label)
+	UiNight.make_moon(self, h)  # phase de lune
 
 	var sp := PanelContainer.new()
 	sp.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -133,6 +134,7 @@ func refresh_top() -> void:
 	res_labels["cap"].text = "%d/%d" % [used, game.total_capacity()]
 	res_labels["coins"].text = str(game.coins)
 	clock_label.text = game.clock.label() + ("  Nuit" if game.clock.is_night() else "")
+	UiNight.refresh_moon(self)
 
 
 # ================================================================ Équipe (portraits à gauche)
@@ -418,6 +420,8 @@ func info_at(t: Vector2i, v: Villager) -> void:
 			d += " Morsure %d. Craint la lumière des feux. Donne de la viande, et une peau à qui sait dépecer (Combat 3)." % st["bite"]
 		elif bst.kind == "spider":
 			d += " Morsure %d. Rôde au sous-sol jour et nuit, le feu ne l'effraie pas. Laisse un croc." % st["bite"]
+		elif st.has("desc"):
+			d += " " + st["desc"]
 		else:
 			d += " Fuit à l'approche. Un chasseur armé le rapporte : %d viande, et une peau à qui sait dépecer." % st["meat"]
 		info(st["name"], d)
@@ -575,12 +579,21 @@ func _cost_text(cost: Dictionary) -> String:
 
 func open_build() -> void:
 	_open("build", "Construire")
-	for id in Data.BUILD_ORDER:
+	for id in Data.BUILD_ORDER + ["@"] + Data.WORKSHOPS:
+		if id == "@":
+			modal_body.add_child(UiKit.label("Ateliers (un seul de chaque, il faut le spécialiste)", 15, GOLD))
+			continue
 		var bp: Dictionary = Data.BUILDINGS[id]
+		var why: String = game.can_build(id)  # technologie, rang, atelier (étape 5a)
 		var btn := _button("Placer", func():
 			close_window()
 			game.start_build(id), 100)
-		_row([UiKit.icon(bp["tex"], 44), _col(bp["name"] + "  (%d×%d)" % [bp["w"], bp["h"]], "%s\nCoût : %s" % [bp["desc"], _cost_text(bp["cost"])])], btn)
+		btn.disabled = why != ""
+		btn.set_meta("build", id)
+		var sub: String = "%s\nCoût : %s" % [bp["desc"], _cost_text(bp["cost"])] + ("\nBloqué : " + why if why != "" else "")
+		var r := _row([UiKit.icon(bp["tex"], 44), _col(bp["name"] + "  (%d×%d)" % [bp["w"], bp["h"]], sub)], btn)
+		if why != "":
+			r.modulate = Color(1, 1, 1, 0.6)
 	_row([_col("", "Les villageois vont chercher les matériaux au stock et les livrent au chantier. Un plan peut être posé même si le stock ne suffit pas encore.")])
 
 
@@ -673,16 +686,18 @@ func open_sheet(v: Villager) -> void:
 		row.add_child(UiKit.label("+%d %%" % int(100 * Data.BONUS_PER_LEVEL * Data.level_of(xp)), 13, MUTED))
 		modal_body.add_child(row)
 	modal_body.add_child(UiKit.label("Équipement" + (" (choisi à la main)" if v.gear_lock else " (réparti par le village)"), 15, GOLD))
-	for part in [["weapon", "Arme", Data.WEAPONS], ["armor", "Armure", Data.ARMORS], ["bag", "Sac", Data.BAGS]]:
-		var cur: String = {"weapon": v.weapon, "armor": v.armor, "bag": v.bag_gear}[part[0]]
-		var txt: String = part[2][cur]["name"] if cur != "" else ("Mains nues" if part[0] == "weapon" else "Aucun" if part[0] == "bag" else "Aucune")
+	for part in [["weapon", "Arme", Data.WEAPONS], ["armor", "Armure", Data.ARMORS], ["bag", "Sac", Data.BAGS], ["trinket", "Bijou", Data.TRINKETS]]:
+		var cur: String = game.crafting.worn(v, part[0])
+		var txt: String = part[2][cur]["name"] if cur != "" else ("Mains nues" if part[0] == "weapon" else "Aucun" if part[0] in ["bag", "trinket"] else "Aucune")
 		if part[0] == "weapon" and cur != "":
-			txt += "  (usure %d %%)" % int(v.weapon_wear)
+			txt += "  (usure %d %%%s%s)" % [int(v.weapon_wear), ", affinité +15 %" if CraftData.affinity(v.cls, v.job, cur) else "", ", " + CraftData.ENCHANTS[v.enchant]["name"].to_lower() if v.enchant != "" else ""]
 		elif part[0] == "armor" and cur != "":
-			txt += "  (usure %d %%)" % int(v.armor_wear)
+			txt += "  (usure %d %%%s)" % [int(v.armor_wear), ", garde runique" if v.ward else ""]
+		elif cur != "" and part[2][cur].has("desc"):
+			txt += "  (%s)" % part[2][cur]["desc"]
 		var options := [""]
 		for id in part[2]:
-			if game.armory.get(id, 0) > 0 and id != cur:
+			if game.armory.get(id, 0) > 0 and id != cur and (not part[2][id].has("only") or part[2][id]["only"].has(v.cls)):
 				options.append(id)
 		var pp: String = part[0]
 		var change := _button("Changer", func():
@@ -710,24 +725,31 @@ func open_gear() -> void:
 		if game.armory[id] > 0:
 			stored.append("%d %s" % [game.armory[id], Data.gear_info(id)["name"].to_lower()])
 	_row([_col("Réserve d'équipement", ", ".join(stored) if stored else "Vide : tout est porté.")])
-	_row([_col("", "L'équipement fabriqué est donné d'abord aux gardes, aux chasseurs et au chef. Sans arme, on ne chasse pas et on fuit les loups.")])
-	for group in [["Armes", Data.WEAPONS], ["Armures", Data.ARMORS], ["Sacs", Data.BAGS]]:
+	_row([_col("", "L'équipement est donné d'abord aux gardes et aux combattants, chacun selon sa classe et son métier (+15 % avec son arme de prédilection). Les pièces en fer se commandent à la forge (un Forgeron les fabrique).")], _button("Forge", func(): UiCraft.open_forge(self), 120))
+	for group in [["Armes", Data.WEAPONS], ["Armures", Data.ARMORS], ["Sacs", Data.BAGS], ["Bijoux", Data.TRINKETS]]:
 		modal_body.add_child(UiKit.label(group[0], 15, GOLD))
 		for id in group[1]:
 			var g: Dictionary = group[1][id]
 			var stats := ""
 			if g.has("dmg"):
 				stats = "Dégâts %d · cadence %.1f s · portée %d" % [g["dmg"], g["cd"], g["range"]]
+				if g.get("magic", false):
+					stats += " · magique"
+				if g.has("only"):
+					stats += " · " + ", ".join(g["only"].map(func(k): return CraftData.CLASS_NAMES[k]))
+				if g.has("where"):
+					stats += " · " + ("Tour arcanique" if g["where"] == "arcane" else "Chapelle")
 			elif g.has("armor"):
 				stats = "Dégâts reçus −%d %%" % int(g["armor"] * 100)
 			else:
-				stats = "+%d places dans le sac" % g["slots"]
+				stats = g.get("desc", "+%d places dans le sac" % g.get("slots", 0))
 			var gid: String = id
-			var btn := _button("Fabriquer", func():
+			var forge: bool = g.get("forge", false)
+			var btn := _button("Commander" if forge else "Fabriquer", func():
 				game.craft(gid)
 				open_gear(), 120)
-			btn.disabled = not game.can_afford(g["cost"])
-			_row([_col(g["name"], "%s\nCoût : %s" % [stats, _cost_text(g["cost"])])], btn)
+			btn.disabled = not forge and not game.can_afford(g["cost"])
+			_row([_col(g["name"] + ("  · %d en réserve" % game.armory[id] if game.armory.get(id, 0) > 0 else ""), "%s%s\nCoût : %s" % ["À la forge · " if forge else "", stats, _cost_text(g["cost"])])], btn)
 
 
 func open_log() -> void:
@@ -780,6 +802,8 @@ func open_npc(n: Villager) -> void:
 	var origin := "Pillard" if n.raider else ("Habitant de %s" % h["name"]) if not h.is_empty() else (("Voyageur, arrivé aujourd'hui") if game.clock.day() == n.arrived_day else "Voyageur, arrivé il y a %d jour%s" % [game.clock.day() - n.arrived_day, "s" if game.clock.day() - n.arrived_day > 1 else ""])
 	var hostile: bool = game.is_hostile(n)
 	_row([UiKit.icon(n.skin, 48), _col(origin, "%s  ·  %s\n%s" % [Data.PEOPLES[n.people]["name"], n.traits_text() if not n.traits.is_empty() else "", "HOSTILE" if hostile else n.thought])])
+	if not n.raider:
+		modal_body.add_child(UiKit.label("Spécialité : " + game.progress.spec_summary(n), 14, GOLD))
 	if n.raider:
 		modal_body.add_child(UiKit.label("Il vient piller le village. Vos villageois armés le combattent d'eux-mêmes.", 14, MUTED))
 		return

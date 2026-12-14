@@ -1,11 +1,19 @@
 class_name Beast
 extends Node2D
-## Bête sauvage : loup (chasse la nuit, craint le feu), cerf (fuit, se chasse pour la viande et la peau).
+## Bête sauvage : loup (chasse la nuit, craint le feu), cerf (fuit, se chasse pour la viande et la peau),
+## loup-garou (pleine lune), feu follet (aspire l'énergie), troll des cavernes (sous-sol).
 
 const STATS := {
-	"wolf": {"name": "Loup", "speed": 86.0, "sight": 9, "bite": 12.0, "bite_s": 1.1, "hp": 45.0, "meat": 2, "tex": "wolf", "fears_light": true, "rank": 2},
-	"spider": {"name": "Araignée géante", "speed": 72.0, "sight": 7, "bite": 10.0, "bite_s": 1.1, "hp": 32.0, "meat": 0, "tex": "spider", "fears_light": false, "rank": 2},
+	"wolf": {"name": "Loup", "speed": 86.0, "sight": 9, "bite": 12.0, "bite_s": 1.1, "hp": 45.0, "meat": 2, "tex": "wolf", "fears_light": true, "rank": 2, "who": "un loup"},
+	"spider": {"name": "Araignée géante", "speed": 72.0, "sight": 7, "bite": 10.0, "bite_s": 1.1, "hp": 32.0, "meat": 0, "tex": "spider", "fears_light": false, "rank": 2, "who": "une araignée"},
 	"deer": {"name": "Cerf", "speed": 70.0, "sight": 6, "bite": 0.0, "bite_s": 99.0, "hp": 18.0, "meat": 3, "tex": "deer", "fears_light": false, "rank": 1},
+	# Créatures de la nuit (étape 5c, voir night.gd) : nocturnal = une arme de lumière les frappe plus fort
+	"werewolf": {"name": "Loup-garou", "speed": 92.0, "sight": 10, "bite": 18.0, "bite_s": 1.0, "hp": 110.0, "meat": 0, "tex": "werewolf", "fears_light": false, "rank": 3, "xp": 40.0, "nocturnal": true, "who": "un loup-garou",
+		"desc": "Rôde les nuits de pleine lune ; le feu ne l'arrête pas. Laisse crocs, or (et peaux à qui sait dépecer)."},
+	"wisp": {"name": "Feu follet", "speed": 100.0, "sight": 6, "bite": 0.0, "drain": 10.0, "bite_s": 0.9, "hp": 12.0, "meat": 0, "tex": "wisp", "fears_light": false, "rank": 2, "xp": 20.0, "nocturnal": true, "who": "un feu follet",
+		"desc": "Flotte la nuit près des forêts. Ne mord pas mais aspire l'énergie. Laisse un cristal de mana."},
+	"troll": {"name": "Troll des cavernes", "speed": 55.0, "sight": 7, "bite": 28.0, "bite_s": 1.6, "hp": 320.0, "meat": 4, "tex": "troll", "fears_light": false, "rank": 3, "xp": 60.0, "who": "le troll des cavernes",
+		"desc": "Garde le fond du sous-sol. Très résistant. Garde de l'or et des gemmes."},
 }
 
 var game: Node
@@ -84,7 +92,7 @@ func _target() -> Villager:
 			continue
 		if stats()["fears_light"] and game.lit(v.tile):
 			continue
-		var d := absf(v.tile.x - tile.x) + absf(v.tile.y - tile.y) + (6.0 if v.down else 0.0)
+		var d := absf(v.tile.x - tile.x) + absf(v.tile.y - tile.y) + (6.0 if v.down else 0.0) - (3.0 if v.cls == "warrior" else 0.0)
 		if d < bd:
 			bd = d
 			best = v
@@ -100,7 +108,10 @@ func _hunt(dt: float) -> void:
 			_bite = stats()["bite_s"]
 			game.play_sfx("bite", position)
 			sprite.flip_h = t.tile.x < tile.x
-			t.hurt(stats()["bite"], "une araignée" if kind == "spider" else "un loup")
+			if stats().has("drain"):
+				t.energy = max(0.0, t.energy - stats()["drain"])  # feu follet : épuise
+			else:
+				t.hurt(stats()["bite"], stats().get("who", "une bête"))
 		return
 	if t:
 		_repath -= dt
@@ -182,6 +193,8 @@ func _walk(dt: float) -> void:
 func hurt(n: float, by: Villager) -> void:
 	if dead:
 		return
+	if by and stats().get("nocturnal", false) and game.crafting.has_method("night_bonus"):
+		n *= float(game.crafting.night_bonus(by))
 	hp -= n
 	sprite.modulate = Color(1, 0.5, 0.5)
 	create_tween().tween_property(sprite, "modulate", Color.WHITE, 0.15)

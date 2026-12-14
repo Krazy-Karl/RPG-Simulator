@@ -9,6 +9,10 @@ func _ready() -> void:
 	randomize()
 	test_mode = OS.get_cmdline_user_args().has("--autotest")
 	if test_mode:
+		# Hasard reproductible pour les tests (RPG_SEED pour en essayer un autre)
+		var rs := OS.get_environment("RPG_SEED")
+		seed(int(rs) if rs.is_valid_int() else 1)
+		print("graine des tests : %d" % (int(rs) if rs.is_valid_int() else 1))
 		Audio.muted = true
 		start_new({"seed": 11, "name": "Aldric", "size": Vector2i(80, 60)})
 		var d: Node = load("res://tests/driver.gd").new()

@@ -4,8 +4,9 @@ extends CanvasLayer
 var main: Node
 var root: Control
 var box: VBoxContainer
-var opts := {"name": "", "gender": "m", "skin": 0, "size": "normal", "seed": "", "people": "human"}
+var opts := {"name": "", "gender": "m", "skin": 0, "size": "normal", "seed": "", "people": "human", "cls": "warrior"}
 var people_desc: Label
+var class_desc: Label
 
 
 func _ready() -> void:
@@ -77,7 +78,9 @@ func _choice(values: Array, labels: Array, key: String) -> HBoxContainer:
 			if key == "gender":
 				_setup()
 			if key == "people" and people_desc:
-				people_desc.text = Data.PEOPLES[val]["desc"], 0)
+				people_desc.text = Data.PEOPLES[val]["desc"]
+			if key == "cls" and class_desc:
+				class_desc.text = _class_text(val), 0)
 		b.toggle_mode = true
 		b.set_meta("v", val)
 		b.set_pressed_no_signal(opts[key] == val)
@@ -118,6 +121,12 @@ func _setup() -> void:
 	pdesc.custom_minimum_size = Vector2(300, 0)
 	box.add_child(pdesc)
 	people_desc = pdesc
+	_row("Classe", _choice(SpecData.CLASS_LIST, SpecData.CLASS_LIST.map(func(c): return SpecData.CLASSES[c]["name"]), "cls"))
+	var cdesc := UiKit.label(_class_text(opts.get("cls", "warrior")), 13, Color(0.886, 0.796, 0.643))
+	cdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cdesc.custom_minimum_size = Vector2(300, 0)
+	box.add_child(cdesc)
+	class_desc = cdesc
 	_row("Carte", _choice(["normal", "large"], ["Normale (80×60)", "Grande (128×96)"], "size"))
 	var seed_edit := LineEdit.new()
 	seed_edit.placeholder_text = "au hasard"
@@ -133,12 +142,17 @@ func _setup() -> void:
 	box.add_child(go)
 
 
+func _class_text(c: String) -> String:
+	return "%s : %s" % [SpecData.CLASSES[c]["ability"], SpecData.CLASSES[c]["desc"].to_lower()]
+
+
 func game_options() -> Dictionary:
 	var s: String = opts["seed"].strip_edges()
 	return {
 		"name": opts["name"].strip_edges() if opts["name"].strip_edges() != "" else "Aldric",
 		"gender": opts["gender"],
 		"people": opts.get("people", "human"),
+		"hero_class": opts.get("cls", "warrior"),
 		"skin": Data.SKINS[opts["skin"]],
 		"size": Vector2i(128, 96) if opts["size"] == "large" else Vector2i(80, 60),
 		"seed": int(s) if s.is_valid_int() else (s.hash() & 0xFFFFF if s != "" else randi() % 1000000),

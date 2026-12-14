@@ -517,20 +517,22 @@ func _occupy(b: Dictionary) -> void:
 func _make_building_nodes(b: Dictionary) -> void:
 	var bp: Dictionary = Data.BUILDINGS[b["type"]]
 	var s := Sprite2D.new()
-	s.texture = load("res://assets/sprites/%s.png" % bp["tex"])
+	s.texture = load("res://assets/sprites/%s.png" % NightData.building_tex(b))
 	s.centered = false
 	s.position = Vector2(b["x"] * Data.TILE, (b["y"] + b["h"]) * Data.TILE)
 	s.offset = Vector2(0, -s.texture.get_height())
 	things.add_child(s)
 	var n := {"sprite": s}
-	if not b["built"]:
-		s.modulate = Color(1, 1, 1, 0.45)
+	var floor_site: bool = b.get("upgrading", false)  # étage en construction (night.gd)
+	if not b["built"] or floor_site:
+		if not floor_site:
+			s.modulate = Color(1, 1, 1, 0.45)
 		var bar := ProgressBar.new()
 		bar.show_percentage = false
 		bar.size = Vector2(b["w"] * Data.TILE, 5)
 		bar.position = Vector2(b["x"] * Data.TILE, (b["y"] + b["h"]) * Data.TILE + 2)
-		bar.max_value = bp["work"]
-		bar.value = b["progress"]
+		bar.max_value = NightData.floor_work(b) if floor_site else bp["work"]
+		bar.value = b.get("floor_progress", 0.0) if floor_site else b["progress"]
 		bar.z_index = 5
 		roots[0].add_child(bar)
 		n["bar"] = bar
@@ -555,7 +557,7 @@ func _refresh_building(b: Dictionary) -> void:
 
 func site_missing(b: Dictionary) -> Dictionary:
 	var out := {}
-	var cost: Dictionary = Data.BUILDINGS[b["type"]]["cost"]
+	var cost: Dictionary = NightData.floor_cost(b) if b.get("upgrading", false) else Data.BUILDINGS[b["type"]]["cost"]
 	for it in cost:
 		var m: int = cost[it] - b["delivered"].get(it, 0)
 		if m > 0:
@@ -564,7 +566,12 @@ func site_missing(b: Dictionary) -> Dictionary:
 
 
 func sites() -> Array:
-	return buildings.values().filter(func(b): return not b["built"] and own(b))
+	return buildings.values().filter(func(b): return (not b["built"] or b.get("upgrading", false)) and own(b))
+
+
+## Chantier terminé (un étage en construction compte comme un chantier, voir night.gd).
+func site_done(b: Dictionary) -> bool:
+	return b["built"] and not b.get("upgrading", false)
 
 
 ## Bâtiment du village (et non d'un hameau).
@@ -592,6 +599,8 @@ func site_for(v: Villager) -> Dictionary:
 
 
 func build_work(b: Dictionary, work: float, v: Villager) -> bool:
+	if b.get("upgrading", false):
+		return night.floor_work(b, work, v)
 	var bp: Dictionary = Data.BUILDINGS[b["type"]]
 	b["progress"] += work
 	v.gain_xp("build", 30.0 * work / bp["work"])
@@ -655,6 +664,8 @@ func can_place(type: String, at: Vector2i) -> String:
 				return "Il y a une ressource ici."
 			if world.buildings.has(c):
 				return "Il y a déjà un bâtiment."
+			if not night.site_at(c).is_empty():
+				return "Il y a un lieu ancien ici."
 			for v in villagers:
 				if v.z == 0 and v.tile == c and not Data.BUILDINGS[type].get("walkable", false):
 					return "Un villageois se tient ici."
@@ -735,7 +746,7 @@ func capacity() -> Dictionary:
 		if not b["built"] or not own(b):
 			continue
 		var bp: Dictionary = Data.BUILDINGS[b["type"]]
-		var s: int = 100 if b["starter"] else bp.get("storage", 0)
+		var s: int = NightData.storage_of(b, 100 if b["starter"] else bp.get("storage", 0))
 		caps[bp.get("kind", "general")] += s
 	return caps
 
@@ -900,7 +911,7 @@ func claim_bed(v: Villager) -> Dictionary:
 	if not mine.is_empty():
 		return mine
 	for b in beds():
-		if b["sleepers"].size() < Data.BUILDINGS[b["type"]]["beds"] * 2:
+		if b["sleepers"].size() < NightData.sleep_slots(b):
 			b["sleepers"].append(v.id)
 			return b
 	return {}
@@ -924,6 +935,10 @@ func lit(t: Vector2i) -> bool:
 	for f in buildings.values():
 		if f["built"] and Data.BUILDINGS[f["type"]].has("light") and Vector2(t).distance_to(Vector2(f["x"], f["y"])) <= Data.BUILDINGS[f["type"]]["light"]:
 			return true
+	# La lueur d'un mage (à la surface) éclaire et repousse les loups
+	for v in villagers:
+		if v.cls == "mage" and v.z == 0 and not v.dead and not v.sheltered() and Vector2(t).distance_to(Vector2(v.tile)) <= 3.0:
+			return true
 	return false
 
 
@@ -945,7 +960,7 @@ func kill(v: Villager, why: String) -> void:
 		var half: int = v.inv.count(it) / 2
 		if half > 0:
 			stock[it] = stock.get(it, 0) + half
-	for g in [v.weapon, v.armor, v.bag_gear]:
+	for g in [v.weapon, v.armor, v.bag_gear, v.trinket]:
 		if g != "":
 			armory[g] = armory.get(g, 0) + 1
 	for k in reserved.keys():
@@ -1334,6 +1349,8 @@ func _tap(sp: Vector2) -> void:
 	if not hm.is_empty() and fog.is_explored(t):
 		ui.open_hamlet(hm)
 		return
+	if view_z == 0 and fog.is_explored(t) and night.tap(t):
+		return  # lieu ancien ou bâtiment du village : sa fenêtre
 	if selection.is_empty():
 		return
 	var L := layer(view_z)
@@ -1431,7 +1448,7 @@ func max_wolves() -> int:
 	for d in dens:
 		lv += d["level"]
 	var n: int = min(12, 1 + clock.day() / 2 + lv * (2 if clock.day() >= 5 else 1))
-	return n
+	return ceili(n / 2.0) if clock.new_moon() else n  # la nouvelle lune est plus calme
 
 
 func _spawn_pack() -> void:
@@ -1541,12 +1558,14 @@ func beast_killed(b: Beast, by: Villager) -> void:
 	var loot := {}
 	if st["meat"] > 0:
 		loot["food"] = st["meat"]
-	if Data.can_skin(by) and b.kind != "spider":
-		loot["hide"] = 1
 	if b.kind == "spider":
 		loot["fang"] = 1
+	loot = night.beast_loot(b, by, loot)  # créatures de la nuit (Night)
+	var more: Dictionary = progress.beast_loot(by, b.kind)  # savoir-faire : peaux, crocs ; rôdeur : +1 viande
+	for it in more:
+		loot[it] = loot.get(it, 0) + more[it]
 	if by:
-		by.gain_xp("combat", 10.0 if b.kind == "deer" else 20.0, st["rank"])
+		by.gain_xp("combat", float(st.get("xp", 10.0 if b.kind == "deer" else 20.0)), st["rank"])
 		for it in loot:
 			var left: int = by.inv.add(it, loot[it])
 			if left > 0 and space_for(it) > 0:
@@ -1761,20 +1780,14 @@ func destroy_den(d: Dictionary, by: Villager) -> void:
 
 # ================================================================ Équipement
 
+## Fabriquer ou commander une pièce (module Craft : les pièces en fer vont à la forge).
 func craft(id: String) -> bool:
-	var cost: Dictionary = Data.gear_info(id)["cost"]
-	if not can_afford(cost):
-		play_sfx("error")
-		toast("Pas assez de ressources.")
-		return false
-	for k in cost:
-		stock[k] -= cost[k]
-	armory[id] = armory.get(id, 0) + 1
-	play_sfx("build")
-	toast("%s fabriqué." % Data.gear_info(id)["name"])
-	distribute_gear()
+	var msg: String = crafting.order(id)
+	var ok := msg.begins_with("Fabriqué") or msg.begins_with("Commande")
+	play_sfx("build" if ok else "error")
+	toast(msg)
 	ui.refresh_top()
-	return true
+	return ok
 
 
 func can_afford(cost: Dictionary) -> bool:
@@ -1784,63 +1797,14 @@ func can_afford(cost: Dictionary) -> bool:
 	return true
 
 
-## Répartition automatique : gardes, chasseurs et chef d'abord ; les chasseurs préfèrent l'arc.
+## Répartition automatique (module Craft) : gardes et combattants d'abord, affinités de classe et de métier.
 func distribute_gear() -> void:
-	var order := villagers.filter(func(v): return not v.gear_lock)
-	order.sort_custom(func(a, b): return _gear_priority(a) > _gear_priority(b))
-	for v in order:
-		if v.weapon == "":
-			var best := ""
-			var bd := -1.0
-			for w in Data.WEAPONS:
-				if armory.get(w, 0) <= 0:
-					continue
-				var score: float = Data.WEAPONS[w]["dmg"] / Data.WEAPONS[w]["cd"] + (20.0 if v.occupation == "hunt" and int(Data.WEAPONS[w]["range"]) > 1 else 0.0)
-				if score > bd:
-					bd = score
-					best = w
-			if best != "":
-				armory[best] -= 1
-				v.weapon = best
-				v.weapon_wear = 100.0
-		if v.armor == "":
-			for a in Data.ARMORS:
-				if armory.get(a, 0) > 0:
-					armory[a] -= 1
-					v.armor = a
-					v.armor_wear = 100.0
-					break
-		if v.bag_gear == "":
-			var best_bag := ""
-			for bg in Data.BAGS:
-				if armory.get(bg, 0) > 0 and (best_bag == "" or Data.BAGS[bg]["slots"] > Data.BAGS[best_bag]["slots"]):
-					best_bag = bg
-			if best_bag != "":
-				armory[best_bag] -= 1
-				v.set_bag(best_bag)
-
-
-func _gear_priority(v: Villager) -> float:
-	return (10.0 if v.occupation == "guard" else 0.0) + (8.0 if v.occupation == "hunt" else 0.0) + (3.0 if v.hero else 0.0) + v.level("combat")
+	crafting.distribute()
 
 
 ## Équiper à la main (fiche du personnage) : la répartition automatique ne le touche plus.
 func equip(v: Villager, part: String, id: String) -> void:
-	var cur: String = {"weapon": v.weapon, "armor": v.armor, "bag": v.bag_gear}[part]
-	if cur != "":
-		armory[cur] = armory.get(cur, 0) + 1
-	if id != "":
-		armory[id] -= 1
-	match part:
-		"weapon":
-			v.weapon = id
-			v.weapon_wear = 100.0
-		"armor":
-			v.armor = id
-			v.armor_wear = 100.0
-		"bag":
-			v.set_bag(id)
-	v.gear_lock = true
+	crafting.equip(v, part, id)
 
 
 
@@ -1859,12 +1823,13 @@ func team_size() -> int:
 	return villagers.size()
 
 
-## Équipe maximale : 4, +2 par maison (lit) du village.
+## Équipe maximale : selon le rang du village, +2 par étage de l'hôtel de ville (Progress), +1 par lit en plus.
 func team_cap() -> int:
-	var n := 0
+	# + 1 place par lit en plus (étages des maisons, lits posés : Night)
+	var extra := 0
 	for b in beds():
-		n += int(Data.BUILDINGS[b["type"]]["beds"])
-	return 4 + 2 * n
+		extra += max(0, NightData.beds_of(b) - int(Data.BUILDINGS[b["type"]].get("beds", 0)))
+	return progress.team_cap() + extra
 
 
 func _attach_npc(n: Villager) -> void:
@@ -1916,6 +1881,8 @@ func spawn_stranger() -> Villager:
 		if not world.walkable(p) or world.path(world.nearest_free(c + Vector2i(0, 1)), p).is_empty():
 			continue
 		var n := _new_npc(nm, p, ["human", "human", "human", "dwarf", "elf", "beastkin"][randi() % 6])
+		progress.roll_spec(n)
+		n.health = n.max_health()
 		n.trust = randf_range(10.0, 25.0)
 		n.home = p
 		return n
@@ -1953,7 +1920,7 @@ func needs_of(n: Villager) -> Array:
 	var team := team_size()
 	var owned := func(t: String) -> bool: return buildings.values().any(func(b): return b["built"] and own(b) and b["type"] == t)
 	var out := [
-		{"label": "Un lit pour lui", "ok": team_cap() - 4 > team},
+		{"label": "Un lit pour lui", "ok": houses() > team},
 		{"label": "Des réserves de nourriture", "ok": stock.get("food", 0) + stock.get("meal", 0) >= 5 * (team + 1)},
 		{"label": "Un feu de camp", "ok": owned.call("campfire")},
 	]
@@ -2024,7 +1991,7 @@ func recruit(n: Villager) -> bool:
 		return false
 	npcs.erase(n)
 	n.recruited = true
-	n.occupation = "free"
+	n.occupation = progress.default_occupation(n)
 	var h := hamlet_by_id(n.hamlet_id)
 	if not h.is_empty():
 		h["pop"] = max(0, int(h["pop"]) - 1)
@@ -2039,9 +2006,10 @@ func recruit(n: Villager) -> bool:
 	n.clear_orders()
 	n.visible = true
 	n.label.add_theme_color_override("font_color", Color.WHITE)
-	for g in [n.weapon, n.armor, n.bag_gear]:
+	for g in [n.weapon, n.armor, n.bag_gear, n.trinket]:
 		if g != "":
 			armory[g] = armory.get(g, 0) + 1
+	n.trinket = ""
 	n.weapon = ""
 	n.armor = ""
 	n.set_bag("")
@@ -2278,7 +2246,7 @@ func _update_towers(dt: float) -> void:
 	tower_cd -= dt
 	if tower_cd > 0.0:
 		return
-	tower_cd = 1.5
+	tower_cd = 0.75 if progress.has_tech("watchtower") else 1.5
 	for b in buildings.values():
 		if not (b["built"] and own(b) and b["type"] == "tower"):
 			continue
@@ -2452,6 +2420,9 @@ func _spawn_resident(h: Dictionary) -> void:
 	var p := world.nearest_free(Vector2i(h["x"] + 1, h["y"] + 1))
 	var n := _new_npc(nm, p, h["people"] if randf() < 0.8 else "human")
 	n.hamlet_id = h["id"]
+	modules()
+	progress.roll_spec(n)
+	n.health = n.max_health()
 	n.trust = randf_range(0.0, 12.0)
 	n.home = world.nearest_free(Vector2i(h["x"], h["y"] + 2))
 

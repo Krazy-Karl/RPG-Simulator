@@ -630,6 +630,8 @@ func stage4(hero: Villager) -> void:
 		x.clear_orders()
 	g.spawn_raid()
 	var raiders: Array = g.npcs.filter(func(n): return n.raider)
+	if raiders.size() < 2:
+		print("debug raid : camp %s, case de départ %s" % [g.camp_center(), g.world.nearest_free(g.camp_center() + Vector2i(0, 1))])
 	check(raiders.size() >= 2, "un raid arrive par un bord de la carte (%d pillards)" % raiders.size())
 	for r in raiders:
 		r.tile = g.world.nearest_free(g.camp_center() + Vector2i(4, 4))

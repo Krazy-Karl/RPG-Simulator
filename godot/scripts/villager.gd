@@ -216,6 +216,7 @@ func level(skill: String) -> int:
 
 
 func gain_xp(skill: String, amount: float, rank := 1) -> void:
+	amount = game.progress.skill_xp(self, skill, amount, rank)  # métier lié, spécialité secondaire, apprentissage
 	var before := level(skill)
 	skills[skill] = skills.get(skill, 0.0) + amount * Data.xp_factor(before, rank) * game.night.xp_mult()
 	var after := level(skill)
@@ -299,6 +300,7 @@ func weapon_stats() -> Dictionary:
 
 
 func _resize_bag() -> void:
+	inv.item_mul = {"stone": 2, "iron": 2, "gold": 2, "gem": 2, "mana": 2, "block": 2} if bag_gear == "minerbag" else {}
 	var size := 8 + (int(Data.BAGS[bag_gear]["slots"]) if bag_gear != "" else 0)
 	if inv.slots.size() == size:
 		return
@@ -846,7 +848,7 @@ func _start_order(o: Dictionary) -> bool:
 			game.toast("%s : roche inaccessible." % vname)
 		"build":
 			var b: Dictionary = game.buildings.get(o.get("id", 0), {})
-			if b.is_empty() or b["built"]:
+			if b.is_empty() or game.site_done(b):
 				return false
 			return _start_build(b, true)
 		"attack":
@@ -1160,7 +1162,7 @@ func _do_fetch() -> void:
 	var site: Dictionary = game.buildings.get(task["site"], {})
 	var from_queue: bool = task.get("from_queue", false)
 	_drop_task()
-	if site.is_empty() or site["built"]:
+	if site.is_empty() or game.site_done(site):
 		timer = 0.2
 		return
 	if not _go({"kind": "build", "id": site["id"], "from_queue": from_queue}, game.stand_near(site, tile)):
@@ -1169,7 +1171,7 @@ func _do_fetch() -> void:
 
 func _do_build(dt: float) -> void:
 	var b: Dictionary = game.buildings.get(task["id"], {})
-	if b.is_empty() or b["built"]:
+	if b.is_empty() or game.site_done(b):
 		if task.get("from_queue", false) and not queue.is_empty():
 			queue.pop_front()
 		_drop_task()

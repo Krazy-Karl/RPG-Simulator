@@ -68,9 +68,9 @@ const DIG_TIME := 3.2  # secondes pour creuser une case de roche (+3 pierre)
 # w, h : emprise au sol (cases). work : secondes de travail à x1.
 
 const BUILDINGS := {
-	"stock": {"name": "Entrepôt", "desc": "+150 places de stockage", "w": 1, "h": 1, "cost": {"wood": 12}, "work": 5.0, "tex": "b-stock", "storage": 150},
+	"stock": {"name": "Entrepôt", "desc": "+150 places de stockage", "w": 1, "h": 1, "cost": {"wood": 12}, "work": 5.0, "tex": "b-stock", "storage": 150, "max_floors": 2},
 	"campfire": {"name": "Feu de camp", "desc": "Éclaire la nuit, tient les loups à distance", "w": 1, "h": 1, "cost": {"wood": 6, "stone": 4}, "work": 3.0, "tex": "b-campfire", "light": 5},
-	"hut": {"name": "Cabane", "desc": "Une maison avec un lit", "w": 2, "h": 2, "cost": {"wood": 24, "stone": 8}, "work": 9.0, "tex": "b-hut", "houses": 1, "beds": 1},
+	"hut": {"name": "Cabane", "desc": "Une maison avec un lit", "w": 2, "h": 2, "cost": {"wood": 24, "stone": 8}, "work": 9.0, "tex": "b-hut", "houses": 1, "beds": 1, "max_floors": 3},
 	"field": {"name": "Champ", "desc": "Produit 1 nourriture par heure (sauf en hiver)", "w": 1, "h": 1, "cost": {"wood": 8}, "work": 3.0, "tex": "b-field", "walkable": true},
 	"woodpile": {"name": "Bûcher", "desc": "+250 places, bois et planches seulement", "w": 1, "h": 1, "cost": {"wood": 10}, "work": 4.0, "tex": "b-woodpile", "storage": 250, "kind": "wood"},
 	"stoneyard": {"name": "Dépôt de pierre", "desc": "+250 places, pierre et pierre taillée seulement", "w": 1, "h": 1, "cost": {"wood": 8, "stone": 6}, "work": 4.0, "tex": "b-stoneyard", "storage": 250, "kind": "stone"},
@@ -118,10 +118,16 @@ const OCCUPATIONS := {
 	"build": {"name": "Bâtisseur", "desc": "Termine les chantiers en attente"},
 	"guard": {"name": "Garde", "desc": "Chasse les loups et ennemis près du camp (il lui faut une arme)"},
 	"hunt": {"name": "Chasseur", "desc": "Chasse le gibier : viande, et peaux pour qui sait dépecer"},
+	"smith": {"name": "Forgeron", "desc": "Forge les commandes à la Forge (outils, armes et armures en fer) ; sinon répare l'équipement usé"},
+	"cook": {"name": "Cuisinier", "desc": "Cuisine des repas à la Cuisine (2 nourritures → 1 repas, bien plus nourrissant)"},
 	"explore": {"name": "Éclaireur", "desc": "Explore les terres inconnues le jour (voit un peu plus loin)"},
 	"wait": {"name": "Attente", "desc": "Ne fait rien sans ordre"},
+	# Étape 5a (métiers : progress.gd)
+	"farm": {"name": "Fermier", "desc": "Entretient les champs : chaque champ soigné donne plus de nourriture"},
+	"research": {"name": "Érudit", "desc": "Étudie à la bibliothèque ou à l'hôtel de ville : accélère la recherche en cours"},
+	"grow": {"name": "Druide", "desc": "Plante des arbres autour du camp le jour"},
 }
-const OCCUPATION_ORDER := ["free", "wood", "stone", "food", "build", "guard", "hunt", "explore", "wait"]
+const OCCUPATION_ORDER := ["free", "wood", "stone", "food", "build", "guard", "hunt", "farm", "smith", "cook", "research", "grow", "explore", "wait"]
 
 const SKILL_LIST := ["wood", "stone", "food", "build", "combat"]
 const SKILLS := {
@@ -175,17 +181,39 @@ const SEASONS := ["Printemps", "Été", "Automne", "Hiver"]
 # ---------------------------------------------------------------- Équipement
 
 const UNARMED := {"name": "Mains nues", "dmg": 3.0, "cd": 0.9, "range": 1}
+## forge : fabriqué à la forge par un forgeron (work = secondes de travail) · where : atelier requis (arcane, chapel)
+## only : classes qui peuvent la porter · magic : projectiles de lumière (×1,5 contre les créatures de la nuit) · power : renforce la capacité de classe
 const WEAPONS := {
 	"club": {"name": "Gourdin", "dmg": 7.0, "cd": 1.0, "range": 1, "cost": {"wood": 6}},
 	"spear": {"name": "Lance", "dmg": 10.0, "cd": 1.0, "range": 1, "cost": {"wood": 5, "stone": 3}},
 	"shortbow": {"name": "Arc court", "dmg": 8.0, "cd": 1.1, "range": 4, "cost": {"wood": 8, "hide": 1}},
+	"blade": {"name": "Épée de fer", "dmg": 15.0, "cd": 0.9, "range": 1, "cost": {"iron": 4, "wood": 2}, "forge": true, "work": 6.0},
+	"waraxe": {"name": "Hache de guerre", "dmg": 21.0, "cd": 1.3, "range": 1, "cost": {"iron": 5, "wood": 3}, "forge": true, "work": 7.0},
+	"greatsword": {"name": "Espadon", "dmg": 28.0, "cd": 1.4, "range": 1, "cost": {"iron": 8, "gold": 1, "wood": 2}, "forge": true, "work": 9.0, "only": ["warrior"]},
+	"warbow": {"name": "Arc de guerre", "dmg": 13.0, "cd": 1.1, "range": 5, "cost": {"wood": 10, "resin": 2, "hide": 1}, "only": ["ranger"]},
+	"magestaff": {"name": "Bâton de mage", "dmg": 9.0, "cd": 1.0, "range": 4, "cost": {"wood": 5, "mana": 1}, "magic": true, "power": 0.25, "only": ["mage"], "where": "arcane"},
+	"grimoire": {"name": "Grimoire des flammes", "dmg": 13.0, "cd": 1.1, "range": 5, "cost": {"mana": 3, "gem": 1, "hide": 2}, "magic": true, "power": 0.6, "only": ["mage"], "where": "arcane"},
+	"mace": {"name": "Masse bénie", "dmg": 12.0, "cd": 1.0, "range": 1, "cost": {"iron": 3, "wood": 2}, "forge": true, "work": 6.0, "power": 0.25, "only": ["cleric"]},
+	"sceptre": {"name": "Sceptre sacré", "dmg": 9.0, "cd": 1.0, "range": 3, "cost": {"gold": 1, "mana": 1, "wood": 2}, "magic": true, "power": 0.6, "only": ["cleric"], "where": "chapel"},
 }
 const ARMORS := {
 	"hidearmor": {"name": "Armure de peau", "armor": 0.2, "cost": {"hide": 3}},
+	"mail": {"name": "Cotte de mailles", "armor": 0.4, "cost": {"iron": 6}, "forge": true, "work": 8.0},
+	"plate": {"name": "Armure de plates", "armor": 0.55, "cost": {"iron": 10, "gold": 1}, "forge": true, "work": 10.0},
 }
+## Sacs : niveau 1 = plus de place ; niveau 2 = sacs spéciaux.
 const BAGS := {
-	"hidebag": {"name": "Sac en peau", "slots": 2, "cost": {"hide": 3}},
-	"leatherbag": {"name": "Sac de cuir renforcé", "slots": 4, "cost": {"hide": 5, "resin": 1}},
+	"hidebag": {"name": "Sac en peau", "slots": 2, "desc": "+2 places", "cost": {"hide": 3}, "tier": 1},
+	"leatherbag": {"name": "Sac de cuir renforcé", "slots": 4, "desc": "+4 places", "cost": {"hide": 5, "resin": 1}, "tier": 1},
+	"provisions": {"name": "Besace de provisions", "slots": 2, "desc": "+2 places, faim −30 %", "cost": {"hide": 3, "herb": 2}, "tier": 2},
+	"minerbag": {"name": "Besace de mineur", "slots": 2, "desc": "+2 places, piles de pierre et minerais ×2", "cost": {"hide": 4, "iron": 2}, "tier": 2},
+	"voidbag": {"name": "Sac sans fond", "slots": 6, "desc": "+6 places (enchanté : mage et Tour arcanique)", "cost": {"hide": 4, "mana": 2, "gem": 1}, "tier": 2},
+}
+## Bijoux (un par personne) : bonus au format des mods (fractions).
+const TRINKETS := {
+	"fangamulet": {"name": "Amulette de crocs", "desc": "+15 % de dégâts", "mods": {"dmg": 0.15}, "cost": {"fang": 3, "resin": 1}},
+	"gemring": {"name": "Anneau de gemme", "desc": "+20 % de PV max", "mods": {"hp": 0.2}, "cost": {"gem": 1, "gold": 1}},
+	"manacharm": {"name": "Charme de mana", "desc": "Fatigue −25 %", "mods": {"energy": 0.25}, "cost": {"mana": 1, "herb": 1}},
 }
 
 
@@ -194,16 +222,18 @@ static func gear_info(id: String) -> Dictionary:
 		return WEAPONS[id]
 	if ARMORS.has(id):
 		return ARMORS[id]
+	if TRINKETS.has(id):
+		return TRINKETS[id]
 	return BAGS.get(id, {})
 
 
 static func gear_part(id: String) -> String:
-	return "weapon" if WEAPONS.has(id) else "armor" if ARMORS.has(id) else "bag"
+	return "weapon" if WEAPONS.has(id) else "armor" if ARMORS.has(id) else "trinket" if TRINKETS.has(id) else "bag"
 
 
-## Savoir-faire : dépecer les bêtes donne des peaux.
+## Savoir-faire : dépecer les bêtes donne des peaux (règle de l'étape 5a : Progress.knows(v, "skinning")).
 static func can_skin(v) -> bool:
-	return v != null and v.level("combat") >= 3
+	return v != null and v.game != null and v.game.progress.knows(v, "skinning")
 
 
 # ---------------------------------------------------------------- Société
@@ -278,7 +308,9 @@ static func relation_color(r: float) -> Color:
 
 const VALUE := {"wood": 2, "stone": 2, "food": 3, "meal": 6, "plank": 8, "block": 8, "hide": 6, "iron": 10, "gold": 25,
 	"fang": 8, "resin": 6, "herb": 5, "potion": 20, "gem": 30, "mana": 35}
-const GEAR_VALUE := {"club": 15, "spear": 25, "shortbow": 30, "hidearmor": 30, "hidebag": 25, "leatherbag": 40}
+const GEAR_VALUE := {"club": 15, "spear": 25, "shortbow": 30, "hidearmor": 30, "hidebag": 25, "leatherbag": 40,
+	"blade": 60, "waraxe": 75, "greatsword": 120, "warbow": 70, "magestaff": 70, "grimoire": 140, "mace": 55, "sceptre": 90,
+	"mail": 80, "plate": 140, "provisions": 45, "minerbag": 55, "voidbag": 120, "fangamulet": 45, "gemring": 70, "manacharm": 60}
 
 
 ## Le hameau vend plus cher qu'il n'achète ; un allié fait de meilleurs prix.
