@@ -47,6 +47,19 @@ var loot := 0  # pièces portées (pillards)
 var visit_until := 0.0
 var home_before := Vector2i(-1, -1)
 var dead := false
+# Étape 5 : spécialités (module Progress) et équipement fin (module Craft)
+var job := ""  # métier principal (lumberjack, miner, gatherer, builder, farmer, hunter, cook, smith, scholar, druid)
+var job2 := ""  # second métier (civils à deux métiers)
+var cls := "commoner"  # classe : warrior, ranger, mage, cleric ou commoner (sans classe)
+var main_kind := "job"  # spécialité principale : "job" ou "class"
+var job_xp := 0.0
+var job2_xp := 0.0
+var class_perks: Array = []  # talents de classe achetés (ids)
+var job_perks: Array = []  # talents de métier achetés (ids)
+var trinket := ""  # bijou porté
+var enchant := ""  # enchantement de l'arme : flame, light
+var ward := false  # garde runique sur l'armure
+var extra := {}  # données libres des modules (sauvegardées)
 
 # État courant (non sauvegardé)
 var task := {}
@@ -136,7 +149,9 @@ func to_data() -> Dictionary:
 		"x": tile.x, "y": tile.y, "z": z, "sleeping": sleeping, "weapon": weapon, "armor": armor, "bag": bag_gear,
 		"ww": weapon_wear, "aw": armor_wear, "lock": gear_lock, "down": down, "down_left": down_left,
 		"people": people, "traits": traits, "recruited": recruited, "trust": trust, "hamlet": hamlet_id, "raider": raider, "aggro": aggro,
-		"arrived": arrived_day, "home": [home.x, home.y], "chat": last_chat_day, "gifts": gifts, "loot": loot, "visit": visit_until, "home_before": [home_before.x, home_before.y]}
+		"arrived": arrived_day, "home": [home.x, home.y], "chat": last_chat_day, "gifts": gifts, "loot": loot, "visit": visit_until, "home_before": [home_before.x, home_before.y],
+		"job": job, "job2": job2, "cls": cls, "main_kind": main_kind, "job_xp": job_xp, "job2_xp": job2_xp,
+		"class_perks": class_perks, "job_perks": job_perks, "trinket": trinket, "enchant": enchant, "ward": ward, "extra": extra}
 
 
 func from_data(d: Dictionary) -> void:
@@ -179,6 +194,18 @@ func from_data(d: Dictionary) -> void:
 	visit_until = float(d.get("visit", 0.0))
 	var hb: Array = d.get("home_before", [-1, -1])
 	home_before = Vector2i(int(hb[0]), int(hb[1]))
+	job = d.get("job", "")
+	job2 = d.get("job2", "")
+	cls = d.get("cls", "commoner")
+	main_kind = d.get("main_kind", "job")
+	job_xp = float(d.get("job_xp", 0.0))
+	job2_xp = float(d.get("job2_xp", 0.0))
+	class_perks = d.get("class_perks", [])
+	job_perks = d.get("job_perks", [])
+	trinket = d.get("trinket", "")
+	enchant = d.get("enchant", "")
+	ward = d.get("ward", false)
+	extra = d.get("extra", {})
 	_resize_bag()
 
 
@@ -198,8 +225,28 @@ func gain_xp(skill: String, amount: float, rank := 1) -> void:
 
 ## Vitesse de travail (compétence, fatigue et faim).
 func work_speed(skill: String) -> float:
-	var s := 1.0 + Data.BONUS_PER_LEVEL * level(skill) + float(Data.PEOPLES[people].get(skill, 0.0))
+	var m := mods()
+	var s := 1.0 + Data.BONUS_PER_LEVEL * level(skill) + float(Data.PEOPLES[people].get(skill, 0.0)) + float(m.get(skill, 0.0))
+	if skill != "build" and skill != "combat":
+		s += float(m.get("harvest", 0.0))
 	return s * mul("work") * (0.7 if weak() else 1.0)
+
+
+## Bonus cumulés des modules de l'étape 5 (talents, synergies, bijou…), recalculés au plus une fois par seconde.
+var _mods_cache := {}
+var _mods_at := -1.0
+func mods() -> Dictionary:
+	if game == null:
+		return {}
+	var now: float = Time.get_ticks_msec() / 1000.0
+	if now - _mods_at > 1.0 or _mods_at < 0.0:
+		_mods_at = now
+		_mods_cache = game.mods_of(self)
+	return _mods_cache
+
+
+func mod(k: String) -> float:
+	return float(mods().get(k, 0.0))
 
 
 ## Effet combiné des traits (1 = normal).
@@ -211,15 +258,15 @@ func mul(k: String) -> float:
 
 
 func max_health() -> float:
-	return 100.0 * (1.0 + float(Data.PEOPLES[people].get("hp", 0.0)))
+	return 100.0 * (1.0 + float(Data.PEOPLES[people].get("hp", 0.0)) + mod("hp"))
 
 
 func move_speed() -> float:
-	return SPEED * mul("move") * float(Data.PEOPLES[people].get("move", 1.0)) * (0.7 if weak() else 1.0)
+	return SPEED * mul("move") * float(Data.PEOPLES[people].get("move", 1.0)) * (1.0 + mod("move")) * (0.7 if weak() else 1.0)
 
 
 func damage_mult() -> float:
-	return mul("damage") * (1.0 + float(Data.PEOPLES[people].get("dmg", 0.0)))
+	return mul("damage") * (1.0 + float(Data.PEOPLES[people].get("dmg", 0.0)) + mod("dmg"))
 
 
 func traits_text() -> String:
@@ -244,9 +291,10 @@ func sheltered() -> bool:
 
 func weapon_stats() -> Dictionary:
 	var w: Dictionary = Data.WEAPONS[weapon] if weapon != "" else Data.UNARMED
-	if int(w["range"]) > 1 and Data.PEOPLES[people].has("range"):
-		w = w.duplicate()
-		w["range"] = int(w["range"]) + int(Data.PEOPLES[people]["range"])
+	w = w.duplicate()
+	if int(w["range"]) > 1:
+		w["range"] = int(w["range"]) + int(Data.PEOPLES[people].get("range", 0)) + int(mod("range"))
+	w["cd"] = float(w["cd"]) / (1.0 + mod("atk_speed"))
 	return w
 
 
@@ -330,7 +378,7 @@ func _combat(dt: float) -> bool:
 func hurt(n: float, by: String, attacker: Villager = null) -> void:
 	if dead:
 		return
-	var mult := 1.0
+	var mult := 1.0 - mod("armor")
 	if armor != "":
 		mult -= Data.ARMORS[armor]["armor"]
 		armor_wear -= 0.8
@@ -478,12 +526,12 @@ func step(dt: float, game_min: float) -> void:
 	if not recruited:
 		_npc_step(dt, game_min)
 		return
-	hunger = max(0.0, hunger - game_min * 100.0 / 2160.0 * mul("hunger"))
+	hunger = max(0.0, hunger - game_min * 100.0 / 2160.0 * mul("hunger") * max(0.2, 1.0 - mod("hunger")))
 	if sleeping:
 		var rate := 100.0 / (8.0 * 60.0) if game.bed_of(self) else 100.0 / (12.0 * 60.0)
 		energy = min(100.0, energy + game_min * rate)
 	else:
-		energy = max(0.0, energy - game_min * 100.0 / (18.0 * 60.0) * mul("energy"))
+		energy = max(0.0, energy - game_min * 100.0 / (18.0 * 60.0) * mul("energy") * max(0.2, 1.0 - mod("energy")))
 	if hunger <= 0.0:
 		health -= game_min * 100.0 / (12.0 * 60.0)
 		if down and health <= -50.0:
@@ -492,7 +540,7 @@ func step(dt: float, game_min: float) -> void:
 		if not down and health <= 0.0:
 			_fall("s'effondre, affamé" if gender == "m" else "s'effondre, affamée")
 	elif health < max_health():
-		health = min(max_health(), health + game_min * 100.0 / (24.0 * 60.0))
+		health = min(max_health(), health + game_min * 100.0 / (24.0 * 60.0) * (1.0 + mod("regen")))
 	if grace > 0.0:
 		grace -= game_min
 	flee_cd -= dt
@@ -830,6 +878,9 @@ func _start_order(o: Dictionary) -> bool:
 func _autonomous(night: bool) -> bool:
 	if occupation == "wait":
 		return false
+	for m in game.modules():
+		if m.autonomous(self, night):
+			return true
 	if occupation == "guard" or occupation == "hunt":
 		if weapon == "":
 			thought = "Il lui faut une arme"
@@ -994,6 +1045,12 @@ func _act(dt: float) -> void:
 			_do_fetch()
 		"build":
 			_do_build(dt)
+		_:
+			for m in game.modules():
+				if m.act(self, dt):
+					return
+			_drop_task()
+			timer = 0.5
 
 
 func _do_harvest(dt: float) -> void:
@@ -1014,7 +1071,15 @@ func _do_harvest(dt: float) -> void:
 		return
 	sprite.rotation = 0.0
 	var n: int = info["n"]
+	if randf() < mod("yield"):
+		n += 1
 	var left := inv.add(info["item"], n)
+	for m in game.modules():
+		var more: Dictionary = m.on_harvest(self, obj["type"], z)
+		for it in more:
+			var l2 := inv.add(it, int(more[it]))
+			if l2 < int(more[it]):
+				game.float_text("+%d %s" % [int(more[it]) - l2, Data.item_name(it)], position + Vector2(0, -34), it)
 	game.harvested(self, at, n - left)
 	gain_xp(info["skill"], 10.0)
 	if task.get("from_queue", false) and not queue.is_empty():

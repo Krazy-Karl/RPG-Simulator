@@ -302,6 +302,9 @@ func run() -> void:
 
 	await stage3(hero)
 	await stage4(hero)
+	for st in [preload("res://tests/stage5a.gd"), preload("res://tests/stage5b.gd"), preload("res://tests/stage5c.gd")]:
+		if is_instance_valid(hero) and not hero.dead:
+			await st.run(self, hero)
 	if not is_instance_valid(hero) or hero.dead:
 		check(false, "le chef a survécu à l'étape 4")
 		hero = g.villagers[0] if not g.villagers.is_empty() else g._add_villager({"name": "Aldric", "hero": true}, g.world.nearest_free(g.camp_center()))

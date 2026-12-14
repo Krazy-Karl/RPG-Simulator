@@ -43,6 +43,10 @@ var raid_size := 0
 var last_day := -1
 var visitor_day := -1
 var tower_cd := 0.0
+# Étape 5 : un module par grand chantier (voir progress.gd, craft.gd, night.gd)
+var progress := Progress.new()  # rangs, recherches, métiers, classes, talents
+var crafting := Craft.new()  # forge, outils, équipement, bijoux, potions, cuisine
+var night := Night.new()  # lune, créatures de la nuit, sites, étages et meubles
 
 var ground: TileMapLayer
 var things: Node2D  # objets, bâtiments et personnages de la surface (triés en profondeur)
@@ -79,6 +83,22 @@ var pinch_dist := 0.0
 
 # ================================================================ Création et chargement
 
+func modules() -> Array:
+	for m in [progress, crafting, night]:
+		m.game = self
+	return [progress, crafting, night]
+
+
+## Somme des bonus des modules pour un villageois (voir Progress.mods).
+func mods_of(v: Villager) -> Dictionary:
+	var out := {}
+	for m in modules():
+		var d: Dictionary = m.mods(v)
+		for k in d:
+			out[k] = out.get(k, 0.0) + float(d[k])
+	return out
+
+
 func new_game(opts: Dictionary) -> void:
 	seed_value = int(opts.get("seed", randi() % 1000000))
 	var size: Vector2i = opts.get("size", Vector2i(80, 60))
@@ -106,6 +126,8 @@ func new_game(opts: Dictionary) -> void:
 	cam.position = Villager.px(spawn)
 	log_msg("Votre groupe s'installe ici. Bonne chance, %s !" % hero.vname)
 	select_only(hero)
+	for m in modules():
+		m.new_game(opts)
 	save_game()
 
 
@@ -165,6 +187,8 @@ func load_game() -> bool:
 	for hd in d.get("hamlets", []):
 		hamlets.append(_hamlet_load(hd))
 	coins = int(d.get("coins", 50))
+	for m in modules():
+		m.from_data(d.get(m.get_script().get_global_name().to_lower(), {}))
 	next_stranger_day = int(d.get("next_stranger", 1))
 	next_raid_day = int(d.get("next_raid", 5))
 	raid_hour = int(d.get("raid_hour", 12))
@@ -217,6 +241,7 @@ func save_game() -> void:
 		"graves": graves, "armory": armory, "den_quiet": den_quiet_until,
 		"under_objects": under.objects_data(), "dug": dug, "explored": fog.serialize(), "view": view_z,
 		"npcs": npcs.map(func(n): return n.to_data()), "hamlets": hamlets.map(func(h): return _hamlet_save(h)), "coins": coins,
+		"progress": progress.to_data(), "craft": crafting.to_data(), "night": night.to_data(),
 		"next_stranger": next_stranger_day, "next_raid": next_raid_day, "raid_hour": raid_hour, "raid_size": raid_size, "last_day": last_day, "visitor_day": visitor_day,
 		"dens": dens.map(func(x): return {"id": x["id"], "x": x["x"], "y": x["y"], "level": x["level"]}), "log": log_lines.slice(-80), "cam": [cam.position.x, cam.position.y, cam.zoom.x],
 	}
@@ -590,14 +615,28 @@ func build_work(b: Dictionary, work: float, v: Villager) -> bool:
 	if b["type"] == "stairs":
 		world.set_ramp(Vector2i(b["x"], b["y"]))
 		reliefs[0].queue_redraw()
+	for m in modules():
+		m.on_built(b)
 	ui.refresh_top()
 	return true
+
+
+## Conditions des modules (technologie, rang, atelier…) : "" si on peut poser ce plan.
+func can_build(type: String) -> String:
+	for m in modules():
+		var why: String = m.can_build(type)
+		if why != "":
+			return why
+	return ""
 
 
 func can_place(type: String, at: Vector2i) -> String:
 	var bp: Dictionary = Data.BUILDINGS[type]
 	if view_z != 0:
 		return "On ne construit qu'à la surface."
+	var cond := can_build(type)
+	if cond != "":
+		return cond
 	for dy in bp["h"]:
 		for dx in bp["w"]:
 			var c := at + Vector2i(dx, dy)
@@ -954,6 +993,8 @@ func _process(delta: float) -> void:
 		if is_instance_valid(n) and not n.dead:
 			n.step(dt, game_min)
 	_update_society(dt)
+	for m in modules():
+		m.update(dt, game_min)
 	_update_beasts(dt)
 	fog_left -= delta
 	if fog_left <= 0.0:
@@ -985,6 +1026,8 @@ func _process(delta: float) -> void:
 
 
 func _hourly() -> void:
+	for m in modules():
+		m.hourly()
 	# Baies qui repoussent (pas en hiver)
 	if not clock.winter():
 		for p in world.objects:

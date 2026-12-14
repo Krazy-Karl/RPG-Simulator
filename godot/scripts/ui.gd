@@ -594,6 +594,9 @@ func open_village() -> void:
 			cap_txt += " · %s %d/%d" % [k[1], min(used[k[0]], caps[k[0]]), caps[k[0]]]
 	_row([_col("Jour %d · %d/%d villageois · %d pièces" % [game.clock.day() + 1, game.villagers.size(), game.team_cap(), game.coins], cap_txt)], _button("Équipement", open_gear, 140))
 	var known: Array = game.hamlets.filter(func(h): return game.fog.is_explored(Vector2i(h["x"], h["y"])))
+	UiProgress.village_rows(self)
+	UiCraft.village_rows(self)
+	UiNight.village_rows(self)
 	_row([_col("Voisins", "%d hameau%s ou ville%s découvert%s. Relations, commerce." % [known.size(), "x" if known.size() > 1 else "", "s" if known.size() > 1 else "", "s" if known.size() > 1 else ""])], _button("Factions", open_factions, 140))
 	var grid := GridContainer.new()
 	grid.columns = 4
@@ -637,6 +640,9 @@ func open_sheet(v: Villager) -> void:
 		game.select_only(v)
 		game.focus_on(v), 80))
 	modal_body.add_child(UiKit.label("%s%s" % [Data.PEOPLES[v.people]["name"], ("  ·  " + v.traits_text()) if not v.traits.is_empty() else ""], 14, MUTED))
+	UiProgress.sheet_rows(self, v)
+	UiCraft.sheet_rows(self, v)
+	UiNight.sheet_rows(self, v)
 	modal_body.add_child(UiKit.label("Occupation (ce qu'il fait sans ordre)", 15, GOLD))
 	var occ := HFlowContainer.new()
 	occ.add_theme_constant_override("h_separation", 6)
