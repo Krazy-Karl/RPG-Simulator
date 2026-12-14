@@ -261,7 +261,18 @@ static func run(t, hero: Villager) -> void:
 	b.cls = "commoner"
 	_place(g, a, g.world.nearest_free(g.camp_center() + Vector2i(0, 2)))  # sa lueur fausserait le test
 	_place(g, b, g.world.nearest_free(far + Vector2i(3, 0)))
-	_place(g, hero, g.world.nearest_free(far + Vector2i(5, 0)))
+	# Le chef un peu plus loin que l'autre (2 cases de plus) : le guerrier doit quand même être visé
+	var db: int = absi(b.tile.x - far.x) + absi(b.tile.y - far.y)
+	var hero_at := Vector2i(-1, -1)
+	for dy in range(-8, 9):
+		for dx in range(-8, 9):
+			var q: Vector2i = far + Vector2i(dx, dy)
+			if hero_at.x < 0 and absi(dx) + absi(dy) == db + 2 and g.world.walkable(q) and q != b.tile and not g.lit(q):
+				hero_at = q
+	_place(g, hero, hero_at if hero_at.x >= 0 else g.world.nearest_free(far + Vector2i(5, 0)))
+	for x in g.villagers:
+		if x != hero and x != b and absi(x.tile.x - far.x) + absi(x.tile.y - far.y) < 12:
+			_place(g, x, g.world.nearest_free(g.camp_center() + Vector2i(0, 2)))
 	var w2: Beast = g._add_beast("wolf", far)
 	w2.guard_den = 999
 	var tg: Villager = w2._target()
