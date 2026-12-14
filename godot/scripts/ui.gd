@@ -771,7 +771,7 @@ func show_game_over() -> void:
 func open_npc(n: Villager) -> void:
 	_open("npc", n.vname)
 	var h: Dictionary = game.hamlet_by_id(n.hamlet_id)
-	var origin := "Pillard" if n.raider else ("Habitant de %s" % h["name"]) if not h.is_empty() else "Voyageur, arrivé il y a %d jour%s" % [game.clock.day() - n.arrived_day, "s" if game.clock.day() - n.arrived_day > 1 else ""]
+	var origin := "Pillard" if n.raider else ("Habitant de %s" % h["name"]) if not h.is_empty() else (("Voyageur, arrivé aujourd'hui") if game.clock.day() == n.arrived_day else "Voyageur, arrivé il y a %d jour%s" % [game.clock.day() - n.arrived_day, "s" if game.clock.day() - n.arrived_day > 1 else ""])
 	var hostile: bool = game.is_hostile(n)
 	_row([UiKit.icon(n.skin, 48), _col(origin, "%s  ·  %s\n%s" % [Data.PEOPLES[n.people]["name"], n.traits_text() if not n.traits.is_empty() else "", "HOSTILE" if hostile else n.thought])])
 	if n.raider:
