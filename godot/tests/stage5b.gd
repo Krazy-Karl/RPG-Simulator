@@ -180,8 +180,12 @@ static func run(t, _hero: Villager) -> void:
 	g.stock["mana"] = 10
 	g.stock["resin"] = 2
 	g.stock["wood"] = 20
-	t.check(g.craft("magestaff") and mage.weapon == "magestaff", "bâton de mage fabriqué (Tour arcanique) et donné au mage")
-	t.check(absf(c.night_bonus(mage) - 1.5) < 0.01, "arme magique : ×1,5 contre les créatures de la nuit")
+	var made: bool = g.craft("magestaff")
+	# Il peut y avoir plusieurs mages au village : le bâton va à l'un d'eux.
+	var holders: Array = g.villagers.filter(func(x): return x.weapon == "magestaff")
+	t.check(made and holders.size() >= 1 and holders.all(func(x): return x.cls == "mage"), "bâton de mage fabriqué (Tour arcanique) et donné à un mage")
+	var staff_mage: Villager = holders[0] if holders.size() >= 1 else mage
+	t.check(absf(c.night_bonus(staff_mage) - 1.5) < 0.01, "arme magique : ×1,5 contre les créatures de la nuit")
 	var msg := c.request_enchant(warrior, "light")
 	t.check(c.pending_enchant(warrior) == "light", "enchantement lumière demandé : %s" % msg)
 	c.request_enchant(warrior, "ward")
