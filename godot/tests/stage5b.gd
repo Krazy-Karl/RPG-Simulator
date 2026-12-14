@@ -6,18 +6,27 @@ extends RefCounted
 static func _spot(g, type: String) -> Vector2i:
 	var bp: Dictionary = Data.BUILDINGS[type]
 	var c0: Vector2i = g.camp_center()
-	for r in range(3, 30):
-		for dy in range(-r, r + 1):
-			for dx in range(-r, r + 1):
-				if maxi(absi(dx), absi(dy)) != r:
-					continue
-				var at := c0 + Vector2i(dx, dy)
-				if _free(g, at, bp["w"], bp["h"]) and not g.world.path_next_to(c0, at).is_empty():
-					return at
+	# 1er passage : terrain déjà libre ; 2e passage : on dégage arbres et rochers et on éclaire le brouillard.
+	for lenient in [false, true]:
+		for r in range(3, 30):
+			for dy in range(-r, r + 1):
+				for dx in range(-r, r + 1):
+					if maxi(absi(dx), absi(dy)) != r:
+						continue
+					var at := c0 + Vector2i(dx, dy)
+					if _free(g, at, bp["w"], bp["h"], lenient) and not g.world.path_next_to(c0, at).is_empty():
+						if lenient:
+							for yy in bp["h"]:
+								for xx in bp["w"]:
+									var q := at + Vector2i(xx, yy)
+									g.fog.reveal(q, 0)
+									if g.world.objects.has(q):
+										g.remove_object(q, 0)
+						return at
 	return Vector2i(-1, -1)
 
 
-static func _free(g, at: Vector2i, w: int, h: int) -> bool:
+static func _free(g, at: Vector2i, w: int, h: int, lenient := false) -> bool:
 	var w0: World = g.world
 	var h0 := w0.height_at(at)
 	for dy in range(-1, h + 1):
@@ -28,7 +37,7 @@ static func _free(g, at: Vector2i, w: int, h: int) -> bool:
 				return false
 			if not inner:
 				continue  # autour : un arbre peut rester, pas un bâtiment
-			if not g.fog.is_explored(c) or w0.objects.has(c):
+			if not lenient and (not g.fog.is_explored(c) or w0.objects.has(c)):
 				return false
 			if w0.height_at(c) != h0:
 				return false
