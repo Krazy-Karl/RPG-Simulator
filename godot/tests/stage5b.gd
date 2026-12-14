@@ -125,7 +125,8 @@ static func run(t, _hero: Villager) -> void:
 	t.check(ok and c.queue.is_empty(), "le forgeron fabrique la pince de forge (has_tool vrai, file vide)")
 	t.check(seen.get("at_forge", false), "il travaille à côté de la forge")
 	t.check(g.stock["iron"] <= 57, "la pince a coûté du fer (%d restant)" % g.stock["iron"])
-	t.check(c.mods(smith).get("smith", 0.0) >= 0.1, "l'outil de son métier donne +10 %% au forgeron (%.2f)" % c.mods(smith).get("smith", 0.0))
+	smith._mods_at = -1.0
+	t.check(g.mods_of(smith).get("smith", 0.0) >= 0.1, "l'outil de son métier donne +10 %% au forgeron (%.2f)" % g.mods_of(smith).get("smith", 0.0))
 
 	_day(g)
 	# --- Arme en fer : technologie Forge, puis forgée et donnée par affinité
@@ -189,9 +190,13 @@ static func run(t, _hero: Villager) -> void:
 	hurt.health = hurt.max_health() * 0.2
 	ok = await t.wait_until(func(): return hurt.health >= hurt.max_health() * 0.6, 5.0)
 	t.check(ok and g.stock["potion"] == 1, "un blessé boit une potion de soin (santé %d, %d potion restante)" % [hurt.health, g.stock["potion"]])
+	for x in g.villagers:
+		x.health = x.max_health()
 	g.stock["herb"] = 4
 	var gath := _worker(g, "Églantine", "food", "gatherer")
 	ok = await t.wait_until(func(): return g.stock["potion"] >= 2, 40.0)
+	if not ok:
+		print("debug herboristerie : herbes %d, potions %d, pensée « %s », tâche %s" % [g.stock["herb"], g.stock["potion"], gath.thought, gath.task])
 	t.check(ok and g.stock["herb"] <= 2, "à l'herboristerie, 2 herbes donnent une potion (%d potions)" % g.stock["potion"])
 	gath.occupation = "wait"
 
