@@ -1,0 +1,87 @@
+name: APK Godot
+# Prototype Godot : teste le jeu puis fabrique l'APK, publié dans la release « godot-latest ».
+on:
+  push:
+    branches: [main]
+    paths: ["godot/**", ".github/workflows/godot-android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: godot-android
+  cancel-in-progress: true
+
+env:
+  GODOT: Godot_v4.3-stable_linux.x86_64
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Godot en cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-cache
+          key: godot-4.3-stable-v1
+      - name: Télécharger Godot et ses modèles d'export
+        run: |
+          mkdir -p ~/godot-cache && cd ~/godot-cache
+          base=https://github.com/godotengine/godot/releases/download/4.3-stable
+          [ -f "$GODOT" ] || { curl -sSLo g.zip "$base/$GODOT.zip" && unzip -q g.zip && rm g.zip; }
+          [ -f templates.tpz ] || curl -sSLo templates.tpz "$base/Godot_v4.3-stable_export_templates.tpz"
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable /tmp/tpl
+          unzip -q -o templates.tpz 'templates/android_*' 'templates/version.txt' -d /tmp/tpl
+          cp /tmp/tpl/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          ls ~/.local/share/godot/export_templates/4.3.stable/
+      - name: Clé de signature et réglages Android
+        run: |
+          keytool -genkeypair -keystore ~/debug.keystore -storepass android -alias androiddebugkey \
+            -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p ~/.config/godot
+          for f in editor_settings-4.3.tres editor_settings-4.tres; do
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' \
+              "$ANDROID_SDK_ROOT" "$JAVA_HOME" "$HOME/debug.keystore" > ~/.config/godot/$f
+          done
+      - name: Importer les ressources
+        working-directory: godot
+        run: timeout 300 ~/godot-cache/$GODOT --headless --import || true
+      - name: Tests automatiques (écran virtuel)
+        working-directory: godot
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri > /dev/null
+          timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" ~/godot-cache/$GODOT --path . \
+            --rendering-driver opengl3 --resolution 1920x1080 -- --autotest | grep -E "OK|FAIL|RESULTAT"
+      - name: Exporter l'APK
+        working-directory: godot
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /home/runner/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p ../build
+          ~/godot-cache/$GODOT --headless --export-debug "Android" ../build/RPG-Simulator-Godot.apk
+          ls -la ../build
+          test -s ../build/RPG-Simulator-Godot.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RPG-Simulator-Godot-apk
+          path: build/RPG-Simulator-Godot.apk
+      - name: Publier dans la release godot-latest
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: godot-latest
+          name: Prototype Godot (dernière version)
+          body: |
+            Prototype Godot du jeu (commit ${{ github.sha }}). S'installe à côté de l'appli actuelle, pour comparer.
+            Sur ton téléphone : télécharge RPG-Simulator-Godot.apk, ouvre-le, et autorise l'installation si Android le demande.
+          files: build/RPG-Simulator-Godot.apk
+          prerelease: true
+          make_latest: false

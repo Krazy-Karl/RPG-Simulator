@@ -4,6 +4,7 @@ name: Déployer sur GitHub Pages
 on:
   push:
     branches: [main]
+    paths-ignore: ["godot/**", ".github/workflows/godot-android.yml"]
   workflow_dispatch:
 
 permissions:
