@@ -353,12 +353,17 @@ static func run(t, hero: Villager) -> void:
 		a.occupation = "farm"
 		a.clear_orders()
 		a.timer = 0.0
+		a.hunger = 100.0
+		a.energy = 100.0
+		a.health = a.max_health()
 		for k in g.stock:
 			g.stock[k] = min(g.stock[k], 40)  # de la place au grenier
 		var food0: int = g.stock.get("food", 0)
 		g.speed = 3.0
 		await t.wait_until(func(): return fb.has("tended_at"), 25.0)
 		g.speed = 0.0
+		if not fb.has("tended_at"):
+			print("debug fermier : champ %s, pensée « %s », tâche %s, case %s" % [fs, a.thought, a.task, a.tile])
 		t.check(fb.has("tended_at") and g.stock.get("food", 0) > food0 and a.job_xp > 0.0, "le fermier entretient un champ (+nourriture, XP de fermier)")
 		a.occupation = "free"
 

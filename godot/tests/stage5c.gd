@@ -314,6 +314,7 @@ static func _floors(t, g, hero: Villager) -> void:
 	# Amélioration sur place : cabane → maison en pierre (étages et meubles gardés)
 	var up := NightData.upgrade_info(h)
 	t.check(up.get("target", "") == "stonehouse" and up["credit"].get("wood", 0) == 20 and up["cost"].get("stone", 0) == 22, "amélioration de la cabane : le bois et la pierre déjà là comptent (reste %s)" % Data.bag_text(up.get("cost", {})))
+	g.stock["stone"] = maxi(g.stock.get("stone", 0), 40)
 	var wood2: int = g.stock["wood"]
 	msg = night.upgrade(h, true)
 	t.check(h["type"] == "stonehouse" and not h["built"] and g.sites().has(h) and g.stock["wood"] == wood2 + 4, "amélioration lancée sur place : %s" % msg)
