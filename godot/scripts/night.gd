@@ -270,13 +270,16 @@ func place_sites() -> void:
 	if w.W * w.H > 6000:
 		plan.append_array(NightData.SITE_PLAN_BIG)
 	var home: Vector2i = w.nearest_free(game.spawn)
+	# Tirage à part (graine de la partie) : ne décale pas le hasard du reste du jeu.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = game.seed_value * 31 + 7
 	for kind in plan:
 		var placed := false
 		for strict in [true, false]:
 			for tries in 300:
-				var p := Vector2i(randi_range(2, w.W - 3), randi_range(2, w.H - 3))
-				if w.at(p.x, p.y) != World.T.GRASS or not w.walkable(p) or w.objects.has(p) or w.buildings.has(p) or w.is_ramp(p) or w.is_cave(p):
-					continue
+				var p := Vector2i(rng.randi_range(2, w.W - 3), rng.randi_range(2, w.H - 3))
+				if not _open_ground(w, p):
+					continue  # en terrain dégagé : un lieu ancien ne bouche jamais un passage
 				if absi(p.x - game.spawn.x) + absi(p.y - game.spawn.y) < 15:
 					continue
 				var gap := 10 if strict else 7
@@ -291,6 +294,17 @@ func place_sites() -> void:
 				break
 			if placed:
 				break
+
+
+## La case et ses 8 voisines : herbe libre, plate, sans rien dessus.
+func _open_ground(w: World, p: Vector2i) -> bool:
+	var h0 := w.height_at(p)
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var c := p + Vector2i(dx, dy)
+			if not w.inside(c) or w.at(c.x, c.y) != World.T.GRASS or not w.walkable(c) or w.objects.has(c) or w.buildings.has(c) or w.is_ramp(c) or w.is_cave(c) or w.height_at(c) != h0:
+				return false
+	return true
 
 
 func add_site(kind: String, p: Vector2i) -> Dictionary:

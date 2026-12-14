@@ -24,7 +24,7 @@ static func _free(g, at: Vector2i, w: int, h: int) -> bool:
 		for dx in range(-1, w + 1):
 			var c := at + Vector2i(dx, dy)
 			var inner := dx >= 0 and dy >= 0 and dx < w and dy < h
-			if not w0.inside(c) or w0.buildings.has(c) or w0.is_cave(c) or w0.is_ramp(c):
+			if not w0.inside(c) or w0.buildings.has(c) or w0.is_cave(c) or w0.is_ramp(c) or not g.night.site_at(c).is_empty():
 				return false
 			if not inner:
 				continue  # autour : un arbre peut rester, pas un bâtiment
