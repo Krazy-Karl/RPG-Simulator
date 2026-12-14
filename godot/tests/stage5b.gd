@@ -200,6 +200,8 @@ static func run(t, _hero: Villager) -> void:
 
 	_day(g)
 	# --- Potion bue quand on est blessé, et préparée à l'herboristerie
+	for x in g.villagers:
+		x.health = x.max_health()  # seul le blessé du test boit
 	g.stock["potion"] = 2
 	var hurt: Villager = smith
 	hurt.health = hurt.max_health() * 0.2

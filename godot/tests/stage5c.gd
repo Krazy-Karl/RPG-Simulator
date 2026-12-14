@@ -99,7 +99,7 @@ static func _moon(t, g, hero: Villager) -> void:
 	await t.look(hero.position)
 	await t.shot("5c_pleine_lune")
 	g.speed = 3.0
-	await t.wait_until(func(): return ww.dead or not is_instance_valid(ww), 40.0)
+	await t.wait_until(func(): return not is_instance_valid(ww) or ww.dead, 40.0)
 	t.check(not is_instance_valid(ww) or ww.dead, "le loup-garou attaque et le chef armé le terrasse")
 	t.check(t.total("fang") > fang0 and t.total("gold") > gold0, "butin du loup-garou : crocs et or (%d crocs, %d or)" % [t.total("fang") - fang0, t.total("gold") - gold0])
 	g.speed = 0.0
