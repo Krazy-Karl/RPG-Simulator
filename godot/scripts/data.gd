@@ -81,9 +81,32 @@ const BUILDINGS := {
 	"gate": {"name": "Porte", "desc": "Tes villageois passent, les ennemis non (100 PV)", "w": 1, "h": 1, "cost": {"wood": 8, "stone": 2}, "work": 2.5, "tex": "b-gate", "walkable": true, "gate": true, "hp": 100},
 	"stonewall": {"name": "Mur de pierre", "desc": "Rempart solide (160 PV). Demande de la pierre taillée (au marché)", "w": 1, "h": 1, "cost": {"block": 2}, "work": 2.5, "tex": "b-stonewall", "hp": 160},
 	"tower": {"name": "Tour de guet", "desc": "Tire sur les loups et pillards à 5 cases, voit loin, éclaire un peu", "w": 1, "h": 1, "cost": {"wood": 20, "stone": 15}, "work": 9.0, "tex": "b-tower", "light": 2.5, "tower": true},
+	# Étape 5 (données communes ; règles dans progress.gd et night.gd).
+	# tech : technologie requise · tier : rang du village requis (1 Village, 2 Bourg) · workshop_of : "job:<id>" ou "class:<id>"
+	# max_floors : étages possibles · houses : compte pour N maisons
+	"hall": {"name": "Hôtel de ville", "desc": "Fait du camp un village : recherches, conseil, équipe plus grande", "w": 3, "h": 2, "cost": {"wood": 40, "stone": 20}, "work": 15.0, "tex": "b-hall", "storage": 50, "max_floors": 2},
+	"bigstock": {"name": "Grand entrepôt", "desc": "+400 places de stockage", "w": 1, "h": 1, "cost": {"wood": 30, "stone": 10}, "work": 8.0, "tex": "b-bigstock", "storage": 400, "tech": "granary", "max_floors": 2},
+	"stonehouse": {"name": "Maison en pierre", "desc": "Compte pour 2 maisons, avec un lit", "w": 2, "h": 2, "cost": {"wood": 20, "stone": 30}, "work": 12.0, "tex": "b-stonehouse", "houses": 2, "beds": 1, "tech": "masonry", "max_floors": 3},
+	"longhouse": {"name": "Grande maison", "desc": "Maison 3×2 : 2 maisons, 6 meubles par étage", "w": 3, "h": 2, "cost": {"plank": 10, "wood": 10, "stone": 16}, "work": 14.0, "tex": "b-longhouse", "houses": 2, "beds": 1, "max_floors": 2, "tier": 1},
+	"manor": {"name": "Manoir", "desc": "Maison 3×3 : 3 maisons, 9 meubles par étage", "w": 3, "h": 3, "cost": {"plank": 15, "block": 12, "wood": 15, "iron": 5}, "work": 20.0, "tex": "b-manor", "houses": 3, "beds": 1, "max_floors": 2, "tier": 2},
+	"sawmill": {"name": "Scierie", "desc": "Atelier du Bûcheron", "w": 2, "h": 2, "cost": {"wood": 20, "stone": 6}, "work": 9.0, "tex": "b-ws-sawmill", "workshop_of": "job:lumberjack"},
+	"quarry": {"name": "Taillerie", "desc": "Atelier du Mineur", "w": 2, "h": 2, "cost": {"wood": 12, "stone": 16}, "work": 9.0, "tex": "b-ws-quarry", "workshop_of": "job:miner"},
+	"herbalist": {"name": "Herboristerie", "desc": "Atelier du Cueilleur", "w": 2, "h": 2, "cost": {"wood": 18, "stone": 4}, "work": 9.0, "tex": "b-ws-herbalist", "workshop_of": "job:gatherer"},
+	"carpentry": {"name": "Charpenterie", "desc": "Atelier du Bâtisseur", "w": 2, "h": 2, "cost": {"wood": 24, "stone": 8}, "work": 9.0, "tex": "b-ws-carpentry", "workshop_of": "job:builder"},
+	"barn": {"name": "Grange", "desc": "Atelier du Fermier", "w": 2, "h": 2, "cost": {"wood": 24, "stone": 4}, "work": 9.0, "tex": "b-ws-barn", "workshop_of": "job:farmer"},
+	"lodge": {"name": "Pavillon de chasse", "desc": "Atelier du Chasseur", "w": 2, "h": 2, "cost": {"wood": 20, "stone": 4}, "work": 9.0, "tex": "b-ws-lodge", "workshop_of": "job:hunter"},
+	"kitchen": {"name": "Cuisine", "desc": "Atelier du Cuisinier : repas", "w": 2, "h": 2, "cost": {"wood": 14, "stone": 14}, "work": 9.0, "tex": "b-ws-kitchen", "workshop_of": "job:cook"},
+	"forge": {"name": "Forge", "desc": "Atelier du Forgeron : outils et équipement en fer", "w": 2, "h": 2, "cost": {"wood": 12, "stone": 20}, "work": 9.0, "tex": "b-ws-forge", "workshop_of": "job:smith"},
+	"library": {"name": "Bibliothèque", "desc": "Atelier de l'Érudit", "w": 2, "h": 2, "cost": {"wood": 24, "stone": 12}, "work": 9.0, "tex": "b-ws-library", "workshop_of": "job:scholar"},
+	"grove": {"name": "Cercle druidique", "desc": "Atelier du Druide", "w": 2, "h": 2, "cost": {"wood": 10, "stone": 14}, "work": 9.0, "tex": "b-ws-grove", "workshop_of": "job:druid"},
+	"barracks": {"name": "Caserne", "desc": "Atelier du Guerrier", "w": 2, "h": 2, "cost": {"wood": 20, "stone": 16}, "work": 9.0, "tex": "b-ws-barracks", "workshop_of": "class:warrior"},
+	"archery": {"name": "Archerie", "desc": "Atelier du Rôdeur", "w": 2, "h": 2, "cost": {"wood": 24, "stone": 6}, "work": 9.0, "tex": "b-ws-archery", "workshop_of": "class:ranger"},
+	"arcane": {"name": "Tour arcanique", "desc": "Atelier du Mage : enchantements, bâtons", "w": 2, "h": 2, "cost": {"wood": 12, "stone": 24}, "work": 9.0, "tex": "b-ws-arcane", "workshop_of": "class:mage"},
+	"chapel": {"name": "Chapelle", "desc": "Atelier du Clerc : sceptres", "w": 2, "h": 2, "cost": {"wood": 16, "stone": 20}, "work": 9.0, "tex": "b-ws-chapel", "workshop_of": "class:cleric"},
 	"vault": {"name": "Réserve", "desc": "+150 places : fer, or, peaux", "w": 1, "h": 1, "cost": {"wood": 12, "stone": 12}, "work": 6.0, "tex": "b-vault", "storage": 150, "kind": "goods"},
 }
-const BUILD_ORDER := ["stock", "campfire", "hut", "stairs", "mine", "field", "palisade", "gate", "stonewall", "tower", "woodpile", "stoneyard", "granary", "vault"]
+const BUILD_ORDER := ["stock", "campfire", "hut", "hall", "stairs", "mine", "field", "palisade", "gate", "stonewall", "tower", "bigstock", "stonehouse", "longhouse", "manor", "woodpile", "stoneyard", "granary", "vault"]
+const WORKSHOPS := ["sawmill", "quarry", "herbalist", "carpentry", "barn", "lodge", "kitchen", "forge", "library", "grove", "barracks", "archery", "arcane", "chapel"]
 
 # ---------------------------------------------------------------- Occupations et compétences
 

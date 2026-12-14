@@ -59,3 +59,8 @@ func on_harvest(_v: Villager, _type: String, _z: int) -> Dictionary:
 ## Un bâtiment vient d'être terminé.
 func on_built(_b: Dictionary) -> void:
 	pass
+
+
+## Le village possède-t-il cet outil (axe, pickaxe, sickle, hammer, hoe, huntbow, pan, tongs, tome, sickleGold, sword, bow, staff, relic) ?
+func has_tool(_id: String) -> bool:
+	return false

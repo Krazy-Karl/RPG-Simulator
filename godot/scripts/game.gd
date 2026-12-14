@@ -1846,6 +1846,15 @@ func equip(v: Villager, part: String, id: String) -> void:
 
 # ================================================================ Société : inconnus, confiance, recrutement
 
+## Maisons du village (conditions de rang) : chaque maison compte « houses » fois par étage.
+func houses() -> int:
+	var n := 0
+	for b in buildings.values():
+		if b["built"] and own(b):
+			n += int(Data.BUILDINGS[b["type"]].get("houses", 0)) * int(b.get("floors", 1))
+	return n
+
+
 func team_size() -> int:
 	return villagers.size()
 

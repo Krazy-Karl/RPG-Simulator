@@ -59,3 +59,8 @@ func on_harvest(_v: Villager, _type: String, _z: int) -> Dictionary:
 ## Un bâtiment vient d'être terminé.
 func on_built(_b: Dictionary) -> void:
 	pass
+
+
+## Multiplicateur d'expérience global (bénédiction d'un autel…).
+func xp_mult() -> float:
+	return 1.0

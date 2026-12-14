@@ -59,3 +59,18 @@ func on_harvest(_v: Villager, _type: String, _z: int) -> Dictionary:
 ## Un bâtiment vient d'être terminé.
 func on_built(_b: Dictionary) -> void:
 	pass
+
+
+## Donne de l'expérience dans un métier (s'il est le métier principal ou le second du villageois).
+func gain_job_xp(_v: Villager, _job: String, _amount: float) -> void:
+	pass
+
+
+## Niveau d'un villageois dans un métier (-1 s'il ne l'a pas).
+func job_level(_v: Villager, _job: String) -> int:
+	return -1
+
+
+## Le village connaît-il cette technologie ?
+func has_tech(_id: String) -> bool:
+	return false

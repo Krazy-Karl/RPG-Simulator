@@ -217,7 +217,7 @@ func level(skill: String) -> int:
 
 func gain_xp(skill: String, amount: float, rank := 1) -> void:
 	var before := level(skill)
-	skills[skill] = skills.get(skill, 0.0) + amount * Data.xp_factor(before, rank)
+	skills[skill] = skills.get(skill, 0.0) + amount * Data.xp_factor(before, rank) * game.night.xp_mult()
 	var after := level(skill)
 	if after > before:
 		game.log_msg("%s passe niveau %d en %s." % [vname, after, Data.SKILLS[skill]], "levelup")
