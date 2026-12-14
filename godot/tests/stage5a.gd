@@ -251,6 +251,7 @@ static func run(t, hero: Villager) -> void:
 	a.cls = "commoner"
 	var b_cls: String = b.cls
 	b.cls = "commoner"
+	_place(g, a, g.world.nearest_free(g.camp_center() + Vector2i(0, 2)))  # sa lueur fausserait le test
 	_place(g, b, g.world.nearest_free(far + Vector2i(3, 0)))
 	_place(g, hero, g.world.nearest_free(far + Vector2i(5, 0)))
 	var w2: Beast = g._add_beast("wolf", far)
@@ -324,21 +325,23 @@ static func run(t, hero: Villager) -> void:
 	t.check(herb > 5, "cueilleur niveau 3 : les buissons donnent des herbes (%d fois sur 60)" % herb)
 
 	# --- Fermier : entretient les champs
-	print("5a debug : vue %d, hiver %s, champ près du camp : %s, cabane : %s" % [g.view_z, g.clock.winter(), g.can_place("field", g.camp_center() + Vector2i(4, 4)), g.can_place("hut", g.camp_center() + Vector2i(-6, 5))])
+	g.clock.minutes = floor(g.clock.minutes / 1440.0) * 1440.0 + 1440.0 + 9.0 * 60.0  # en plein jour
 	if not g.clock.winter():
 		var fs := _spot(g, "field")
-		print("5a debug : champ en ", fs)
 		var fb: Dictionary = g._add_building("field", fs, true) if fs.x >= 0 else {}
 		a.job = "farmer"
 		a.main_kind = "job"
 		a.occupation = "farm"
 		a.clear_orders()
 		a.timer = 0.0
-		g.stock["food"] = min(g.stock.get("food", 0), 40)
+		for k in g.stock:
+			g.stock[k] = min(g.stock[k], 40)  # de la place au grenier
 		var food0: int = g.stock.get("food", 0)
 		g.speed = 3.0
 		await t.wait_until(func(): return fb.has("tended_at"), 25.0)
 		g.speed = 0.0
+		if not fb.has("tended_at"):
+			print("5a debug fermier : place %d, tâche %s, pensée %s, faim %d, énergie %d, nuit %s" % [g.space_for("food"), a.task.get("kind", ""), a.thought, a.hunger, a.energy, g.clock.is_night()])
 		t.check(fb.has("tended_at") and g.stock.get("food", 0) > food0 and a.job_xp > 0.0, "le fermier entretient un champ (+nourriture, XP de fermier)")
 		a.occupation = "free"
 
@@ -368,6 +371,8 @@ static func run(t, hero: Villager) -> void:
 	g.stock["stone"] = max(g.stock.get("stone", 0), 150)
 	g.stock["food"] = max(g.stock.get("food", 0), 60)
 	var sites0: int = g.sites().size()
+	for ty in ["campfire", "hut", "field", "stock", "mine"]:
+		print("5a debug intendant %s : %s / %s / %s" % [ty, p.can_build(ty), g.can_afford(Data.BUILDINGS[ty]["cost"]), p._find_spot(ty)])
 	p._council(true)
 	t.check(not p.research.is_empty(), "le Savant lance seul une recherche (%s)" % SpecData.TECHS.get(p.research.get("id", ""), {}).get("name", "aucune"))
 	var plan: Array = g.buildings.values().filter(func(x): return x.get("planner", "") == "steward" and not x["built"])
