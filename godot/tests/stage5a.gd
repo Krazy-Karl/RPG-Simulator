@@ -204,7 +204,7 @@ static func run(t, hero: Villager) -> void:
 	if pb and not hero.class_perks.has("warrior:0:0"):
 		await t.tap(pb.get_global_rect().get_center())
 	await t.wait(0.2)
-	t.check(hero.class_perks.has("warrior:0:0") and hero.damage_mult() > dm0 + 0.05, "acheter Taille : +10 % de dégâts (%.2f -> %.2f)" % [dm0, hero.damage_mult()])
+	t.check(hero.class_perks.has("warrior:0:0") and hero.damage_mult() > dm0 + 0.05, "acheter Taille : +10 %% de dégâts (%.2f -> %.2f)" % [dm0, hero.damage_mult()])
 	await t.shot("5a_talents")
 	g.ui.close_window()
 	if not hero.class_perks.has("warrior:1:0"):
@@ -216,7 +216,7 @@ static func run(t, hero: Villager) -> void:
 		g._add_building("barracks", bar_at, true)
 	var hp0: float = hero.max_health()
 	var bmsg := p.buy_perk(hero, "warrior:1:1")
-	t.check(hero.max_health() > hp0 + 10.0, "caserne construite : Robuste (+15 % PV) %s (%d -> %d)" % [bmsg, hp0, hero.max_health()])
+	t.check(hero.max_health() > hp0 + 10.0, "caserne construite : Robuste (+15 %% PV) %s (%d -> %d)" % [bmsg, hp0, hero.max_health()])
 	if not g.crafting.has_tool("sword"):
 		t.check(p.lock_reason(hero, "warrior:1:2").begins_with("Outil requis"), "rangs 3-4 : il faut l'outil au village (%s)" % p.lock_reason(hero, "warrior:1:2"))
 
@@ -225,7 +225,7 @@ static func run(t, hero: Villager) -> void:
 	b._mods_at = -1.0
 	var ws0: float = b.work_speed("wood")
 	p.buy_perk(b, "job:lumberjack:0:0")
-	t.check(b.work_speed("wood") > ws0 + 0.1, "talent Coup sec : coupe 15 % plus vite (%.2f -> %.2f)" % [ws0, b.work_speed("wood")])
+	t.check(b.work_speed("wood") > ws0 + 0.1, "talent Coup sec : coupe 15 %% plus vite (%.2f -> %.2f)" % [ws0, b.work_speed("wood")])
 	var jx: float = b.job_xp
 	b.gain_xp("wood", 20.0)
 	t.check(b.job_xp > jx, "l'XP de bûcheronnage fait aussi monter le métier de bûcheron")
