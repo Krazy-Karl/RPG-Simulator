@@ -518,7 +518,9 @@ func stage4(hero: Villager) -> void:
 	if st == null:
 		return
 	st.traits = ["hardworking", "frugal"]
-	g.fog.reveal(st.tile, 3)
+	st.tile = g.world.nearest_free(hero.tile + Vector2i(3, 1))
+	st.position = Villager.px(st.tile)
+	st.path.clear()
 	g._update_fog()
 	g.select_only(hero)
 	await look(st.position)
