@@ -29,12 +29,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
       # Le SDK Android est déjà installé sur les machines ubuntu de GitHub (ANDROID_HOME)
       - name: Construire l'APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          # Dépôts Maven parfois saturés (erreur 429) : on réessaie une fois
+          ./gradlew assembleDebug --no-daemon || (sleep 30 && ./gradlew assembleDebug --no-daemon)
       - name: Renommer
         run: cp android/app/build/outputs/apk/debug/app-debug.apk RPG-Simulator.apk
       - uses: actions/upload-artifact@v4
