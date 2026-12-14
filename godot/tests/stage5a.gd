@@ -15,6 +15,14 @@ static func _spot(g, type: String) -> Vector2i:
 				if g.can_place(type, p) != "":
 					continue
 				var b: Dictionary = Data.BUILDINGS[type]
+				# Un passage d'une case tout autour, pour ne pas emmurer le camp
+				var crowded := false
+				for yy in range(p.y - 1, p.y + int(b["h"]) + 1):
+					for xx in range(p.x - 1, p.x + int(b["w"]) + 1):
+						if g.world.buildings.has(Vector2i(xx, yy)):
+							crowded = true
+				if crowded:
+					continue
 				var stand: Vector2i = p + Vector2i(0, int(b["h"]))
 				if not g.world.walkable(stand) or g.world.path(g.world.nearest_free(c + Vector2i(0, 1)), stand).is_empty():
 					continue
@@ -341,6 +349,8 @@ static func run(t, hero: Villager) -> void:
 		await t.wait_until(func(): return fb.has("tended_at"), 25.0)
 		g.speed = 0.0
 		if not fb.has("tended_at"):
+			var far_p: Vector2i = _far(g, 20)
+			print("5a debug fermier : champ %s, camp ouvert %s, chemin vers le champ %d, autonome %s" % [fs, not g.world.path(g.world.nearest_free(g.spawn), far_p).is_empty(), g.world.path(a.tile, g.stand_near(fb, a.tile)).size() if not fb.is_empty() else -1, p.autonomous(a, false)])
 			print("5a debug fermier : place %d, tâche %s, pensée %s, faim %d, énergie %d, nuit %s" % [g.space_for("food"), a.task.get("kind", ""), a.thought, a.hunger, a.energy, g.clock.is_night()])
 		t.check(fb.has("tended_at") and g.stock.get("food", 0) > food0 and a.job_xp > 0.0, "le fermier entretient un champ (+nourriture, XP de fermier)")
 		a.occupation = "free"
