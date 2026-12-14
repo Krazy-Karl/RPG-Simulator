@@ -1,26 +1,22 @@
 extends Node
-## Pilote de test automatique : lancé avec « -- --test ». Simule le jeu, touche l'écran, prend des captures.
+## Pilote de test automatique : lancé avec « -- --autotest ». Joue la partie, touche l'écran, prend des captures.
 
-var main: Node
-var shots := "user://shots"
-var step := 0
-var t := 0.0
+var g: Node
 var errors := []
 
-func _ready() -> void:
-	main = get_parent()
-	DirAccess.make_dir_recursive_absolute(OS.get_user_data_dir() + "/shots")
 
 func shot(name: String) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute(OS.get_user_data_dir() + "/shots")
 	get_viewport().get_texture().get_image().save_png(OS.get_user_data_dir() + "/shots/%s.png" % name)
 	print("capture ", name)
 
-## Les positions du test sont en coordonnées de jeu ; l'écran réel peut être plus grand (ex. 2x sur téléphone).
+
 func win(p: Vector2) -> Vector2:
 	return get_tree().root.get_final_transform() * p
+
 
 func touch(pos: Vector2, pressed: bool, index := 0) -> void:
 	var e := InputEventScreenTouch.new()
@@ -29,6 +25,7 @@ func touch(pos: Vector2, pressed: bool, index := 0) -> void:
 	e.pressed = pressed
 	Input.parse_input_event(e)
 
+
 func drag(pos: Vector2, rel: Vector2, index := 0) -> void:
 	var e := InputEventScreenDrag.new()
 	e.index = index
@@ -36,40 +33,116 @@ func drag(pos: Vector2, rel: Vector2, index := 0) -> void:
 	e.relative = win(rel) - win(Vector2.ZERO)
 	Input.parse_input_event(e)
 
-func world_to_screen(p: Vector2) -> Vector2:
-	return get_viewport().get_canvas_transform() * p
+
+func tap(pos: Vector2) -> void:
+	touch(pos, true)
+	await get_tree().process_frame
+	touch(pos, false)
+	await get_tree().process_frame
+
+
+func on_screen(wp: Vector2) -> Vector2:
+	return get_viewport().get_canvas_transform() * wp
+
+
+func look(wp: Vector2) -> void:
+	g.follow = null
+	g.cam.position = wp
+	await get_tree().process_frame
+	await get_tree().process_frame
+
 
 func check(cond: bool, msg: String) -> void:
 	print(("OK   " if cond else "FAIL ") + msg)
 	if not cond:
 		errors.append(msg)
 
+
 func wait(sec: float) -> void:
 	await get_tree().create_timer(sec, true, false, true).timeout
 
+
+func total(item: String) -> int:
+	return g.stock.get(item, 0) + g.carried(item)
+
+
 func run() -> void:
+	g = get_parent().current
 	await wait(0.5)
+	check(g.villagers.size() == 3, "3 villageois au départ")
 	await shot("01_debut")
-	var res0: int = main.resources["wood"] + main.resources["stone"] + main.resources["food"]
-	main.speed = 6.0
-	await wait(12.0)
-	var res1: int = main.resources["wood"] + main.resources["stone"] + main.resources["food"]
-	print("ressources ", main.resources, " heure ", main.hour())
-	check(res1 > res0, "les villageois récoltent et déposent (%d -> %d)" % [res0, res1])
-	main.speed = 1.0
-	await shot("02_recolte")
-	# Glisser la carte avec un doigt
-	var cam0: Vector2 = main.cam.position
+
+	# --- Travail autonome
+	var before: int = total("wood") + total("stone") + total("food")
+	g.speed = 3.0
+	await wait(15.0)
+	var after: int = total("wood") + total("stone") + total("food")
+	check(after > before, "les villageois libres récoltent seuls (%d -> %d)" % [before, after])
+	print("stock ", g.stock, " porté bois ", g.carried("wood"), " heure ", g.clock.label())
+	g.speed = 1.0
+
+	# --- Sélection et ordre de récolte au toucher
+	var v: Villager = g.villagers[1]
+	g.speed = 0.0
+	await look(v.position)
+	await tap(on_screen(v.position))
+	check(g.selection == [v], "toucher un villageois le sélectionne")
+	var tree := Vector2i(-1, -1)
+	var bd := INF
+	for p in g.world.objects:
+		if g.world.objects[p]["type"] == "tree" and not g.reserved.has(p):
+			var d := Vector2(p).distance_to(Vector2(v.tile))
+			if d < bd:
+				bd = d
+				tree = p
+	await look(Villager.px(tree))
+	await tap(on_screen(Villager.px(tree)))
+	check(not v.queue.is_empty() and v.queue[0]["kind"] == "harvest", "toucher un arbre donne l'ordre de le couper")
+	await shot("02_ordre")
+	g.speed = 3.0
+	await wait(10.0)
+	check(not g.world.objects.has(tree), "l'arbre visé est coupé")
+
+	# --- Construction : plan, livraison, chantier
+	g.stock["wood"] = g.stock.get("wood", 0) + 30
+	var spot: Vector2i = g.spawn + Vector2i(-3, 2)
+	while g.can_place("stock", spot) != "":
+		spot += Vector2i(-1, 0)
+	g.select_only(null)
+	g.start_build("stock")
+	g.speed = 0.0
+	await look(Villager.px(spot))
+	await tap(on_screen(Villager.px(spot)))
+	var site_id: int = g.world.buildings.get(spot, 0)
+	check(site_id != 0 and not g.buildings[site_id]["built"], "plan d'entrepôt posé")
+	g.speed = 3.0
+	await wait(16.0)
+	check(site_id != 0 and g.buildings.has(site_id) and g.buildings[site_id]["built"], "l'entrepôt est construit (matériaux livrés)")
+	print("capacité ", g.total_capacity())
+
+	# --- Faim : un villageois affamé va manger
+	g.stock["food"] = 20
+	var hv: Villager = g.villagers[2]
+	hv.inv = Inventory.new()
+	hv.hunger = 20.0
+	hv.clear_orders()
+	hv.timer = 0.0
+	await wait(8.0)
+	check(hv.hunger > 40.0, "un villageois affamé va manger au stock (faim %d)" % hv.hunger)
+
+	# --- Glisser et pincer
+	g.speed = 1.0
+	g.select_only(null)
+	await look(Villager.px(g.spawn))
+	var cam0: Vector2 = g.cam.position
 	touch(Vector2(480, 300), true)
 	for i in 10:
 		drag(Vector2(480 - i * 10, 300), Vector2(-10, 0))
 		await get_tree().process_frame
 	touch(Vector2(380, 300), false)
 	await get_tree().process_frame
-	check(main.cam.position.x > cam0.x + 20, "glisser un doigt déplace la carte (%.0f -> %.0f)" % [cam0.x, main.cam.position.x])
-	check(main.selected == null, "un glissement ne sélectionne rien")
-	# Pincer pour zoomer
-	var z0: float = main.cam.zoom.x
+	check(g.cam.position.x > cam0.x + 20, "glisser un doigt déplace la carte")
+	var z0: float = g.cam.zoom.x
 	touch(Vector2(400, 270), true, 0)
 	touch(Vector2(560, 270), true, 1)
 	for i in 8:
@@ -78,95 +151,63 @@ func run() -> void:
 	touch(Vector2(400, 270), false, 0)
 	touch(Vector2(640, 270), false, 1)
 	await get_tree().process_frame
-	check(main.cam.zoom.x > z0 * 1.2, "pincer zoome (%.2f -> %.2f)" % [z0, main.cam.zoom.x])
-	check(main.selected == null, "pincer ne sélectionne rien")
-	# Toucher un villageois le sélectionne
-	var v: Villager = main.villagers[0]
-	main.speed = 0.0
-	await get_tree().process_frame
-	var sp := world_to_screen(v.position)
-	touch(sp, true)
-	await get_tree().process_frame
-	touch(sp, false)
-	await get_tree().process_frame
-	check(main.selected == v, "toucher un villageois le sélectionne")
-	await shot("03_fiche")
-	# Ordre de déplacement
-	var dest: Vector2i = main.world.nearest_free(main.world.spawn + Vector2i(0, 4))
-	var dp := world_to_screen(Villager._px(dest))
-	touch(dp, true)
-	await get_tree().process_frame
-	touch(dp, false)
-	await get_tree().process_frame
-	check(v.state == Villager.S.MOVE, "toucher la carte envoie le villageois")
-	main.speed = 4.0
-	await wait(3.0)
-	check(v.tile.distance_to(dest) <= 1.5, "le villageois arrive à destination (%s / %s)" % [v.tile, dest])
-	main.speed = 1.0
-	# Appui long sur une ressource
-	var tree_p := Vector2i(-1, -1)
-	for p in main.world.objects:
-		if main.world.objects[p]["type"] == "tree":
-			tree_p = p
-			break
-	main.cam.position = Villager._px(tree_p)
-	main.select(null)
-	await get_tree().process_frame
-	var tp := world_to_screen(Villager._px(tree_p))
-	touch(tp, true)
-	await wait(0.8)
-	touch(tp, false)
-	await get_tree().process_frame
-	check(main.ui.info_panel.visible and main.ui.info_title.text == "Arbre", "appui long : infos de l'arbre (%s)" % main.ui.info_title.text)
-	check(main.selected == null, "l'appui long n'est pas un toucher")
-	await shot("04_appui_long")
-	main.ui.info_panel.visible = false
-	main.cam.position = Villager._px(main.world.spawn)
-	# Fenêtres : une seule à la fois, la carte gelée dessous
-	main.ui.open_team()
+	check(g.cam.zoom.x > z0 * 1.2, "pincer zoome")
+	check(g.selection.is_empty(), "glisser et pincer ne sélectionnent rien")
+
+	# --- Fenêtres
+	g.ui.open_build()
 	await wait(0.2)
-	await shot("05_equipe")
-	var c0: Vector2 = main.cam.position
+	await shot("03_construire")
+	g.ui.open_village()
+	await wait(0.2)
+	await shot("04_village")
+	g.ui.open_sheet(g.villagers[0])
+	await wait(0.2)
+	await shot("05_fiche")
+	g.ui.open_log()
+	await wait(0.2)
+	await shot("06_journal")
+	var c0: Vector2 = g.cam.position
 	touch(Vector2(480, 300), true)
 	for i in 6:
 		drag(Vector2(480 - i * 12, 300), Vector2(-12, 0))
 	touch(Vector2(408, 300), false)
 	await get_tree().process_frame
-	check(main.cam.position == c0, "la carte ne bouge pas sous une fenêtre")
-	main.ui.open_build()
-	await wait(0.2)
-	check(main.ui.current_window == "build", "une seule fenêtre ouverte (Construire)")
-	await shot("06_construire")
-	main.ui.open_menu()
-	await wait(0.2)
-	await shot("07_menu")
-	main.ui.close_window()
-	# Construction d'un champ
-	main.resources["wood"] += 20
-	main.start_build("field")
-	var fp: Vector2i = main.world.nearest_free(main.world.spawn + Vector2i(3, 3))
-	main.cam.position = Villager._px(fp)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	var fsp := world_to_screen(Villager._px(fp))
-	touch(fsp, true)
-	await get_tree().process_frame
-	touch(fsp, false)
-	await get_tree().process_frame
-	check(main.sites.has(fp), "chantier posé")
-	main.speed = 6.0
+	check(g.cam.position == c0, "la carte ne bouge pas sous une fenêtre")
+	g.ui.close_window()
+
+	# --- Nuit
+	g.clock.minutes = floor(g.clock.minutes / 1440.0) * 1440.0 + 22.5 * 60.0
+	for x in g.villagers:
+		x.energy = 20.0
+	g.speed = 3.0
 	await wait(8.0)
-	check(not main.sites.has(fp) and main.built.get(fp) == "field", "le chantier est terminé par les villageois")
-	# Nuit
-	main.time = main.DAY_LEN * (22.0 - 7.0) / 24.0
-	await wait(6.0)
-	print("nuit: ", main.is_night(), " états ", main.villagers.map(func(x): return x.state))
-	var sleeping: int = main.villagers.filter(func(x): return x.state == Villager.S.SLEEP).size()
-	check(main.is_night() and sleeping >= 1, "la nuit, les villageois dorment près du feu (%d)" % sleeping)
-	main.speed = 0.0
-	main.cam.position = Villager._px(main.world.spawn)
-	main.cam.zoom = Vector2(2, 2)
+	var sleeping: int = g.villagers.filter(func(x): return x.sleeping).size()
+	check(g.clock.is_night() and sleeping >= 2, "la nuit, les villageois fatigués dorment (%d)" % sleeping)
+	g.speed = 0.0
+	await look(Villager.px(g.spawn))
+	g.select_only(g.villagers[0])
 	await wait(0.3)
-	await shot("08_nuit")
+	await shot("07_nuit")
+
+	# --- Sauvegarde et chargement
+	g.test_mode = false
+	g.save_game()
+	g.test_mode = true
+	var n_v: int = g.villagers.size()
+	var n_b: int = g.buildings.size()
+	var wood: int = g.stock.get("wood", 0)
+	var n_obj: int = g.world.objects.size()
+	get_parent().continue_game()
+	await wait(0.5)
+	g = get_parent().current
+	g.test_mode = true
+	check(g.villagers.size() == n_v and g.buildings.size() == n_b and g.stock.get("wood", 0) == wood and g.world.objects.size() == n_obj,
+		"sauvegarde puis chargement : tout est conservé (%d/%d villageois, %d/%d bâtiments, %d/%d objets)" % [g.villagers.size(), n_v, g.buildings.size(), n_b, g.world.objects.size(), n_obj])
+	g.speed = 3.0
+	await wait(3.0)
+	check(g.villagers.all(func(x): return is_instance_valid(x)), "la partie chargée tourne")
+	g.delete_save()
+
 	print("RESULTAT: ", "ECHEC " + str(errors) if errors else "TOUT VA BIEN")
 	get_tree().quit(1 if errors else 0)

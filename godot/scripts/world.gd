@@ -2,29 +2,25 @@ class_name World
 extends RefCounted
 ## Carte du monde : relief, ressources et recherche de chemin (AStarGrid2D).
 
-const W := 80
-const H := 60
 const TILE := 32
+var W := 80
+var H := 60
 
 enum T { GRASS, SAND, WATER, ROCKY, MOUNTAIN }
 
-## Ce que donne chaque ressource : objet obtenu, nombre de coups avant épuisement, durée d'un coup.
-const HARVEST := {
-	"tree": {"item": "wood", "left": 4, "time": 1.6, "verb": "coupe du bois", "sfx": "chop"},
-	"rock": {"item": "stone", "left": 5, "time": 2.0, "verb": "taille la pierre", "sfx": "stone"},
-	"bush": {"item": "food", "left": 3, "time": 1.2, "verb": "cueille des baies", "sfx": "pickup"},
-}
 
 var seed_value := 0
 var terrain := PackedByteArray()
-## Ressources posées sur la carte : Vector2i -> {type, left, empty_until}
+## Ressources posées sur la carte : Vector2i -> {type, berries, regrow_at}
 var objects := {}
 var buildings := {}  # Vector2i -> nom du bâtiment (cases occupées)
 var spawn := Vector2i()
 var astar := AStarGrid2D.new()
 
 
-func _init(seed_: int) -> void:
+func _init(seed_: int, w := 80, h := 60) -> void:
+	W = w
+	H = h
 	seed_value = seed_
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_
@@ -102,7 +98,7 @@ func _ranks(n: FastNoiseLite) -> PackedFloat32Array:
 
 
 func _put(type: String, p: Vector2i) -> void:
-	objects[p] = {"type": type, "left": HARVEST[type]["left"], "empty_until": 0.0}
+	objects[p] = {"type": type, "berries": true, "regrow_at": 0.0}
 
 
 func _find_spawn() -> Vector2i:
@@ -178,7 +174,7 @@ func path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
 
 ## Ressource la plus proche (en distance de marche) d'un type voulu, non réservée.
 ## Renvoie {target, stand} : la ressource et la case d'où la récolter.
-func nearest_resource(from: Vector2i, types: Array, reserved: Dictionary, now: float, max_steps := 1600) -> Dictionary:
+func nearest_resource(from: Vector2i, types: Array, reserved: Dictionary, max_steps := 1600) -> Dictionary:
 	var seen := {from: true}
 	var queue: Array[Vector2i] = [from]
 	var head := 0
@@ -192,7 +188,7 @@ func nearest_resource(from: Vector2i, types: Array, reserved: Dictionary, now: f
 				continue
 			seen[n] = true
 			var o = objects.get(n)
-			if o != null and types.has(o["type"]) and not reserved.has(n) and o["empty_until"] <= now:
+			if o != null and types.has(o["type"]) and not reserved.has(n) and harvestable(o):
 				return {"target": n, "stand": c}
 			if walkable(n):
 				queue.append(n)
@@ -208,3 +204,44 @@ func nearest_free(p: Vector2i) -> Vector2i:
 				if walkable(c):
 					return c
 	return p
+
+
+static func harvestable(o) -> bool:
+	return o != null and (o["type"] != "bush" or o["berries"])
+
+
+## Sauvegarde : la carte se régénère depuis la graine, on ne garde que les ressources.
+func objects_data() -> Array:
+	var out := []
+	for p in objects:
+		var o: Dictionary = objects[p]
+		out.append([p.x, p.y, o["type"], o["berries"], o["regrow_at"]])
+	return out
+
+
+func load_objects(a: Array) -> void:
+	for p in objects:
+		astar.set_point_solid(p, not _walkable_terrain(p) or buildings.has(p))
+	objects.clear()
+	for e in a:
+		var p := Vector2i(int(e[0]), int(e[1]))
+		objects[p] = {"type": e[2], "berries": e[3], "regrow_at": float(e[4])}
+		astar.set_point_solid(p, true)
+
+
+## Case praticable voisine d'une cible (ressource, bâtiment), la plus proche de « from ».
+func stand_for(t: Vector2i, from: Vector2i) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var bd := INF
+	for dy in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			if dx == 0 and dy == 0:
+				continue
+			var c := t + Vector2i(dx, dy)
+			if not walkable(c) and c != from:
+				continue
+			var d := Vector2(c).distance_squared_to(Vector2(from)) + (0.5 if dx != 0 and dy != 0 else 0.0)
+			if d < bd:
+				bd = d
+				best = c
+	return best

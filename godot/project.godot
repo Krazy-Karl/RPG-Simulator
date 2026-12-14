@@ -11,6 +11,10 @@ config/icon="res://icon.png"
 boot_splash/bg_color=Color(0.18, 0.365, 0.204, 1)
 boot_splash/show_image=false
 
+[autoload]
+
+Audio="*res://scripts/audio.gd"
+
 [display]
 
 window/size/viewport_width=960
