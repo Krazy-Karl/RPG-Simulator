@@ -32,6 +32,17 @@ var dug: Array = []  # cases de roche creusées : [x, y, hauteur, couche]
 var spider_timer := 20.0
 var fog_left := 0.0
 var view_z := 0  # couche regardée : 0 surface, 1 sous-sol
+# Société
+var npcs: Array = []  # inconnus : voyageurs, habitants des hameaux, pillards
+var hamlets: Array = []  # {id, name, x, y, pop, wealth, built, tier, rel, memory, people, city, market, trade}
+var coins := 50
+var next_stranger_day := 1
+var next_raid_day := 5
+var raid_hour := 12
+var raid_size := 0
+var last_day := -1
+var visitor_day := -1
+var tower_cd := 0.0
 
 var ground: TileMapLayer
 var things: Node2D  # objets, bâtiments et personnages de la surface (triés en profondeur)
@@ -80,6 +91,10 @@ func new_game(opts: Dictionary) -> void:
 	_add_building("stock", spawn + Vector2i(2, 0), true, true)
 	var hero := _add_villager({"name": opts.get("name", "Aldric"), "gender": opts.get("gender", "m"), "skin": opts.get("skin", Data.SKINS[0]), "hero": true, "occupation": "wait"}, world.nearest_free(spawn + Vector2i(0, 2)))
 	hero.skills = {"combat": 60.0}
+	hero.people = opts.get("people", "human")
+	hero.health = hero.max_health()
+	for i in (2 if world.W * world.H > 6000 else 1):
+		_found_hamlet(true)
 	armory["club"] = 1
 	distribute_gear()
 	var used := [hero.vname]
@@ -143,6 +158,19 @@ func load_game() -> bool:
 		var v := Villager.new()
 		v.from_data(vd)
 		_attach_villager(v)
+	for nd in d.get("npcs", []):
+		var n := Villager.new()
+		n.from_data(nd)
+		_attach_npc(n)
+	for hd in d.get("hamlets", []):
+		hamlets.append(_hamlet_load(hd))
+	coins = int(d.get("coins", 50))
+	next_stranger_day = int(d.get("next_stranger", 1))
+	next_raid_day = int(d.get("next_raid", 5))
+	raid_hour = int(d.get("raid_hour", 12))
+	raid_size = int(d.get("raid_size", 0))
+	last_day = int(d.get("last_day", -1))
+	visitor_day = int(d.get("visitor_day", -1))
 	speed = float(d.get("speed", 1.0))
 	armory = {}
 	for k in d.get("armory", {}):
@@ -188,6 +216,8 @@ func save_game() -> void:
 		"buildings": bl, "objects": world.objects_data(), "villagers": villagers.map(func(v): return v.to_data()),
 		"graves": graves, "armory": armory, "den_quiet": den_quiet_until,
 		"under_objects": under.objects_data(), "dug": dug, "explored": fog.serialize(), "view": view_z,
+		"npcs": npcs.map(func(n): return n.to_data()), "hamlets": hamlets.map(func(h): return _hamlet_save(h)), "coins": coins,
+		"next_stranger": next_stranger_day, "next_raid": next_raid_day, "raid_hour": raid_hour, "raid_size": raid_size, "last_day": last_day, "visitor_day": visitor_day,
 		"dens": dens.map(func(x): return {"id": x["id"], "x": x["x"], "y": x["y"], "level": x["level"]}), "log": log_lines.slice(-80), "cam": [cam.position.x, cam.position.y, cam.zoom.x],
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -430,10 +460,12 @@ func dig(p: Vector2i, h: int, z: int) -> bool:
 
 # ================================================================ Bâtiments
 
-func _add_building(type: String, at: Vector2i, built: bool, starter := false) -> Dictionary:
+func _add_building(type: String, at: Vector2i, built: bool, starter := false, owner := 0) -> Dictionary:
 	var bp: Dictionary = Data.BUILDINGS[type]
 	var b := {"id": next_id, "type": type, "x": at.x, "y": at.y, "w": bp["w"], "h": bp["h"], "built": built,
-		"delivered": {}, "progress": 0.0, "starter": starter, "sleepers": []}
+		"delivered": {}, "progress": 0.0, "starter": starter, "sleepers": [], "owner": owner}
+	if built and bp.has("hp"):
+		b["hp"] = float(bp["hp"])
 	next_id += 1
 	buildings[b["id"]] = b
 	_occupy(b)
@@ -507,7 +539,12 @@ func site_missing(b: Dictionary) -> Dictionary:
 
 
 func sites() -> Array:
-	return buildings.values().filter(func(b): return not b["built"])
+	return buildings.values().filter(func(b): return not b["built"] and own(b))
+
+
+## Bâtiment du village (et non d'un hameau).
+static func own(b: Dictionary) -> bool:
+	return int(b.get("owner", 0)) == 0
 
 
 func site_for(v: Villager) -> Dictionary:
@@ -539,11 +576,11 @@ func build_work(b: Dictionary, work: float, v: Villager) -> bool:
 	if b["progress"] < bp["work"]:
 		return false
 	b["built"] = true
+	if bp.has("hp"):
+		b["hp"] = float(bp["hp"])
 	_refresh_building(b)
 	play_sfx("confirm", Villager.px(Vector2i(b["x"], b["y"])))
 	log_msg("%s terminé%s." % [bp["name"], "e" if bp["name"].ends_with("e") and bp["name"] != "Entrepôt" else ""])
-	if bp.get("beds", 0) > 0:
-		_maybe_newcomer(b)
 	if b["type"] == "mine":
 		under.carve(Vector2i(b["x"], b["y"]), 1)
 		refresh_terrain(1)
@@ -555,20 +592,6 @@ func build_work(b: Dictionary, work: float, v: Villager) -> bool:
 		reliefs[0].queue_redraw()
 	ui.refresh_top()
 	return true
-
-
-## En attendant les inconnus à recruter : une maison libre attire un voyageur.
-func _maybe_newcomer(b: Dictionary) -> void:
-	var beds := 0
-	for x in buildings.values():
-		if x["built"]:
-			beds += Data.BUILDINGS[x["type"]].get("beds", 0)
-	if villagers.size() >= beds + 3:
-		return
-	var used := villagers.map(func(v): return v.vname)
-	var g := "f" if randf() < 0.5 else "m"
-	var v := _add_villager({"name": _free_name(g, used), "gender": g, "skin": Data.SKINS[randi() % Data.SKINS.size()], "occupation": "free"}, world.nearest_free(Vector2i(b["x"], b["y"] + b["h"])))
-	log_msg("%s, une voyageuse, s'installe au village." % v.vname if g == "f" else "%s, un voyageur, s'installe au village." % v.vname, "confirm")
 
 
 func can_place(type: String, at: Vector2i) -> String:
@@ -670,7 +693,7 @@ func stand_near(b: Dictionary, from: Vector2i) -> Vector2i:
 func capacity() -> Dictionary:
 	var caps := {"general": 0, "wood": 0, "stone": 0, "food": 0, "goods": 0}
 	for b in buildings.values():
-		if not b["built"]:
+		if not b["built"] or not own(b):
 			continue
 		var bp: Dictionary = Data.BUILDINGS[b["type"]]
 		var s: int = 100 if b["starter"] else bp.get("storage", 0)
@@ -750,7 +773,7 @@ func nearest_store(from: Vector2i, _kind: String) -> Dictionary:
 	var best := {}
 	var bd := INF
 	for b in buildings.values():
-		if not b["built"]:
+		if not b["built"] or not own(b):
 			continue
 		var bp: Dictionary = Data.BUILDINGS[b["type"]]
 		if not (b["starter"] or bp.has("storage")):
@@ -823,7 +846,7 @@ func harvested(v: Villager, at: Vector2i, n: int) -> void:
 # ================================================================ Lits, feux, lumière
 
 func beds() -> Array:
-	return buildings.values().filter(func(b): return b["built"] and Data.BUILDINGS[b["type"]].get("beds", 0) > 0)
+	return buildings.values().filter(func(b): return b["built"] and own(b) and Data.BUILDINGS[b["type"]].get("beds", 0) > 0)
 
 
 func bed_of(v: Villager) -> Dictionary:
@@ -850,7 +873,7 @@ func release_bed(v: Villager) -> void:
 
 
 func fires() -> Array:
-	return buildings.values().filter(func(b): return b["built"] and b["type"] == "campfire")
+	return buildings.values().filter(func(b): return b["built"] and own(b) and b["type"] == "campfire")
 
 
 func camp_center() -> Vector2i:
@@ -859,8 +882,8 @@ func camp_center() -> Vector2i:
 
 
 func lit(t: Vector2i) -> bool:
-	for f in fires():
-		if Vector2(t).distance_to(Vector2(f["x"], f["y"])) <= Data.BUILDINGS["campfire"]["light"]:
+	for f in buildings.values():
+		if f["built"] and Data.BUILDINGS[f["type"]].has("light") and Vector2(t).distance_to(Vector2(f["x"], f["y"])) <= Data.BUILDINGS[f["type"]]["light"]:
 			return true
 	return false
 
@@ -889,6 +912,7 @@ func kill(v: Villager, why: String) -> void:
 	for k in reserved.keys():
 		if reserved[k] == v:
 			reserved.erase(k)
+	v.dead = true
 	_add_grave(v.tile, v.vname, true, v.z)
 	selection.erase(v)
 	villagers.erase(v)
@@ -926,6 +950,10 @@ func _process(delta: float) -> void:
 	for v in villagers.duplicate():
 		if is_instance_valid(v):
 			v.step(dt, game_min)
+	for n in npcs.duplicate():
+		if is_instance_valid(n) and not n.dead:
+			n.step(dt, game_min)
+	_update_society(dt)
 	_update_beasts(dt)
 	fog_left -= delta
 	if fog_left <= 0.0:
@@ -968,8 +996,9 @@ func _hourly() -> void:
 	# Champs : +1 nourriture par heure
 	if not clock.winter():
 		for b in buildings.values():
-			if b["built"] and b["type"] == "field" and space_for("food") > 0:
+			if b["built"] and own(b) and b["type"] == "field" and space_for("food") > 0:
 				stock["food"] = stock.get("food", 0) + 1
+	_evolve()
 	if int(clock.hour()) == 6:
 		_daily_flags.clear()
 		_daily_dens()
@@ -1251,6 +1280,15 @@ func _tap(sp: Vector2) -> void:
 		select_only(v)
 		play_sfx("click")
 		return
+	var npc := npc_at(wp)
+	if npc:
+		play_sfx("open")
+		ui.open_npc(npc)
+		return
+	var hm := hamlet_at(t)
+	if not hm.is_empty() and fog.is_explored(t):
+		ui.open_hamlet(hm)
+		return
 	if selection.is_empty():
 		return
 	var L := layer(view_z)
@@ -1517,7 +1555,7 @@ func _update_spiders(dt: float) -> void:
 
 ## Portée de vue : 4 cases, +1 pour un éclaireur, +3 sur un plateau.
 func sight(v: Villager) -> int:
-	return 4 + (1 if v.occupation == "explore" else 0) + 3 * world.height_at(v.tile)
+	return 4 + (1 if v.occupation == "explore" else 0) + int(Data.PEOPLES[v.people].get("sight", 0)) + 3 * world.height_at(v.tile)
 
 
 func _update_fog() -> void:
@@ -1527,8 +1565,8 @@ func _update_fog() -> void:
 		if v.z == 0:
 			found.append_array(fog.reveal(v.tile, sight(v)))
 	for b in buildings.values():
-		if b["built"]:
-			found.append_array(fog.reveal(Vector2i(b["x"], b["y"]), 8 if b["type"] == "campfire" else 5))
+		if b["built"] and own(b):
+			found.append_array(fog.reveal(Vector2i(b["x"], b["y"]), 10 if b["type"] == "tower" else 8 if b["type"] == "campfire" else 5))
 	if not found.is_empty():
 		_discover(found)
 	if fog.dirty:
@@ -1540,6 +1578,8 @@ func _update_fog() -> void:
 	for d in dens:
 		if den_nodes.has(d["id"]):
 			den_nodes[d["id"]].visible = fog.is_explored(Vector2i(d["x"], d["y"]))
+	for n in npcs:
+		n.visible = fog.is_visible(n.tile) or n.visit_until > 0.0
 
 
 func _discover(cells: Array[Vector2i]) -> void:
@@ -1553,6 +1593,10 @@ func _discover(cells: Array[Vector2i]) -> void:
 		var p := Vector2i(d["x"], d["y"])
 		if set.has(p):
 			log_msg("%s a repéré une tanière de loups !" % _closest_name(p), "error")
+	for h in hamlets:
+		if set.has(Vector2i(h["x"], h["y"])):
+			log_msg("%s a découvert %s %s%s : on peut y commercer." % [_closest_name(Vector2i(h["x"], h["y"])), "la ville" if h.get("city", false) else "le hameau", h["name"],
+				"" if h["people"] == "human" else " (%s)" % Data.PEOPLES[h["people"]]["name"].to_lower()], "confirm")
 
 
 func _closest_name(p: Vector2i) -> String:
@@ -1664,6 +1708,9 @@ func destroy_den(d: Dictionary, by: Villager) -> void:
 		den_nodes[d["id"]].queue_free()
 		den_nodes.erase(d["id"])
 	den_quiet_until = clock.day() + 3
+	for h in hamlets:
+		if absi(h["x"] - d["x"]) + absi(h["y"] - d["y"]) <= 12:
+			faction_event(h["id"], Data.FACTION_EVENTS["den"], "Tu as détruit une tanière près de chez eux")
 	log_msg("%s a détruit une tanière de loups !" % by.vname, "confirm")
 
 
@@ -1749,3 +1796,714 @@ func equip(v: Villager, part: String, id: String) -> void:
 		"bag":
 			v.set_bag(id)
 	v.gear_lock = true
+
+
+
+# ================================================================ Société : inconnus, confiance, recrutement
+
+func team_size() -> int:
+	return villagers.size()
+
+
+## Équipe maximale : 4, +2 par maison (lit) du village.
+func team_cap() -> int:
+	var n := 0
+	for b in beds():
+		n += int(Data.BUILDINGS[b["type"]]["beds"])
+	return 4 + 2 * n
+
+
+func _attach_npc(n: Villager) -> void:
+	n.game = self
+	n.recruited = false
+	things_of(n.z).add_child(n)
+	npcs.append(n)
+
+
+func _new_npc(vname: String, at: Vector2i, people := "human") -> Villager:
+	var n := Villager.new()
+	n.id = next_id
+	next_id += 1
+	n.vname = vname
+	n.gender = "f" if randf() < 0.5 else "m"
+	var used := villagers.map(func(x): return x.skin) + npcs.map(func(x): return x.skin)
+	var skins := Data.SKINS.slice(1).filter(func(k): return not used.has(k))
+	n.skin = skins[randi() % skins.size()] if not skins.is_empty() else Data.SKINS[1 + randi() % (Data.SKINS.size() - 1)]
+	n.people = people
+	n.traits = Data.roll_traits()
+	n.tile = at
+	n.arrived_day = clock.day()
+	n.timer = randf() * 3.0
+	# Quelques compétences : les inconnus ont vécu avant de nous rencontrer
+	for sk in Data.SKILL_LIST:
+		if randf() < 0.5:
+			n.skills[sk] = randf_range(10.0, 160.0)
+	_attach_npc(n)
+	n.health = n.max_health()
+	return n
+
+
+func _free_npc_name() -> String:
+	var used := villagers.map(func(x): return x.vname) + npcs.map(func(x): return x.vname)
+	var free := Data.STRANGER_NAMES.filter(func(x): return not used.has(x))
+	return free[randi() % free.size()] if not free.is_empty() else ""
+
+
+## Un voyageur apparaît à 10-20 cases du camp.
+func spawn_stranger() -> Villager:
+	var nm := _free_npc_name()
+	if nm == "":
+		return null
+	var c := camp_center()
+	for tries in 200:
+		var a := randf() * TAU
+		var r := randf_range(10.0, 20.0)
+		var p := c + Vector2i(roundi(cos(a) * r), roundi(sin(a) * r))
+		if not world.walkable(p) or world.path(world.nearest_free(c + Vector2i(0, 1)), p).is_empty():
+			continue
+		var n := _new_npc(nm, p, ["human", "human", "human", "dwarf", "elf", "beastkin"][randi() % 6])
+		n.trust = randf_range(10.0, 25.0)
+		n.home = p
+		return n
+	return null
+
+
+func npc_by_id(id: int) -> Villager:
+	for n in npcs:
+		if n.id == id and not n.dead:
+			return n
+	return null
+
+
+func npc_at(wp: Vector2) -> Villager:
+	var best: Villager = null
+	var bd := 22.0
+	for n in npcs:
+		if n.z != view_z or not n.visible or n.dead:
+			continue
+		var d: float = n.position.distance_to(wp + Vector2(0, 4))
+		if d < bd:
+			bd = d
+			best = n
+	return best
+
+
+func npc_title(n: Villager) -> String:
+	if n.raider:
+		return "un gobelin" if n.vname == "Gobelin" else "un pillard" if n.vname == "Pillard" else n.vname
+	return n.vname
+
+
+## Besoins d'un inconnu : plus le village y répond, plus il est enclin à nous rejoindre.
+func needs_of(n: Villager) -> Array:
+	var team := team_size()
+	var owned := func(t: String) -> bool: return buildings.values().any(func(b): return b["built"] and own(b) and b["type"] == t)
+	var out := [
+		{"label": "Un lit pour lui", "ok": team_cap() - 4 > team},
+		{"label": "Des réserves de nourriture", "ok": stock.get("food", 0) + stock.get("meal", 0) >= 5 * (team + 1)},
+		{"label": "Un feu de camp", "ok": owned.call("campfire")},
+	]
+	if team >= 5:
+		out.append({"label": "Des défenses (tour, palissade ou gardes)", "ok": owned.call("tower") or owned.call("palisade") or owned.call("stonewall") or villagers.any(func(v): return v.occupation == "guard")})
+	if n.traits.has("glutton"):
+		out.append({"label": "De bons repas (Glouton)", "ok": stock.get("meal", 0) >= 5})
+	if n.traits.has("coward"):
+		out.append({"label": "Des gardes armés (Peureux)", "ok": villagers.any(func(v): return v.occupation == "guard" and v.weapon != "")})
+	return out
+
+
+func satisfaction(n: Villager) -> float:
+	var ne := needs_of(n)
+	return float(ne.filter(func(x): return x["ok"]).size()) / float(ne.size())
+
+
+## Confiance requise : 70 % si rien ne lui convient, 40 % si tout lui convient.
+func recruit_threshold(n: Villager) -> int:
+	return roundi(70.0 - 30.0 * satisfaction(n))
+
+
+func interact(by: Villager, n: Villager, what: String) -> void:
+	var charm := float(Data.PEOPLES[by.people].get("charm", 1.0)) * (1.15 if by.people == n.people and by.people != "human" else 1.0)
+	var need := (0.75 + 0.75 * satisfaction(n)) * charm
+	var day := clock.day()
+	match what:
+		"chat":
+			if n.last_chat_day == day:
+				toast("%s a déjà discuté avec vous aujourd'hui." % n.vname)
+				return
+			n.last_chat_day = day
+			var gain := roundi(8.0 * need)
+			n.trust = min(100.0, n.trust + gain)
+			var t: String = n.traits[randi() % n.traits.size()] if not n.traits.is_empty() else ""
+			var unmet = needs_of(n).filter(func(x): return not x["ok"])
+			toast("%s : « %s » (+%d confiance)%s" % [n.vname, Data.TRAITS[t]["line"] if t != "" else "Bonjour.", gain, ("\nAimerait : " + unmet[0]["label"].to_lower()) if not unmet.is_empty() else ""])
+			by.gain_xp("build", 2.0)
+		"gift":
+			var have: int = by.inv.count("food") + stock.get("food", 0)
+			if have < 3:
+				toast("Il faut 3 nourriture pour faire un cadeau.")
+				return
+			var from_bag: int = min(3, by.inv.count("food"))
+			by.inv.remove("food", from_bag)
+			take_from_stock("food", 3 - from_bag)
+			if int(n.gifts[0]) != day:
+				n.gifts = [day, 0]
+			n.gifts[1] = int(n.gifts[1]) + 1
+			var gain: int = max(1, roundi(10.0 * n.mul("gift") * need / float(n.gifts[1])))
+			n.trust = min(100.0, n.trust + gain)
+			faction_event(n.hamlet_id, Data.FACTION_EVENTS["gift"], "Vous avez offert un cadeau à %s" % n.vname)
+			toast("%s accepte votre cadeau (+%d confiance)%s" % [n.vname, gain, " ; les cadeaux du jour comptent de moins en moins" if int(n.gifts[1]) > 1 else ""])
+		"recruit":
+			recruit(n)
+
+
+func recruit(n: Villager) -> bool:
+	if is_hostile(n):
+		toast("%s refuse : sa faction vous est hostile." % n.vname)
+		return false
+	var need := recruit_threshold(n)
+	if n.trust < need:
+		toast("%s ne vous fait pas encore assez confiance (%d %% requis : répondez à ses besoins pour l'abaisser)." % [n.vname, need])
+		return false
+	if team_size() >= team_cap():
+		toast("Équipe complète (%d/%d) : construisez des maisons pour accueillir %s." % [team_size(), team_cap(), n.vname])
+		return false
+	npcs.erase(n)
+	n.recruited = true
+	n.occupation = "free"
+	var h := hamlet_by_id(n.hamlet_id)
+	if not h.is_empty():
+		h["pop"] = max(0, int(h["pop"]) - 1)
+		if h["rel"] < Data.REL_ALLY:
+			faction_event(h["id"], Data.FACTION_EVENTS["recruit"], "Vous avez recruté %s" % n.vname)
+	n.hamlet_id = 0
+	n.home = Vector2i(-1, -1)
+	n.visit_until = 0.0
+	n.hunger = 70.0
+	n.energy = 80.0
+	n.health = n.max_health()
+	n.clear_orders()
+	n.visible = true
+	n.label.add_theme_color_override("font_color", Color.WHITE)
+	for g in [n.weapon, n.armor, n.bag_gear]:
+		if g != "":
+			armory[g] = armory.get(g, 0) + 1
+	n.weapon = ""
+	n.armor = ""
+	n.set_bag("")
+	villagers.append(n)
+	distribute_gear()
+	ui.refresh_team()
+	log_msg("%s rejoint le village !" % n.vname, "confirm")
+	return true
+
+
+# ================================================================ Factions, hostilité, raids
+
+func hamlet_by_id(id: int) -> Dictionary:
+	for h in hamlets:
+		if h["id"] == id:
+			return h
+	return {}
+
+
+func hamlet_at(t: Vector2i) -> Dictionary:
+	for h in hamlets:
+		if absi(h["x"] - t.x) <= 1 and absi(h["y"] - t.y) <= 1:
+			return h
+	var bid: int = world.buildings.get(t, 0)
+	if bid and buildings.has(bid) and not own(buildings[bid]):
+		return hamlet_by_id(int(buildings[bid]["owner"]))
+	return {}
+
+
+func faction_event(hid: int, delta: int, text: String) -> void:
+	var h := hamlet_by_id(hid)
+	if h.is_empty():
+		return
+	var before := Data.relation_label(h["rel"])
+	h["rel"] = clamp(float(h["rel"]) + delta, -100.0, 100.0)
+	h["memory"] = ([{"day": clock.day() + 1, "text": text, "delta": delta}] + h["memory"]).slice(0, 6)
+	var after := Data.relation_label(h["rel"])
+	if after != before:
+		log_msg("%s : relation %s." % [h["name"], after.to_lower()], "error" if h["rel"] < 0 else "confirm")
+
+
+func is_hostile(n: Villager) -> bool:
+	if n.recruited or n.dead:
+		return false
+	return n.raider or n.aggro or (n.hamlet_id != 0 and float(hamlet_by_id(n.hamlet_id).get("rel", 0.0)) <= Data.REL_HOSTILE)
+
+
+## Le village frappe un inconnu paisible : il riposte, et sa faction s'en souvient.
+func npc_attacked(n: Villager) -> void:
+	n.aggro = true
+	faction_event(n.hamlet_id, Data.FACTION_EVENTS["attack"], "Vous avez attaqué %s" % n.vname)
+
+
+func kill_npc(n: Villager, by: Villager) -> void:
+	if n.dead:
+		return
+	n.dead = true
+	npcs.erase(n)
+	if n.hamlet_id != 0 and not n.raider:
+		var h := hamlet_by_id(n.hamlet_id)
+		if not h.is_empty():
+			h["pop"] = max(0, int(h["pop"]) - 1)
+		faction_event(n.hamlet_id, Data.FACTION_EVENTS["kill"], "Vous avez tué %s" % n.vname)
+	if n.loot > 0:
+		coins += n.loot
+		float_text("+%d pièces" % n.loot, n.position + Vector2(-14, -24), "gold")
+	if by:
+		by.gain_xp("combat", 25.0, 2)
+	var title := npc_title(n)
+	toast(("%s est tombé." % (title.substr(0, 1).to_upper() + title.substr(1))) if n.raider else "%s est mort%s." % [n.vname, "" if n.gender == "m" else "e"])
+	var tw := create_tween()
+	tw.tween_property(n, "modulate:a", 0.0, 0.5)
+	tw.tween_callback(n.queue_free)
+	if n.raider and not npcs.any(func(x): return x.raider):
+		log_msg("Le raid est repoussé !", "confirm")
+
+
+## Cible d'un ennemi : le villageois le plus proche (dehors, sur sa couche).
+func npc_target(n: Villager, sight_r: int) -> Villager:
+	var best: Villager = null
+	var bd := sight_r + 1
+	for v in villagers:
+		if v.z != n.z or v.sheltered() or v.grace > 0.0:
+			continue
+		var d: int = absi(v.tile.x - n.tile.x) + absi(v.tile.y - n.tile.y) + (6 if v.down else 0)
+		if d < bd:
+			bd = d
+			best = v
+	return best
+
+
+## Ennemi à portée d'un villageois : bête ou inconnu hostile.
+func foe_near(v: Villager, rng: int, prefer = null):
+	if prefer != null and is_instance_valid(prefer) and not prefer.dead and prefer.z == v.z:
+		if max(absi(prefer.tile.x - v.tile.x), absi(prefer.tile.y - v.tile.y)) <= rng:
+			return prefer
+	var best = beast_near(v.tile, rng, null, v.z)
+	var bd: int = 999 if best == null else max(absi(best.tile.x - v.tile.x), absi(best.tile.y - v.tile.y))
+	for n in npcs:
+		if n.z != v.z or n.dead or not is_hostile(n):
+			continue
+		var d: int = max(absi(n.tile.x - v.tile.x), absi(n.tile.y - v.tile.y))
+		if d <= rng and d < bd:
+			bd = d
+			best = n
+	return best
+
+
+func wall_at(p: Vector2i) -> Dictionary:
+	var bid: int = world.buildings.get(p, 0)
+	if bid and buildings.has(bid):
+		var b: Dictionary = buildings[bid]
+		if b["built"] and own(b) and Data.BUILDINGS[b["type"]].has("hp"):
+			return b
+	return {}
+
+
+func gate_at(p: Vector2i) -> bool:
+	var b := wall_at(p)
+	return not b.is_empty() and Data.BUILDINGS[b["type"]].get("gate", false)
+
+
+## Rempart à abattre pour un pillard bloqué : le plus proche qu'il peut atteindre.
+func wall_for(n: Villager) -> Dictionary:
+	var walls := buildings.values().filter(func(b): return b["built"] and own(b) and Data.BUILDINGS[b["type"]].has("hp"))
+	walls.sort_custom(func(a, b): return Vector2(a["x"], a["y"]).distance_squared_to(Vector2(n.tile)) < Vector2(b["x"], b["y"]).distance_squared_to(Vector2(n.tile)))
+	for b in walls.slice(0, 6):
+		if not world.path_next_to(n.tile, Vector2i(b["x"], b["y"])).is_empty():
+			return b
+	return {}
+
+
+## Un rempart encaisse un coup ; renvoie vrai s'il tombe.
+func damage_building(b: Dictionary, n: float) -> bool:
+	if not b.has("hp"):
+		return false
+	b["hp"] = float(b["hp"]) - n
+	var node: Dictionary = bnodes.get(b["id"], {})
+	if node.has("sprite"):
+		node["sprite"].modulate = Color(1, 0.6, 0.6)
+		create_tween().tween_property(node["sprite"], "modulate", Color.WHITE, 0.2)
+	if b["hp"] > 0.0:
+		return false
+	b["delivered"] = {}
+	remove_building(b)
+	log_msg("Rempart détruit : %s." % Data.BUILDINGS[b["type"]]["name"], "error")
+	return true
+
+
+## Direction depuis le camp, en toutes lettres.
+func direction(p: Vector2i) -> String:
+	var names := ["à l'est", "au sud-est", "au sud", "au sud-ouest", "à l'ouest", "au nord-ouest", "au nord", "au nord-est"]
+	var c := camp_center()
+	var i := roundi(atan2(p.y - c.y, p.x - c.x) / (PI / 4.0))
+	return names[(i + 8) % 8]
+
+
+func _update_society(dt: float) -> void:
+	var day := clock.day()
+	var hour := clock.hour()
+	if day != last_day:
+		last_day = day
+		for h in hamlets:
+			if h["rel"] != 0.0:
+				h["rel"] += -1.0 if h["rel"] > 0.0 else 1.0
+		raid_hour = randi_range(9, 20)
+		# Un voyageur ignoré trop longtemps repart
+		for n in npcs.duplicate():
+			if n.hamlet_id == 0 and not n.raider and day - n.arrived_day >= 7:
+				npcs.erase(n)
+				n.queue_free()
+				log_msg("%s est reparti%s, faute d'avoir trouvé sa place ici." % [n.vname, "" if n.gender == "m" else "e"])
+	# Un nouveau voyageur tous les 3 jours, en journée
+	if day >= next_stranger_day and hour >= 7.0 and hour < 17.0:
+		next_stranger_day = day + 3
+		if npcs.filter(func(x): return x.hamlet_id == 0 and not x.raider).size() < 3 and spawn_stranger():
+			log_msg("Quelqu'un a été aperçu près du camp…")
+	# Raids
+	if day >= next_raid_day and hour >= raid_hour:
+		next_raid_day = day + 4
+		spawn_raid()
+	# Les pillards repartent au matin du surlendemain
+	if hour >= 6.0 and hour < 7.0:
+		for n in npcs.duplicate():
+			if n.raider and day - n.arrived_day >= 2:
+				npcs.erase(n)
+				n.queue_free()
+	_update_visitors()
+	_update_towers(dt)
+
+
+## Visiteurs curieux : un habitant d'un hameau ami vient parfois voir le village.
+func _update_visitors() -> void:
+	for n in npcs:
+		if n.visit_until > 0.0 and clock.minutes > n.visit_until:
+			n.visit_until = 0.0
+			if n.home_before.x >= 0:
+				n.home = n.home_before
+			n.home_before = Vector2i(-1, -1)
+	var day := clock.day()
+	if visitor_day == day or clock.hour() < 9.0 or clock.hour() > 15.0:
+		return
+	visitor_day = day
+	if randf() > 0.6:
+		return
+	var curious := npcs.filter(func(n): return n.hamlet_id != 0 and not n.raider and not is_hostile(n) and n.visit_until == 0.0)
+	if curious.is_empty():
+		return
+	var n: Villager = curious[randi() % curious.size()]
+	n.home_before = n.home
+	n.home = world.nearest_free(camp_center() + Vector2i(4, 3))
+	n.path = world.path(n.tile, n.home)
+	n.task = {"kind": "move", "stand": n.home}
+	n.visit_until = clock.minutes + 8.0 * 60.0
+	var h := hamlet_by_id(n.hamlet_id)
+	log_msg("%s%s, curieux, vient voir le village." % [n.vname, " de " + h["name"] if not h.is_empty() else ""])
+
+
+## Tours de guet : tirent sur les loups et les ennemis à 5 cases.
+func _update_towers(dt: float) -> void:
+	tower_cd -= dt
+	if tower_cd > 0.0:
+		return
+	tower_cd = 1.5
+	for b in buildings.values():
+		if not (b["built"] and own(b) and b["type"] == "tower"):
+			continue
+		var t := Vector2i(b["x"], b["y"])
+		var target = null
+		for bst in beasts:
+			if not bst.dead and bst.z == 0 and bst.kind != "deer" and Vector2(bst.tile).distance_to(Vector2(t)) <= 5.0:
+				target = bst
+				break
+		if target == null:
+			for n in npcs:
+				if not n.dead and is_hostile(n) and Vector2(n.tile).distance_to(Vector2(t)) <= 5.0:
+					target = n
+					break
+		if target == null:
+			continue
+		shoot_fx(Villager.px(t) + Vector2(0, -20), target.position)
+		if target is Beast:
+			target.hurt(8.0, null)
+		else:
+			target.hurt(8.0, "la tour", null)
+
+
+## Pillards (ou guerriers d'un village ennemi) qui arrivent par un bord de la carte.
+func spawn_raid(from: Dictionary = {}) -> void:
+	var enemy := from
+	if enemy.is_empty():
+		var foes := hamlets.filter(func(h): return h["rel"] <= Data.REL_ENEMY)
+		if not foes.is_empty() and randf() < 0.5:
+			enemy = foes[randi() % foes.size()]
+	var goblins := enemy.is_empty() and randf() < 0.5
+	var n: int = min(6, 2 + clock.day() / 6) + (2 if goblins else 0)
+	# Bords de carte atteignables depuis le camp (en abattant les remparts au besoin)
+	var start := Vector2i(-1, -1)
+	var c := world.nearest_free(camp_center() + Vector2i(0, 1))
+	var seen := {c: true}
+	var queue: Array[Vector2i] = [c]
+	var edges: Array[Vector2i] = []
+	var head := 0
+	while head < queue.size():
+		var q: Vector2i = queue[head]
+		head += 1
+		if q.x <= 1 or q.y <= 1 or q.x >= world.W - 2 or q.y >= world.H - 2:
+			edges.append(q)
+		for d in World.DIRS4:
+			var nb: Vector2i = q + d
+			if seen.has(nb) or not world.inside(nb) or not world.can_step(q, nb):
+				continue
+			if not world.walkable(nb) and wall_at(nb).is_empty():
+				continue
+			seen[nb] = true
+			queue.append(nb)
+	if edges.is_empty():
+		return
+	start = edges[randi() % edges.size()]
+	raid_size = n
+	for v in villagers:
+		if v.sleeping and v.weapon != "":
+			v._wake()
+	var late := clock.day() >= 15
+	for i in n:
+		var p := world.nearest_free(start + Vector2i(i % 3 - 1, i / 3))
+		var nm: String = enemy["name"] + " (guerrier)" if not enemy.is_empty() else "Gobelin" if goblins else "Pillard"
+		var r := _new_npc(nm, p)
+		r.raider = true
+		r.hamlet_id = int(enemy.get("id", 0))
+		r.traits = []
+		r.skills = {"combat": randf_range(60.0, 200.0 + clock.day() * 15.0)}
+		r.weapon = ["club", "spear", "shortbow"][randi() % 3]
+		r.armor = "hidearmor" if not goblins and randf() < 0.5 else ""
+		r.health = r.max_health() * (0.45 if goblins else 0.8)
+		r.loot = randi_range(3, 10) if not goblins else randi_range(1, 5)
+		if goblins:
+			r.sprite.modulate = Color(0.6, 0.9, 0.45)
+	log_msg(("%s attaque votre village %s !" % [enemy["name"], direction(start)]) if not enemy.is_empty() else ("Une bande de gobelins approche %s !" % direction(start)) if goblins else ("Des pillards approchent %s !" % direction(start)), "error")
+
+
+# ================================================================ Hameaux et villes
+
+func _hamlet_save(h: Dictionary) -> Dictionary:
+	var out := h.duplicate(true)
+	return out
+
+
+func _hamlet_load(d: Dictionary) -> Dictionary:
+	var h := d.duplicate(true)
+	for k in ["id", "x", "y", "pop", "built", "tier"]:
+		h[k] = int(h.get(k, 0))
+	h["rel"] = float(h.get("rel", 0.0))
+	h["wealth"] = float(h.get("wealth", 0.0))
+	return h
+
+
+## Toutes les heures de jeu : les hameaux se fondent, coupent du bois et grandissent sans le joueur.
+func _evolve() -> void:
+	var big := world.W * world.H > 6000
+	var maxh: int = min(7 if big else 4, 1 + clock.day() / (3 if big else 5))
+	if hamlets.filter(func(h): return not h.get("city", false)).size() < maxh and randf() < 0.12:
+		_found_hamlet(false)
+	for h in hamlets:
+		_grow_hamlet(h, false)
+
+
+func _found_hamlet(city: bool) -> Dictionary:
+	var used := hamlets.map(func(h): return h["name"])
+	var names: Array = (Data.CITY_NAMES if city else Data.HAMLET_NAMES).filter(func(n): return not used.has(n))
+	if names.is_empty():
+		return {}
+	var min_dist: int = max(28, world.W / 3) if city else 22
+	var start := world.nearest_free(spawn + Vector2i(0, 1))
+	for tries in (400 if city else 150):
+		var p := Vector2i(randi_range(3, world.W - 4), randi_range(3, world.H - 4))
+		if world.at(p.x, p.y) != World.T.GRASS or not world.walkable(p) or world.buildings.has(p):
+			continue
+		if absi(p.x - spawn.x) + absi(p.y - spawn.y) < min_dist:
+			continue
+		if hamlets.any(func(h): return absi(h["x"] - p.x) + absi(h["y"] - p.y) < 18) or dens.any(func(d): return absi(d["x"] - p.x) + absi(d["y"] - p.y) < 8):
+			continue
+		var water := 0
+		for j in range(-3, 4):
+			for i in range(-3, 4):
+				if world.at(p.x + i, p.y + j) == World.T.WATER:
+					water += 1
+		if water > 6 or world.path(start, p).is_empty():
+			continue
+		var h := {"id": next_id, "name": names[0], "x": p.x, "y": p.y, "pop": 1, "wealth": 0.0, "built": 0, "tier": 0,
+			"rel": float(randi_range(-10, 10)), "memory": [], "people": ["human", "human", "dwarf", "elf", "beastkin"][randi() % 5], "city": city, "trade": 0}
+		next_id += 1
+		hamlets.append(h)
+		_add_building("campfire", p, true, false, h["id"])
+		_spawn_resident(h)
+		if city:
+			h["tier"] = 2
+			for k in 9:
+				h["wealth"] = 999.0
+				_grow_hamlet(h, true)
+			h["pop"] = max(int(h["pop"]), 8)
+			for k in 3:
+				_spawn_resident(h)
+		elif fog.is_explored(p):
+			log_msg("Un hameau, %s, s'est installé %s." % [h["name"], direction(p)])
+		return h
+	return {}
+
+
+func _spawn_resident(h: Dictionary) -> void:
+	var nm := _free_npc_name()
+	if nm == "":
+		nm = "Habitant de %s" % h["name"]
+	var p := world.nearest_free(Vector2i(h["x"] + 1, h["y"] + 1))
+	var n := _new_npc(nm, p, h["people"] if randf() < 0.8 else "human")
+	n.hamlet_id = h["id"]
+	n.trust = randf_range(0.0, 12.0)
+	n.home = world.nearest_free(Vector2i(h["x"], h["y"] + 2))
+
+
+func _grow_hamlet(h: Dictionary, quiet: bool) -> void:
+	if int(h["pop"]) <= 0 and not npcs.any(func(n): return n.hamlet_id == h["id"]):
+		return
+	# Les habitants coupent un arbre ou cassent un rocher près du hameau (jamais près du camp)
+	var target := Vector2i(-1, -1)
+	var bd := 999
+	for o in world.objects:
+		var ob: Dictionary = world.objects[o]
+		if ob["type"] == "bush":
+			continue
+		var d: int = absi(o.x - h["x"]) + absi(o.y - h["y"])
+		if d > 10 or d >= bd or absi(o.x - spawn.x) + absi(o.y - spawn.y) < 14 or reserved.has(o):
+			continue
+		bd = d
+		target = o
+	if target.x >= 0:
+		remove_object(target, 0)
+		h["wealth"] += 1.0
+	else:
+		h["wealth"] += 0.5
+	if h["wealth"] < 3 + int(h["built"]) * 2:
+		return
+	var type: String = Data.HAMLET_PLAN[int(h["built"]) % Data.HAMLET_PLAN.size()]
+	for tries in 60:
+		var p := Vector2i(h["x"] + randi_range(-5, 5), h["y"] + randi_range(-5, 5))
+		if absi(p.x - h["x"]) + absi(p.y - h["y"]) < 2 or not _free_spot(type, p):
+			continue
+		_add_building(type, p, true, false, h["id"])
+		h["wealth"] = 0.0
+		h["built"] = int(h["built"]) + 1
+		if type == "hut":
+			h["pop"] = int(h["pop"]) + 1
+			if npcs.filter(func(n): return n.hamlet_id == h["id"]).size() < 4:
+				_spawn_resident(h)
+			var tier := 2 if h["pop"] >= 9 else 1 if h["pop"] >= 5 else 0
+			if tier > int(h["tier"]):
+				h["tier"] = tier
+				if not quiet and fog.is_explored(Vector2i(h["x"], h["y"])):
+					log_msg("%s devient un %s (%d habitants)." % [h["name"], Data.HAMLET_TIERS[tier].to_lower(), h["pop"]])
+		return
+
+
+## Emplacement libre pour un bâtiment de hameau (sans brouillard ni règles du joueur).
+func _free_spot(type: String, at: Vector2i) -> bool:
+	var bp: Dictionary = Data.BUILDINGS[type]
+	for dy in bp["h"]:
+		for dx in bp["w"]:
+			var c := at + Vector2i(dx, dy)
+			if not world.walkable(c) or world.at(c.x, c.y) != World.T.GRASS or world.buildings.has(c) or world.is_ramp(c) or world.height_at(c) != world.height_at(at):
+				return false
+			if villagers.any(func(v): return v.tile == c) or npcs.any(func(v): return v.tile == c):
+				return false
+	return true
+
+
+## Une ressource disparaît (coupée par un hameau).
+func remove_object(p: Vector2i, z: int) -> void:
+	var w := layer(z)
+	w.objects.erase(p)
+	w.set_blocked(p, false)
+	var s: Sprite2D = layer_sprites[z].get(p)
+	layer_sprites[z].erase(p)
+	if s:
+		s.queue_free()
+
+
+# ================================================================ Argent et commerce
+
+func market(h: Dictionary) -> Dictionary:
+	if not h.has("market") or int(h["market"].get("day", -1)) != clock.day():
+		h["market"] = Data.fresh_market((1 if h.get("city", false) else 0) + int(h["tier"]), clock.day())
+	return h["market"]
+
+
+## Quelqu'un du village est-il sur place (à moins de 10 cases) pour commercer ?
+func trader_at(h: Dictionary) -> Villager:
+	for v in villagers:
+		if v.z == 0 and not v.down and absi(v.tile.x - h["x"]) + absi(v.tile.y - h["y"]) <= 10:
+			return v
+	return null
+
+
+## Acheter (n > 0) ou vendre (n < 0) une ressource ou une pièce d'équipement.
+func trade(h: Dictionary, what: String, n: int) -> String:
+	if h["rel"] <= Data.REL_HOSTILE:
+		return "%s refuse de commercer avec vous." % h["name"]
+	if trader_at(h) == null:
+		return "Personne du village n'est à %s pour commercer." % h["name"]
+	var m := market(h)
+	var gear := Data.GEAR_VALUE.has(what)
+	var base: int = Data.GEAR_VALUE[what] if gear else Data.VALUE[what]
+	var rel: float = h["rel"]
+	if n > 0:
+		var pool: Dictionary = m["gear"] if gear else m["items"]
+		n = min(n, int(pool.get(what, 0)))
+		if n <= 0:
+			return "Plus rien à vendre de ce côté."
+		var price := Data.buy_price(base, rel) * n
+		if coins < price:
+			return "Il vous manque %d pièces." % (price - coins)
+		if not gear and space_for(what) < n:
+			return "Pas de place au stock."
+		coins -= price
+		m["coins"] = int(m["coins"]) + price
+		pool[what] = int(pool[what]) - n
+		if gear:
+			armory[what] = armory.get(what, 0) + n
+			distribute_gear()
+		else:
+			stock[what] = stock.get(what, 0) + n
+		_trade_goodwill(h, price)
+		play_sfx("coins")
+		ui.refresh_top()
+		return "Acheté : %d %s pour %d pièces." % [n, Data.gear_info(what)["name"] if gear else Data.item_name(what), price]
+	n = -n
+	if gear:
+		return "Le hameau n'achète pas d'équipement."
+	var price := Data.sell_price(base, rel) * n
+	if int(m["coins"]) < price:
+		return "%s n'a plus que %d pièces." % [h["name"], m["coins"]]
+	if stock.get(what, 0) < n:
+		return "Il vous manque %d %s." % [n - stock.get(what, 0), Data.item_name(what)]
+	stock[what] -= n
+	coins += price
+	m["coins"] = int(m["coins"]) - price
+	m["items"][what] = int(m["items"].get(what, 0)) + n
+	_trade_goodwill(h, price)
+	play_sfx("coins")
+	ui.refresh_top()
+	return "Vendu : %d %s pour %d pièces." % [n, Data.item_name(what), price]
+
+
+## Le commerce rapproche : +1 de relation par tranche de 40 pièces échangées (jusqu'à « Amical »).
+func _trade_goodwill(h: Dictionary, price: int) -> void:
+	h["trade"] = int(h.get("trade", 0)) + price
+	while h["trade"] >= 40:
+		h["trade"] -= 40
+		if h["rel"] < 40.0:
+			h["rel"] += 1.0

@@ -77,9 +77,13 @@ const BUILDINGS := {
 	"granary": {"name": "Grenier", "desc": "+200 places de nourriture ; rien n'y pourrit", "w": 1, "h": 1, "cost": {"wood": 20, "stone": 8}, "work": 7.0, "tex": "b-granary", "storage": 200, "kind": "food"},
 	"mine": {"name": "Entrée de mine", "desc": "Descend au sous-sol : grottes, fer, or (et araignées)", "w": 1, "h": 1, "cost": {"wood": 15, "stone": 5}, "work": 6.0, "tex": "b-mine", "walkable": true},
 	"stairs": {"name": "Escalier", "desc": "Relie la plaine et un plateau (à poser au pied ou au bord d'une falaise)", "w": 1, "h": 1, "cost": {"stone": 6}, "work": 4.0, "tex": "b-stairs", "walkable": true},
+	"palisade": {"name": "Palissade", "desc": "Mur de bois (60 PV) : bloque loups et pillards", "w": 1, "h": 1, "cost": {"wood": 3}, "work": 1.2, "tex": "b-palisade", "hp": 60},
+	"gate": {"name": "Porte", "desc": "Tes villageois passent, les ennemis non (100 PV)", "w": 1, "h": 1, "cost": {"wood": 8, "stone": 2}, "work": 2.5, "tex": "b-gate", "walkable": true, "gate": true, "hp": 100},
+	"stonewall": {"name": "Mur de pierre", "desc": "Rempart solide (160 PV). Demande de la pierre taillée (au marché)", "w": 1, "h": 1, "cost": {"block": 2}, "work": 2.5, "tex": "b-stonewall", "hp": 160},
+	"tower": {"name": "Tour de guet", "desc": "Tire sur les loups et pillards à 5 cases, voit loin, éclaire un peu", "w": 1, "h": 1, "cost": {"wood": 20, "stone": 15}, "work": 9.0, "tex": "b-tower", "light": 2.5, "tower": true},
 	"vault": {"name": "Réserve", "desc": "+150 places : fer, or, peaux", "w": 1, "h": 1, "cost": {"wood": 12, "stone": 12}, "work": 6.0, "tex": "b-vault", "storage": 150, "kind": "goods"},
 }
-const BUILD_ORDER := ["stock", "campfire", "hut", "stairs", "mine", "field", "woodpile", "stoneyard", "granary", "vault"]
+const BUILD_ORDER := ["stock", "campfire", "hut", "stairs", "mine", "field", "palisade", "gate", "stonewall", "tower", "woodpile", "stoneyard", "granary", "vault"]
 
 # ---------------------------------------------------------------- Occupations et compétences
 
@@ -177,3 +181,101 @@ static func gear_part(id: String) -> String:
 ## Savoir-faire : dépecer les bêtes donne des peaux.
 static func can_skin(v) -> bool:
 	return v != null and v.level("combat") >= 3
+
+
+# ---------------------------------------------------------------- Société
+
+## Traits de personnalité : chaque inconnu en a deux (jamais contradictoires), certains négatifs.
+const TRAITS := {
+	"hardworking": {"name": "Travailleur", "good": true, "desc": "Travaille 25 % plus vite", "work": 1.25, "line": "Donne-moi du travail, je m'ennuie."},
+	"lazy": {"name": "Paresseux", "good": false, "desc": "Travaille 25 % moins vite, se fatigue vite", "work": 0.75, "energy": 1.3, "line": "On ne pourrait pas faire une sieste d'abord ?"},
+	"glutton": {"name": "Glouton", "good": false, "desc": "A faim 40 % plus vite, adore les cadeaux", "hunger": 1.4, "gift": 1.6, "line": "Tu n'aurais pas quelque chose à manger ?"},
+	"frugal": {"name": "Sobre", "good": true, "desc": "A faim 25 % moins vite", "hunger": 0.75, "line": "Je me contente de peu."},
+	"strong": {"name": "Costaud", "good": true, "desc": "Frappe 60 % plus fort", "damage": 1.6, "line": "Les loups ? Qu'ils viennent."},
+	"coward": {"name": "Peureux", "good": false, "desc": "Frappe 2 fois moins fort", "damage": 0.5, "line": "Tu as entendu ce bruit ?!"},
+	"fast": {"name": "Vif", "good": true, "desc": "Se déplace 20 % plus vite", "move": 1.2, "line": "Je cours plus vite que le vent."},
+	"slow": {"name": "Lent", "good": false, "desc": "Se déplace 20 % moins vite", "move": 0.8, "line": "Doucement… on a tout le temps."},
+}
+const TRAIT_PAIRS := [["hardworking", "lazy"], ["glutton", "frugal"], ["strong", "coward"], ["fast", "slow"]]
+
+
+static func roll_traits() -> Array:
+	var pairs := TRAIT_PAIRS.duplicate()
+	pairs.shuffle()
+	return [pairs[0][randi() % 2], pairs[1][randi() % 2]]
+
+
+## Peuples (mi-fantastiques) : le chef en choisit un ; les inconnus et les hameaux aussi.
+const PEOPLES := {
+	"human": {"name": "Humain", "desc": "Ni forces ni faiblesses : bon en tout."},
+	"dwarf": {"name": "Nain des roches", "desc": "Minage +25 %, robuste (+20 % PV), mais lent (−15 %).", "stone": 0.25, "hp": 0.2, "move": 0.85},
+	"elf": {"name": "Elfe sylvestre", "desc": "Cueillette +20 %, +1 portée à l'arc, vue +2 ; fragile (−15 % PV).", "food": 0.2, "range": 1, "hp": -0.15, "sight": 2},
+	"beastkin": {"name": "Homme-bête", "desc": "Dégâts +25 %, rapide (+10 %) ; les inconnus s'en méfient (confiance −20 %).", "dmg": 0.25, "move": 1.1, "charm": 0.8},
+}
+const PEOPLE_ORDER := ["human", "dwarf", "elf", "beastkin"]
+const STRANGER_NAMES := ["Mira", "Bran", "Solen", "Yaro", "Tess", "Ilka", "Doran", "Nell", "Rook", "Avi", "Lio", "Sanna", "Oren", "Kira", "Fenn", "Lysa", "Corin", "Maelis", "Tobin", "Wren"]
+const HAMLET_NAMES := ["Bellerive", "Hautval", "Mirefeuille", "Pierrebrune", "Valombre", "Combe-Grise", "Fondrille", "Ormeval"]
+const CITY_NAMES := ["Hautemarche", "Port-Brume", "Lunevault", "Pierreclaire"]
+const HAMLET_TIERS := ["Hameau", "Village", "Bourg"]
+const HAMLET_PLAN := ["hut", "stock", "field", "hut", "campfire", "hut", "palisade", "hut", "tower", "hut"]
+
+## Relations avec les factions (-100 à 100).
+const REL_ENEMY := -50
+const REL_HOSTILE := -15
+const REL_FRIENDLY := 15
+const REL_ALLY := 50
+const FACTION_EVENTS := {"gift": 4, "recruit": -6, "attack": -25, "kill": -40, "den": 10}
+
+
+static func relation_label(r: float) -> String:
+	if r <= REL_ENEMY:
+		return "Ennemi"
+	if r <= REL_HOSTILE:
+		return "Hostile"
+	if r < REL_FRIENDLY:
+		return "Neutre"
+	if r < REL_ALLY:
+		return "Amical"
+	return "Allié"
+
+
+static func relation_color(r: float) -> Color:
+	if r <= REL_ENEMY:
+		return Color("#ff5a4a")
+	if r <= REL_HOSTILE:
+		return Color("#f08a5a")
+	if r < REL_FRIENDLY:
+		return Color("#d8d2c0")
+	if r < REL_ALLY:
+		return Color("#a8e39a")
+	return Color("#7fd6ff")
+
+
+# ---------------------------------------------------------------- Argent et commerce
+
+const VALUE := {"wood": 2, "stone": 2, "food": 3, "meal": 6, "plank": 8, "block": 8, "hide": 6, "iron": 10, "gold": 25,
+	"fang": 8, "resin": 6, "herb": 5, "potion": 20, "gem": 30, "mana": 35}
+const GEAR_VALUE := {"club": 15, "spear": 25, "shortbow": 30, "hidearmor": 30, "hidebag": 25, "leatherbag": 40}
+
+
+## Le hameau vend plus cher qu'il n'achète ; un allié fait de meilleurs prix.
+static func buy_price(base: int, rel: float) -> int:
+	return max(1, ceili(base * 1.3 * (1.0 - clamp(rel, -50.0, 100.0) / 400.0)))
+
+
+static func sell_price(base: int, rel: float) -> int:
+	return max(1, floori(base * 0.7 * (1.0 + clamp(rel, -50.0, 100.0) / 400.0)))
+
+
+## Marché d'un hameau, renouvelé chaque jour selon sa taille.
+static func fresh_market(tier: int, day: int) -> Dictionary:
+	var r := func(n: float) -> int: return roundi(n * randf_range(0.6, 1.4))
+	var items := {"food": r.call(20 + 10 * tier), "wood": r.call(15 + 10 * tier), "stone": r.call(10 + 10 * tier), "hide": r.call(2 + tier), "herb": r.call(2 + tier)}
+	if tier >= 1:
+		items.merge({"iron": r.call(4), "potion": r.call(2), "plank": r.call(6), "meal": r.call(6)})
+	if tier >= 2:
+		items.merge({"gem": r.call(1) + 1, "gold": r.call(2), "block": r.call(6)})
+	var gear := {"club": 1, "spear": 2 if tier >= 1 else 1, "hidearmor": 1}
+	if tier >= 1:
+		gear.merge({"shortbow": 1, "hidebag": 1})
+	return {"coins": 80 + 70 * tier, "items": items, "gear": gear, "day": day}

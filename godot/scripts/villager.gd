@@ -31,6 +31,22 @@ var gear_lock := false
 var down := false
 var down_left := 0.0  # minutes de jeu avant de se relever
 var grace := 0.0  # minutes de jeu de répit après s'être relevé
+var people := "human"
+var traits: Array = []
+# Inconnus (pas encore dans l'équipe) : habitants de hameau, voyageurs, pillards
+var recruited := true
+var trust := 0.0
+var hamlet_id := 0
+var raider := false
+var aggro := false  # attaqué par le village : il riposte
+var arrived_day := 0
+var home := Vector2i(-1, -1)
+var last_chat_day := -1
+var gifts := [-1, 0]  # [jour, cadeaux reçus ce jour-là]
+var loot := 0  # pièces portées (pillards)
+var visit_until := 0.0
+var home_before := Vector2i(-1, -1)
+var dead := false
 
 # État courant (non sauvegardé)
 var task := {}
@@ -117,7 +133,9 @@ func to_data() -> Dictionary:
 		"hunger": hunger, "energy": energy, "health": health, "inv": inv.to_data(),
 		"queue": queue.filter(func(o): return o["kind"] != "attack").map(func(o): return {"kind": o["kind"], "x": o["at"].x, "y": o["at"].y, "id": o.get("id", 0), "z": o.get("z", 0)}),
 		"x": tile.x, "y": tile.y, "z": z, "sleeping": sleeping, "weapon": weapon, "armor": armor, "bag": bag_gear,
-		"ww": weapon_wear, "aw": armor_wear, "lock": gear_lock, "down": down, "down_left": down_left}
+		"ww": weapon_wear, "aw": armor_wear, "lock": gear_lock, "down": down, "down_left": down_left,
+		"people": people, "traits": traits, "recruited": recruited, "trust": trust, "hamlet": hamlet_id, "raider": raider, "aggro": aggro,
+		"arrived": arrived_day, "home": [home.x, home.y], "chat": last_chat_day, "gifts": gifts, "loot": loot, "visit": visit_until, "home_before": [home_before.x, home_before.y]}
 
 
 func from_data(d: Dictionary) -> void:
@@ -144,6 +162,22 @@ func from_data(d: Dictionary) -> void:
 	gear_lock = d.get("lock", false)
 	down = d.get("down", false)
 	down_left = d.get("down_left", 0.0)
+	people = d.get("people", "human")
+	traits = d.get("traits", [])
+	recruited = d.get("recruited", true)
+	trust = float(d.get("trust", 0.0))
+	hamlet_id = int(d.get("hamlet", 0))
+	raider = d.get("raider", false)
+	aggro = d.get("aggro", false)
+	arrived_day = int(d.get("arrived", 0))
+	var hm: Array = d.get("home", [-1, -1])
+	home = Vector2i(int(hm[0]), int(hm[1]))
+	last_chat_day = int(d.get("chat", -1))
+	gifts = d.get("gifts", [-1, 0])
+	loot = int(d.get("loot", 0))
+	visit_until = float(d.get("visit", 0.0))
+	var hb: Array = d.get("home_before", [-1, -1])
+	home_before = Vector2i(int(hb[0]), int(hb[1]))
 	_resize_bag()
 
 
@@ -163,8 +197,32 @@ func gain_xp(skill: String, amount: float, rank := 1) -> void:
 
 ## Vitesse de travail (compétence, fatigue et faim).
 func work_speed(skill: String) -> float:
-	var s := 1.0 + Data.BONUS_PER_LEVEL * level(skill)
-	return s * (0.7 if weak() else 1.0)
+	var s := 1.0 + Data.BONUS_PER_LEVEL * level(skill) + float(Data.PEOPLES[people].get(skill, 0.0))
+	return s * mul("work") * (0.7 if weak() else 1.0)
+
+
+## Effet combiné des traits (1 = normal).
+func mul(k: String) -> float:
+	var m := 1.0
+	for t in traits:
+		m *= float(Data.TRAITS[t].get(k, 1.0))
+	return m
+
+
+func max_health() -> float:
+	return 100.0 * (1.0 + float(Data.PEOPLES[people].get("hp", 0.0)))
+
+
+func move_speed() -> float:
+	return SPEED * mul("move") * float(Data.PEOPLES[people].get("move", 1.0)) * (0.7 if weak() else 1.0)
+
+
+func damage_mult() -> float:
+	return mul("damage") * (1.0 + float(Data.PEOPLES[people].get("dmg", 0.0)))
+
+
+func traits_text() -> String:
+	return ", ".join(traits.map(func(t): return Data.TRAITS[t]["name"]))
 
 
 func weak() -> bool:
@@ -184,7 +242,11 @@ func sheltered() -> bool:
 
 
 func weapon_stats() -> Dictionary:
-	return Data.WEAPONS[weapon] if weapon != "" else Data.UNARMED
+	var w: Dictionary = Data.WEAPONS[weapon] if weapon != "" else Data.UNARMED
+	if int(w["range"]) > 1 and Data.PEOPLES[people].has("range"):
+		w = w.duplicate()
+		w["range"] = int(w["range"]) + int(Data.PEOPLES[people]["range"])
+	return w
 
 
 func _resize_bag() -> void:
@@ -213,11 +275,12 @@ func set_bag(id: String) -> void:
 func _combat(dt: float) -> bool:
 	var w := weapon_stats()
 	var target = task.get("beast") if task.get("kind", "") == "attack" else null
-	var foe: Beast = game.beast_near(tile, int(w["range"]), target, z)
+	var foe = game.foe_near(self, int(w["range"]), target)
 	if foe == null:
 		return false
 	var hurt_bad := health < 30.0
-	if foe.kind != "deer" and foe != target and (weapon == "" or hurt_bad):
+	var is_deer: bool = foe is Beast and foe.kind == "deer"
+	if not is_deer and foe != target and (weapon == "" or hurt_bad):
 		if flee_cd <= 0.0 and task.get("kind", "") != "flee" and task.get("kind", "") != "layer":
 			flee_cd = 4.0
 			_drop_task()
@@ -234,11 +297,11 @@ func _combat(dt: float) -> bool:
 		return false
 	fight_cd -= dt * (0.7 if weak() else 1.0)
 	sprite.flip_h = foe.tile.x < tile.x
-	thought = "Se bat contre un %s" % Beast.STATS[foe.kind]["name"].to_lower()
+	thought = ("Se bat contre un %s" % Beast.STATS[foe.kind]["name"].to_lower()) if foe is Beast else "Se bat contre %s" % foe.vname
 	if fight_cd > 0.0:
 		return true
 	fight_cd = w["cd"]
-	var dmg: float = w["dmg"] * (1.0 + Data.BONUS_PER_LEVEL * level("combat"))
+	var dmg: float = w["dmg"] * (1.0 + Data.BONUS_PER_LEVEL * level("combat")) * damage_mult()
 	if int(w["range"]) > 1:
 		game.shoot_fx(position, foe.position)
 		game.play_sfx("swing2", position)
@@ -247,7 +310,10 @@ func _combat(dt: float) -> bool:
 		var tw := create_tween()
 		tw.tween_property(sprite, "position:x", 4.0 * (-1.0 if sprite.flip_h else 1.0), 0.08)
 		tw.tween_property(sprite, "position:x", 0.0, 0.1)
-	foe.hurt(dmg, self)
+	if foe is Beast:
+		foe.hurt(dmg, self)
+	else:
+		foe.hurt(dmg, vname, self)
 	gain_xp("combat", 2.0, 2)
 	if weapon != "":
 		weapon_wear -= 0.5
@@ -255,20 +321,37 @@ func _combat(dt: float) -> bool:
 			game.log_msg("%s : %s cassé !" % [vname, Data.WEAPONS[weapon]["name"]], "error")
 			weapon = ""
 			weapon_wear = 100.0
-			game.distribute_gear()
+			if recruited:
+				game.distribute_gear()
 	return true
 
 
-func hurt(n: float, by: String) -> void:
+func hurt(n: float, by: String, attacker: Villager = null) -> void:
+	if dead:
+		return
 	var mult := 1.0
 	if armor != "":
 		mult -= Data.ARMORS[armor]["armor"]
 		armor_wear -= 0.8
 		if armor_wear <= 0.0:
-			game.log_msg("%s : %s hors d'usage !" % [vname, Data.ARMORS[armor]["name"]], "error")
+			if recruited:
+				game.log_msg("%s : %s hors d'usage !" % [vname, Data.ARMORS[armor]["name"]], "error")
 			armor = ""
 			armor_wear = 100.0
-			game.distribute_gear()
+			if recruited:
+				game.distribute_gear()
+	if not recruited:
+		# Un inconnu : il riposte (et sa faction s'en souvient), il meurt à 0 PV.
+		if attacker and attacker.recruited and not raider and not aggro:
+			game.npc_attacked(self)
+		health -= n * mult
+		if sprite:
+			sprite.modulate = Color(1, 0.45, 0.45)
+			create_tween().tween_property(sprite, "modulate", Color.WHITE, 0.15)
+		game.play_sfx("hurt", position)
+		if health <= 0.0:
+			game.kill_npc(self, attacker)
+		return
 	health = max(-50.0 if down else 0.0, health - n * mult)
 	if sleeping and game.bed_of(self).is_empty():
 		_wake()
@@ -280,7 +363,7 @@ func hurt(n: float, by: String) -> void:
 	if down and health <= -50.0:
 		game.kill(self, ", tué par %s" % by if gender == "m" else ", tuée par %s" % by)
 	elif not down and health <= 0.0:
-		_fall("est à terre, mordu par %s" % by)
+		_fall("est à terre, %s par %s" % ["blessé" if gender == "m" else "blessée", by])
 
 
 ## Tomber inconscient (comme dans Kenshi) : les compagnons ont un peu de temps pour le sauver.
@@ -373,12 +456,15 @@ func _wake() -> void:
 
 func step(dt: float, game_min: float) -> void:
 	# Besoins (en minutes de jeu)
-	hunger = max(0.0, hunger - game_min * 100.0 / 2160.0)
+	if not recruited:
+		_npc_step(dt, game_min)
+		return
+	hunger = max(0.0, hunger - game_min * 100.0 / 2160.0 * mul("hunger"))
 	if sleeping:
 		var rate := 100.0 / (8.0 * 60.0) if game.bed_of(self) else 100.0 / (12.0 * 60.0)
 		energy = min(100.0, energy + game_min * rate)
 	else:
-		energy = max(0.0, energy - game_min * 100.0 / (18.0 * 60.0))
+		energy = max(0.0, energy - game_min * 100.0 / (18.0 * 60.0) * mul("energy"))
 	if hunger <= 0.0:
 		health -= game_min * 100.0 / (12.0 * 60.0)
 		if down and health <= -50.0:
@@ -386,8 +472,8 @@ func step(dt: float, game_min: float) -> void:
 			return
 		if not down and health <= 0.0:
 			_fall("s'effondre, affamé" if gender == "m" else "s'effondre, affamée")
-	elif health < 100.0:
-		health = min(100.0, health + game_min * 100.0 / (24.0 * 60.0))
+	elif health < max_health():
+		health = min(max_health(), health + game_min * 100.0 / (24.0 * 60.0))
 	if grace > 0.0:
 		grace -= game_min
 	flee_cd -= dt
@@ -437,7 +523,7 @@ func _walk(dt: float) -> void:
 			_fail("Chemin bloqué")
 		return
 	var goal := px(next)
-	var step_len := SPEED * dt * (0.7 if weak() else 1.0)
+	var step_len := move_speed() * dt
 	var d := goal - position
 	if d.x != 0.0:
 		sprite.flip_h = d.x < 0.0
@@ -703,6 +789,14 @@ func _start_order(o: Dictionary) -> bool:
 			timer = 0.0
 			thought = "Attaque"
 			return true
+		"talk":
+			var npc: Villager = game.npc_by_id(o.get("id", 0))
+			if npc == null or npc.recruited or npc.dead or npc.z != z:
+				return false
+			if _go_next_to({"kind": "talk", "npc": npc, "what": o.get("what", "chat"), "from_queue": true, "tries": 0}, npc.tile):
+				thought = "Va parler à %s" % npc.vname
+				return true
+			game.toast("%s ne peut pas rejoindre %s." % [vname, npc.vname])
 		"raid":
 			var den: Dictionary = game.den_by_id(o.get("id", 0))
 			if den.is_empty():
@@ -837,6 +931,22 @@ func _act(dt: float) -> void:
 			_do_harvest(dt)
 		"dig":
 			_do_dig(dt)
+		"talk":
+			var npc: Villager = task["npc"]
+			if not is_instance_valid(npc) or npc.dead or npc.recruited:
+				_fail("Personne à qui parler")
+				return
+			if max(absi(npc.tile.x - tile.x), absi(npc.tile.y - tile.y)) <= 1:
+				sprite.flip_h = npc.tile.x < tile.x
+				game.interact(self, npc, task["what"])
+				if task.get("from_queue", false) and not queue.is_empty():
+					queue.pop_front()
+				_drop_task()
+				timer = 1.0
+			else:
+				task["tries"] += 1
+				if task["tries"] > 6 or not _go_next_to(task, npc.tile):
+					_fail("%s s'est éloigné" % npc.vname)
 		"layer":
 			timer += dt
 			thought = "Franchit l'entrée"
@@ -1009,9 +1119,153 @@ func _do_build(dt: float) -> void:
 
 func _process(_delta: float) -> void:
 	# Barres de besoins quand il est sélectionné ou en difficulté
+	if not recruited:
+		if Engine.get_process_frames() % 15 == id % 15:
+			label.add_theme_color_override("font_color", Color(1, 0.45, 0.4) if game.is_hostile(self) else Color(0.65, 0.85, 1.0) if hamlet_id else Color(0.95, 0.92, 0.75))
+		bars.visible = health < max_health()
+		if bars.visible:
+			(bars.get_node("f0") as ColorRect).size.x = 22.0 * clamp(health / max_health(), 0.0, 1.0)
+			for i in [1, 2]:
+				bars.get_node("f%d" % i).visible = false
+				bars.get_child(i * 2).visible = false
+		return
 	var show := selected or hunger < EAT_BELOW or health < 60.0
 	bars.visible = show
 	if show:
 		var vals := [health, hunger, energy]
 		for i in 3:
-			(bars.get_node("f%d" % i) as ColorRect).size.x = 22.0 * clamp(vals[i] / 100.0, 0.0, 1.0)
+			(bars.get_node("f%d" % i) as ColorRect).size.x = 22.0 * clamp(vals[i] / (max_health() if i == 0 else 100.0), 0.0, 1.0)
+
+
+
+# ---------------------------------------------------------------- Inconnus (PNJ)
+
+func _npc_step(dt: float, game_min: float) -> void:
+	bob += dt
+	zz.visible = false
+	if health < max_health():
+		health = min(max_health(), health + game_min * 100.0 / (24.0 * 60.0))
+	if game.is_hostile(self):
+		_npc_hostile(dt)
+		return
+	if not path.is_empty():
+		_walk(dt)
+		return
+	sprite.position.y = 0.0
+	timer -= dt
+	if timer > 0.0:
+		return
+	timer = randf_range(3.0, 8.0)
+	var c := home if home.x >= 0 else tile
+	var goal := c + Vector2i(randi_range(-3, 3), randi_range(-3, 3))
+	if game.world.walkable(goal) and goal != tile:
+		task = {"kind": "move", "stand": goal}
+		path = game.world.path(tile, goal).slice(0, 10)
+	thought = "Se promène" if not game.clock.is_night() else "Se repose"
+
+
+## Pillard, ou habitant d'une faction hostile : il s'en prend aux villageois et aux remparts.
+func _npc_hostile(dt: float) -> void:
+	var w := weapon_stats()
+	fight_cd -= dt
+	var t: Villager = game.npc_target(self, 12 if raider else 7)
+	if t:
+		thought = "Attaque %s" % t.vname
+		if max(absi(t.tile.x - tile.x), absi(t.tile.y - tile.y)) <= int(w["range"]):
+			path.clear()
+			sprite.position.y = 0.0
+			sprite.flip_h = t.tile.x < tile.x
+			if fight_cd <= 0.0:
+				fight_cd = w["cd"]
+				if int(w["range"]) > 1:
+					game.shoot_fx(position, t.position)
+				game.play_sfx("swing", position)
+				t.hurt(w["dmg"] * damage_mult(), game.npc_title(self), self)
+			return
+		timer -= dt
+		if timer <= 0.0 or path.is_empty():
+			timer = 0.6
+			path = game.world.path_next_to(tile, t.tile)
+			task = {"kind": "move", "stand": path.back() if not path.is_empty() else tile}
+			if path.is_empty() and raider:
+				_siege(dt)
+				return
+		_walk_enemy(dt)
+		return
+	if not raider:
+		# Hostile mais loin de nous : il reste chez lui
+		if path.is_empty():
+			timer -= dt
+			if timer <= 0.0:
+				timer = randf_range(3.0, 8.0)
+				var goal := home + Vector2i(randi_range(-3, 3), randi_range(-3, 3))
+				if game.world.walkable(goal):
+					task = {"kind": "move", "stand": goal}
+					path = game.world.path(tile, goal).slice(0, 10)
+		else:
+			_walk(dt)
+		return
+	# Pillard : marche sur le village ; s'il est bloqué, il abat le rempart le plus proche.
+	thought = "Marche sur le village"
+	if task.get("kind", "") == "siege":
+		_siege(dt)
+		return
+	if path.is_empty():
+		timer -= dt
+		if timer > 0.0:
+			return
+		timer = 1.0
+		var goal: Vector2i = game.world.nearest_free(game.camp_center() + Vector2i(randi_range(-2, 2), randi_range(-2, 2)))
+		path = game.world.path(tile, goal)
+		task = {"kind": "move", "stand": goal}
+		if path.is_empty():
+			_siege(dt)
+			return
+	_walk_enemy(dt)
+
+
+func _walk_enemy(dt: float) -> void:
+	if path.is_empty():
+		return
+	if path[0] == tile:
+		path.pop_front()
+		if path.is_empty():
+			return
+	var b: Dictionary = game.wall_at(path[0])
+	if not b.is_empty() and Data.BUILDINGS[b["type"]].get("gate", false):
+		# Une porte : les ennemis ne passent pas, ils l'enfoncent.
+		task = {"kind": "siege", "id": b["id"]}
+		path.clear()
+		return
+	_walk(dt)
+
+
+func _siege(dt: float) -> void:
+	var b: Dictionary = game.buildings.get(task.get("id", 0), {}) if task.get("kind", "") == "siege" else {}
+	if b.is_empty():
+		b = game.wall_for(self)
+		if b.is_empty():
+			thought = "Cherche un passage"
+			task = {}
+			timer = 2.0
+			return
+		task = {"kind": "siege", "id": b["id"]}
+		path = game.world.path_next_to(tile, Vector2i(b["x"], b["y"]))
+	if not path.is_empty():
+		_walk(dt)
+		return
+	var bt := Vector2i(b["x"], b["y"])
+	if max(absi(bt.x - tile.x), absi(bt.y - tile.y)) > 1:
+		path = game.world.path_next_to(tile, bt)
+		if path.is_empty():
+			task = {}
+		return
+	thought = "Abat un rempart"
+	sprite.flip_h = bt.x < tile.x
+	if fight_cd <= 0.0:
+		fight_cd = weapon_stats()["cd"]
+		game.play_sfx("swing", position)
+		if game.damage_building(b, weapon_stats()["dmg"] * damage_mult()):
+			task = {}
+			path.clear()
+			timer = 0.2

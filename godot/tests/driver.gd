@@ -301,9 +301,13 @@ func run() -> void:
 	g.ui.close_window()
 
 	await stage3(hero)
+	await stage4(hero)
 
 	# --- Sauvegarde et chargement
 	var n_explored: int = g.fog.explored.count(1)
+	var n_npcs: int = g.npcs.size()
+	var n_hamlets: int = g.hamlets.size()
+	var n_coins: int = g.coins
 	var n_dug: int = g.dug.size()
 	var hero_name: String = hero.vname
 	g.test_mode = false
@@ -323,6 +327,7 @@ func run() -> void:
 		"chargement : brouillard (%d/%d cases), roche creusée (%d/%d) et mine conservés" % [g.fog.explored.count(1), n_explored, g.dug.size(), n_dug])
 	var h2 = g.villagers.filter(func(x): return x.vname == hero_name)
 	check(not h2.is_empty() and h2[0].z == hero_z, "chargement : chacun reste sur sa couche")
+	check(g.npcs.size() == n_npcs and g.hamlets.size() == n_hamlets and g.coins == n_coins, "chargement : inconnus (%d/%d), hameaux (%d/%d) et pièces conservés" % [g.npcs.size(), n_npcs, g.hamlets.size(), n_hamlets])
 	g.speed = 3.0
 	await wait(3.0)
 	check(g.villagers.all(func(x): return is_instance_valid(x)), "la partie chargée tourne")
@@ -488,3 +493,144 @@ func stage3(hero: Villager) -> void:
 	g.cam.zoom = Vector2(1.6, 1.6)
 	g.ui.info_at(Vector2i(0, 0) if not fog.is_explored(Vector2i(0, 0)) else Vector2i(w.W - 1, w.H - 1), null)
 	scout.occupation = "free"
+
+
+
+## Étape 4 : inconnus, confiance, recrutement, hameaux, factions, commerce, raids, remparts.
+func stage4(hero: Villager) -> void:
+	g.speed = 0.0
+	g.set_view(0)
+	g.clock.minutes = floor(g.clock.minutes / 1440.0) * 1440.0 + 1440.0 + 9.0 * 60.0
+	for x in g.villagers:
+		x.health = x.max_health()
+		x.hunger = 100.0
+		x.energy = 100.0
+		x.clear_orders()
+	check(g.hamlets.any(func(h): return h.get("city", false)), "une ville existe dès le départ")
+	check(g.npcs.any(func(n): return n.hamlet_id != 0), "la ville a des habitants")
+
+	# Un voyageur : on lui parle, on lui offre un cadeau, on le recrute.
+	var st: Villager = g.spawn_stranger()
+	check(st != null and not g.villagers.has(st) and g.npcs.has(st), "un voyageur apparaît près du camp (hors de l'équipe)")
+	if st == null:
+		return
+	st.traits = ["hardworking", "frugal"]
+	g.fog.reveal(st.tile, 3)
+	g._update_fog()
+	g.select_only(hero)
+	await look(st.position)
+	await tap(on_screen(st.position))
+	check(g.ui.current_window == "npc", "toucher le voyageur ouvre sa fiche (confiance, besoins)")
+	await shot("13_inconnu")
+	g.ui.close_window()
+	var t0: float = st.trust
+	hero.order({"kind": "talk", "at": st.tile, "id": st.id, "what": "chat"})
+	g.speed = 3.0
+	await wait_until(func(): return st.trust > t0, 30.0)
+	check(st.trust > t0, "discuter augmente la confiance (%d -> %d)" % [t0, st.trust])
+	var t1: float = st.trust
+	g.stock["food"] = max(10, g.stock.get("food", 0))
+	hero.order({"kind": "talk", "at": st.tile, "id": st.id, "what": "gift"})
+	await wait_until(func(): return st.trust > t1, 30.0)
+	check(st.trust > t1, "un cadeau augmente la confiance (%d -> %d)" % [t1, st.trust])
+	st.trust = 30.0
+	g.recruit(st)
+	check(not st.recruited, "pas assez de confiance : il refuse")
+	st.trust = 100.0
+	var team0: int = g.villagers.size()
+	hero.order({"kind": "talk", "at": st.tile, "id": st.id, "what": "recruit"})
+	await wait_until(func(): return st.recruited, 30.0)
+	check(st.recruited and g.villagers.size() == team0 + 1 and not g.npcs.has(st), "recruté, il rejoint l'équipe")
+	check(st.traits_text() != "", "il garde ses traits (%s)" % st.traits_text())
+
+	# Un hameau se fonde et grandit
+	g.speed = 0.0
+	var h: Dictionary = g._found_hamlet(false)
+	check(not h.is_empty(), "un hameau se fonde")
+	if not h.is_empty():
+		for i in 6:
+			h["wealth"] = 99.0
+			g._grow_hamlet(h, true)
+		var hb: Array = g.buildings.values().filter(func(b): return int(b.get("owner", 0)) == h["id"])
+		check(hb.size() >= 4, "le hameau construit ses maisons (%d bâtiments)" % hb.size())
+		check(g.capacity()["general"] < 2000 and not g.sites().any(func(b): return int(b.get("owner", 0)) != 0), "les bâtiments du hameau ne comptent pas pour le village")
+		# Attaquer un habitant : il riposte et le hameau s'en souvient
+		var res = g.npcs.filter(func(n): return n.hamlet_id == h["id"])
+		if not res.is_empty():
+			var r0: float = h["rel"]
+			res[0].hurt(1.0, hero.vname, hero)
+			check(res[0].aggro and h["rel"] < r0 and not h["memory"].is_empty(), "frapper un habitant : il devient hostile, la relation baisse (%d -> %d)" % [r0, h["rel"]])
+		# Commerce : un villageois sur place
+		h["rel"] = 20.0
+		hero.tile = g.world.nearest_free(Vector2i(h["x"], h["y"] + 3))
+		hero.position = Villager.px(hero.tile)
+		hero.clear_orders()
+		g.coins = 200
+		var m: Dictionary = g.market(h)
+		m["items"]["food"] = 20
+		var food0: int = g.stock.get("food", 0)
+		var msg: String = g.trade(h, "food", 5)
+		check(g.coins < 200 and g.stock.get("food", 0) == food0 + 5, "acheter 5 nourriture au hameau (%s)" % msg)
+		var c1: int = g.coins
+		msg = g.trade(h, "food", -5)
+		check(g.coins > c1, "vendre 5 nourriture (%s)" % msg)
+		g.fog.reveal(Vector2i(h["x"], h["y"]), 6)
+		g.ui.open_hamlet(h)
+		await wait(0.2)
+		await shot("14_hameau")
+		g.ui.close_window()
+		hero.tile = g.world.nearest_free(g.camp_center() + Vector2i(1, 2))
+		hero.position = Villager.px(hero.tile)
+
+	# Remparts : une palissade encaisse les coups et tombe
+	var pal_at := Vector2i(-1, -1)
+	for r in range(3, 8):
+		for d in [Vector2i(r, r), Vector2i(-r, r), Vector2i(r, -r)]:
+			var c: Vector2i = g.camp_center() + d
+			if pal_at.x < 0 and g.can_place("palisade", c) == "":
+				pal_at = c
+	var pal: Dictionary = g._add_building("palisade", pal_at, true)
+	check(pal.get("hp", 0.0) == 60.0 and not g.world.walkable(pal_at), "une palissade bloque le passage (60 PV)")
+	g.damage_building(pal, 30.0)
+	check(g.buildings.has(pal["id"]), "elle encaisse les coups")
+	g.damage_building(pal, 40.0)
+	check(not g.buildings.has(pal["id"]) and g.world.walkable(pal_at), "puis elle tombe")
+
+	# Tour de guet : tire sur un loup proche
+	var tw_at := Vector2i(-1, -1)
+	for r in range(3, 9):
+		for d in [Vector2i(-r, -r), Vector2i(r, 0), Vector2i(0, r), Vector2i(-r, 0)]:
+			var c: Vector2i = g.camp_center() + d
+			if tw_at.x < 0 and g.can_place("tower", c) == "":
+				tw_at = c
+	g._add_building("tower", tw_at, true)
+	var wolf: Beast = g._add_beast("wolf", g.world.nearest_free(tw_at + Vector2i(3, 0)))
+	wolf.guard_den = 999  # reste le jour
+	var hp0: float = wolf.hp
+	g.tower_cd = 0.0
+	g._update_towers(0.1)
+	check(wolf.dead or wolf.hp < hp0, "la tour de guet tire sur le loup")
+	if is_instance_valid(wolf) and not wolf.dead:
+		g._remove_beast(wolf)
+
+	# Raid de pillards : les villageois armés le repoussent
+	for x in g.villagers:
+		x.weapon = "spear" if x.weapon == "" else x.weapon
+		x.armor = "hidearmor"
+		x.skills["combat"] = 3000.0
+		x.health = x.max_health()
+		x.clear_orders()
+	g.spawn_raid()
+	var raiders: Array = g.npcs.filter(func(n): return n.raider)
+	check(raiders.size() >= 2, "un raid arrive par un bord de la carte (%d pillards)" % raiders.size())
+	for r in raiders:
+		r.tile = g.world.nearest_free(g.camp_center() + Vector2i(4, 4))
+		r.position = Villager.px(r.tile)
+	g.speed = 3.0
+	await wait(1.0)
+	await look(Villager.px(g.camp_center() + Vector2i(3, 3)))
+	await shot("15_raid")
+	await wait_until(func(): return not g.npcs.any(func(n): return n.raider), 60.0)
+	check(not g.npcs.any(func(n): return n.raider), "le raid est repoussé")
+	check(g.villagers.size() >= 2, "l'équipe a tenu (%d villageois)" % g.villagers.size())
+	g.speed = 0.0

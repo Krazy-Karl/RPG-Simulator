@@ -57,6 +57,8 @@ func _w() -> World:
 func _walkable(p: Vector2i) -> bool:
 	if not _w().walkable(p):
 		return false
+	if z == 0 and game.gate_at(p):
+		return false
 	return not (stats()["fears_light"] and z == 0 and game.lit(p))
 
 

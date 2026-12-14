@@ -69,6 +69,10 @@ func _make_top() -> void:
 		l.custom_minimum_size = Vector2(34, 0)
 		h.add_child(l)
 		res_labels[item] = l
+	h.add_child(UiKit.icon("icon-gold", 20))
+	res_labels["coins"] = UiKit.label("0", 15, GOLD)
+	res_labels["coins"].custom_minimum_size = Vector2(30, 0)
+	h.add_child(res_labels["coins"])
 	h.add_child(VSeparator.new())
 	h.add_child(UiKit.icon("b-stock", 20))
 	res_labels["cap"] = UiKit.label("", 13, MUTED)
@@ -127,6 +131,7 @@ func refresh_top() -> void:
 	for it in game.stock:
 		used += game.stock[it]
 	res_labels["cap"].text = "%d/%d" % [used, game.total_capacity()]
+	res_labels["coins"].text = str(game.coins)
 	clock_label.text = game.clock.label() + ("  Nuit" if game.clock.is_night() else "")
 
 
@@ -587,7 +592,9 @@ func open_village() -> void:
 	for k in [["wood", "bois"], ["stone", "pierre"], ["food", "nourriture"], ["goods", "marchandises"]]:
 		if caps[k[0]] > 0:
 			cap_txt += " · %s %d/%d" % [k[1], min(used[k[0]], caps[k[0]]), caps[k[0]]]
-	_row([_col("Jour %d · %d villageois" % [game.clock.day() + 1, game.villagers.size()], cap_txt)], _button("Équipement", open_gear, 140))
+	_row([_col("Jour %d · %d/%d villageois · %d pièces" % [game.clock.day() + 1, game.villagers.size(), game.team_cap(), game.coins], cap_txt)], _button("Équipement", open_gear, 140))
+	var known: Array = game.hamlets.filter(func(h): return game.fog.is_explored(Vector2i(h["x"], h["y"])))
+	_row([_col("Voisins", "%d hameau%s ou ville%s découvert%s. Relations, commerce." % [known.size(), "x" if known.size() > 1 else "", "s" if known.size() > 1 else "", "s" if known.size() > 1 else ""])], _button("Factions", open_factions, 140))
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 18)
@@ -604,6 +611,8 @@ func open_village() -> void:
 	modal_body.add_child(gp)
 	var counts := {}
 	for b in game.buildings.values():
+		if not game.own(b):
+			continue
 		var key: String = b["type"] + ("" if b["built"] else "?")
 		counts[key] = counts.get(key, 0) + 1
 	for k in counts:
@@ -627,6 +636,7 @@ func open_sheet(v: Villager) -> void:
 		close_window()
 		game.select_only(v)
 		game.focus_on(v), 80))
+	modal_body.add_child(UiKit.label("%s%s" % [Data.PEOPLES[v.people]["name"], ("  ·  " + v.traits_text()) if not v.traits.is_empty() else ""], 14, MUTED))
 	modal_body.add_child(UiKit.label("Occupation (ce qu'il fait sans ordre)", 15, GOLD))
 	var occ := HFlowContainer.new()
 	occ.add_theme_constant_override("h_separation", 6)
@@ -752,3 +762,135 @@ func show_game_over() -> void:
 	_open("over", "Le village est perdu")
 	_row([_col("Tous les villageois sont morts.", "Il ne reste que les tombes. Une nouvelle histoire peut commencer.")], _button("Accueil", func():
 		get_tree().root.get_node("Main").show_title(), 130))
+
+
+
+# ================================================================ Inconnus, hameaux, commerce
+
+## Fiche d'un inconnu : confiance, besoins, et ce qu'on peut faire (par les villageois sélectionnés, ou le chef).
+func open_npc(n: Villager) -> void:
+	_open("npc", n.vname)
+	var h: Dictionary = game.hamlet_by_id(n.hamlet_id)
+	var origin := "Pillard" if n.raider else ("Habitant de %s" % h["name"]) if not h.is_empty() else "Voyageur, arrivé il y a %d jour%s" % [game.clock.day() - n.arrived_day, "s" if game.clock.day() - n.arrived_day > 1 else ""]
+	var hostile: bool = game.is_hostile(n)
+	_row([UiKit.icon(n.skin, 48), _col(origin, "%s  ·  %s\n%s" % [Data.PEOPLES[n.people]["name"], n.traits_text() if not n.traits.is_empty() else "", "HOSTILE" if hostile else n.thought])])
+	if n.raider:
+		modal_body.add_child(UiKit.label("Il vient piller le village. Vos villageois armés le combattent d'eux-mêmes.", 14, MUTED))
+		return
+	for t in n.traits:
+		modal_body.add_child(UiKit.label("%s %s : %s" % ["+" if Data.TRAITS[t]["good"] else "−", Data.TRAITS[t]["name"], Data.TRAITS[t]["desc"]], 13, Color(0.65, 0.9, 0.55) if Data.TRAITS[t]["good"] else Color(1, 0.6, 0.5)))
+	var need: int = game.recruit_threshold(n)
+	var row := HBoxContainer.new()
+	var l := UiKit.label("Confiance %d %%  (il en faut %d %%)" % [n.trust, need], 14)
+	l.custom_minimum_size = Vector2(260, 0)
+	row.add_child(l)
+	var pb := UiKit.bar(Color(0.55, 0.8, 1.0))
+	pb.value = n.trust
+	pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(pb)
+	modal_body.add_child(row)
+	modal_body.add_child(UiKit.label("Ce qu'il attend du village (plus c'est rempli, moins il faut de confiance)", 15, GOLD))
+	for x in game.needs_of(n):
+		modal_body.add_child(UiKit.label(("✓ " if x["ok"] else "✗ ") + x["label"], 14, Color(0.65, 0.9, 0.55) if x["ok"] else Color(1, 0.6, 0.5)))
+	var who: Array = game.selection.duplicate() if not game.selection.is_empty() else game.villagers.slice(0, 1)
+	var names := ", ".join(who.map(func(v): return v.vname))
+	modal_body.add_child(UiKit.label("Envoyer %s :" % names, 14, MUTED))
+	var acts := HFlowContainer.new()
+	acts.add_theme_constant_override("h_separation", 6)
+	var order := func(what: String):
+		if who.is_empty():
+			return
+		who[0].order({"kind": "talk", "at": n.tile, "id": n.id, "what": what}, game.append_orders)
+		game.toast("%s va %s %s." % [who[0].vname, {"chat": "discuter avec", "gift": "offrir 3 nourriture à", "recruit": "proposer de rejoindre le village à"}[what], n.vname])
+		close_window()
+	acts.add_child(_button("Discuter", func(): order.call("chat"), 120))
+	acts.add_child(_button("Cadeau (3 nourriture)", func(): order.call("gift"), 200))
+	var rec := _button("Recruter", func(): order.call("recruit"), 120)
+	rec.disabled = hostile or n.trust < need or game.team_size() >= game.team_cap()
+	acts.add_child(rec)
+	acts.add_child(_button("Attaquer", func():
+		for v in who:
+			v.order({"kind": "attack", "at": n.tile, "beast": n}, game.append_orders)
+		game.toast("Ordre : attaquer %s (sa faction s'en souviendra)." % n.vname)
+		close_window(), 120))
+	modal_body.add_child(acts)
+	if game.team_size() >= game.team_cap():
+		modal_body.add_child(UiKit.label("Équipe complète (%d/%d) : construisez des maisons pour accueillir du monde." % [game.team_size(), game.team_cap()], 13, MUTED))
+
+
+func open_factions() -> void:
+	_open("factions", "Factions")
+	var known: Array = game.hamlets.filter(func(h): return game.fog.is_explored(Vector2i(h["x"], h["y"])))
+	if known.is_empty():
+		modal_body.add_child(UiKit.label("Aucun voisin découvert. Explorez la carte (occupation Éclaireur) : hameaux et villes s'y trouvent.", 14, MUTED))
+	for h in known:
+		var hh: Dictionary = h
+		var c := _col("%s — %s" % [hh["name"], "Ville" if hh.get("city", false) else Data.HAMLET_TIERS[hh["tier"]]],
+			"%s · %d habitants · %s · %s" % [Data.PEOPLES[hh["people"]]["name"], hh["pop"], Data.relation_label(hh["rel"]), game.direction(Vector2i(hh["x"], hh["y"]))])
+		_row([c], _button("Voir", func(): open_hamlet(hh), 90))
+
+
+func open_hamlet(h: Dictionary) -> void:
+	_open("hamlet", h["name"])
+	var rel: float = h["rel"]
+	var lab := UiKit.label("Relation : %s (%d)" % [Data.relation_label(rel), rel], 16, Data.relation_color(rel))
+	modal_body.add_child(lab)
+	modal_body.add_child(UiKit.label("%s de %s · %d habitants · %s" % ["Ville" if h.get("city", false) else Data.HAMLET_TIERS[h["tier"]], Data.PEOPLES[h["people"]]["name"].to_lower() + "s", h["pop"], game.direction(Vector2i(h["x"], h["y"]))], 14, MUTED))
+	if not h["memory"].is_empty():
+		modal_body.add_child(UiKit.label("Ce dont ils se souviennent", 15, GOLD))
+		for m in h["memory"]:
+			modal_body.add_child(UiKit.label("Jour %d : %s (%+d)" % [m["day"], m["text"], m["delta"]], 13, MUTED))
+	modal_body.add_child(UiKit.label("Commerce · vous avez %d pièces" % game.coins, 15, GOLD))
+	var trader = game.trader_at(h)
+	if rel <= Data.REL_HOSTILE:
+		modal_body.add_child(UiKit.label("Ils refusent de commercer avec vous.", 14, Color(1, 0.6, 0.5)))
+		return
+	if trader == null:
+		modal_body.add_child(UiKit.label("Envoyez quelqu'un sur place (à moins de 10 cases) pour acheter et vendre.", 14, MUTED))
+		var who: Array = game.selection.duplicate() if not game.selection.is_empty() else game.villagers.slice(0, 1)
+		if not who.is_empty():
+			_row([_col("", "Envoyer %s à %s." % [who[0].vname, h["name"]])], _button("Y aller", func():
+				who[0].order({"kind": "move", "at": Vector2i(h["x"], h["y"] + 2), "z": 0})
+				close_window(), 110))
+		return
+	var m: Dictionary = game.market(h)
+	modal_body.add_child(UiKit.label("%s est sur place. Le marché a %d pièces (renouvelé chaque jour)." % [trader.vname, m["coins"]], 13, MUTED))
+	for it in Data.ITEM_LIST:
+		var have: int = game.stock.get(it, 0)
+		var sell_n: int = int(m["items"].get(it, 0))
+		if have <= 0 and sell_n <= 0:
+			continue
+		var buy := Data.buy_price(Data.VALUE[it], rel)
+		var sell := Data.sell_price(Data.VALUE[it], rel)
+		var item: String = it
+		var r := HBoxContainer.new()
+		r.add_child(UiKit.icon("icon-" + it, 24))
+		var l := UiKit.label("%s  (vous : %d · eux : %d)" % [Data.item_name(it), have, sell_n], 14)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		r.add_child(l)
+		var bb := _button("Acheter 5 · %d" % (buy * 5), func(): _do_trade(h, item, 5), 150)
+		bb.disabled = sell_n <= 0
+		r.add_child(bb)
+		var sb := _button("Vendre 5 · %d" % (sell * 5), func(): _do_trade(h, item, -5), 150)
+		sb.disabled = have <= 0
+		r.add_child(sb)
+		var p := PanelContainer.new()
+		p.add_child(r)
+		modal_body.add_child(p)
+	for g in m["gear"]:
+		if int(m["gear"][g]) <= 0:
+			continue
+		var gid: String = g
+		var price := Data.buy_price(Data.GEAR_VALUE[g], rel)
+		_row([_col(Data.gear_info(g)["name"], "Équipement · %d en vente" % m["gear"][g])], _button("Acheter · %d" % price, func(): _do_trade(h, gid, 1), 150))
+
+
+func _do_trade(h: Dictionary, what: String, n: int) -> void:
+	# On achète ou vend ce qu'on peut (par 5, ou moins s'il reste moins)
+	var m: Dictionary = game.market(h)
+	if n > 0 and not Data.GEAR_VALUE.has(what):
+		n = min(n, int(m["items"].get(what, 0)))
+	if n < 0:
+		n = -min(-n, game.stock.get(what, 0))
+	toast(game.trade(h, what, n))
+	open_hamlet(h)

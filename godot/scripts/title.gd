@@ -4,7 +4,8 @@ extends CanvasLayer
 var main: Node
 var root: Control
 var box: VBoxContainer
-var opts := {"name": "", "gender": "m", "skin": 0, "size": "normal", "seed": ""}
+var opts := {"name": "", "gender": "m", "skin": 0, "size": "normal", "seed": "", "people": "human"}
+var people_desc: Label
 
 
 func _ready() -> void:
@@ -74,7 +75,9 @@ func _choice(values: Array, labels: Array, key: String) -> HBoxContainer:
 			for x in btns:
 				x.set_pressed_no_signal(x.get_meta("v") == opts[key])
 			if key == "gender":
-				_setup(), 0)
+				_setup()
+			if key == "people" and people_desc:
+				people_desc.text = Data.PEOPLES[val]["desc"], 0)
 		b.toggle_mode = true
 		b.set_meta("v", val)
 		b.set_pressed_no_signal(opts[key] == val)
@@ -109,6 +112,12 @@ func _setup() -> void:
 		opts["skin"] = (opts["skin"] + 1) % Data.SKINS.size()
 		face.texture = load("res://assets/sprites/%s.png" % Data.SKINS[opts["skin"]]), 50))
 	_row("Apparence", look)
+	_row("Peuple", _choice(Data.PEOPLE_ORDER, Data.PEOPLE_ORDER.map(func(p): return Data.PEOPLES[p]["name"].split(" ")[0]), "people"))
+	var pdesc := UiKit.label(Data.PEOPLES[opts.get("people", "human")]["desc"], 13, Color(0.886, 0.796, 0.643))
+	pdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pdesc.custom_minimum_size = Vector2(300, 0)
+	box.add_child(pdesc)
+	people_desc = pdesc
 	_row("Carte", _choice(["normal", "large"], ["Normale (80×60)", "Grande (128×96)"], "size"))
 	var seed_edit := LineEdit.new()
 	seed_edit.placeholder_text = "au hasard"
@@ -129,6 +138,7 @@ func game_options() -> Dictionary:
 	return {
 		"name": opts["name"].strip_edges() if opts["name"].strip_edges() != "" else "Aldric",
 		"gender": opts["gender"],
+		"people": opts.get("people", "human"),
 		"skin": Data.SKINS[opts["skin"]],
 		"size": Vector2i(128, 96) if opts["size"] == "large" else Vector2i(80, 60),
 		"seed": int(s) if s.is_valid_int() else (s.hash() & 0xFFFFF if s != "" else randi() % 1000000),
