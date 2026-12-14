@@ -216,6 +216,7 @@ func level(skill: String) -> int:
 
 
 func gain_xp(skill: String, amount: float, rank := 1) -> void:
+	amount = game.progress.skill_xp(self, skill, amount, rank)  # métier lié, spécialité secondaire, apprentissage
 	var before := level(skill)
 	skills[skill] = skills.get(skill, 0.0) + amount * Data.xp_factor(before, rank) * game.night.xp_mult()
 	var after := level(skill)

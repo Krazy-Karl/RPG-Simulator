@@ -84,7 +84,7 @@ func _target() -> Villager:
 			continue
 		if stats()["fears_light"] and game.lit(v.tile):
 			continue
-		var d := absf(v.tile.x - tile.x) + absf(v.tile.y - tile.y) + (6.0 if v.down else 0.0)
+		var d := absf(v.tile.x - tile.x) + absf(v.tile.y - tile.y) + (6.0 if v.down else 0.0) - (3.0 if v.cls == "warrior" else 0.0)
 		if d < bd:
 			bd = d
 			best = v

@@ -120,8 +120,13 @@ const OCCUPATIONS := {
 	"hunt": {"name": "Chasseur", "desc": "Chasse le gibier : viande, et peaux pour qui sait dépecer"},
 	"explore": {"name": "Éclaireur", "desc": "Explore les terres inconnues le jour (voit un peu plus loin)"},
 	"wait": {"name": "Attente", "desc": "Ne fait rien sans ordre"},
+	# Étape 5a (métiers : progress.gd)
+	"farm": {"name": "Fermier", "desc": "Entretient les champs : chaque champ soigné donne plus de nourriture"},
+	"research": {"name": "Érudit", "desc": "Étudie à la bibliothèque ou à l'hôtel de ville : accélère la recherche en cours"},
+	"grow": {"name": "Druide", "desc": "Plante des arbres autour du camp le jour"},
 }
-const OCCUPATION_ORDER := ["free", "wood", "stone", "food", "build", "guard", "hunt", "explore", "wait"]
+const OCCUPATION_ORDER := ["free", "wood", "stone", "food", "build", "guard", "hunt", "explore", "wait",
+	"farm", "research", "grow"]
 
 const SKILL_LIST := ["wood", "stone", "food", "build", "combat"]
 const SKILLS := {
@@ -201,9 +206,9 @@ static func gear_part(id: String) -> String:
 	return "weapon" if WEAPONS.has(id) else "armor" if ARMORS.has(id) else "bag"
 
 
-## Savoir-faire : dépecer les bêtes donne des peaux.
+## Savoir-faire : dépecer les bêtes donne des peaux (règle de l'étape 5a : Progress.knows(v, "skinning")).
 static func can_skin(v) -> bool:
-	return v != null and v.level("combat") >= 3
+	return v != null and v.game != null and v.game.progress.knows(v, "skinning")
 
 
 # ---------------------------------------------------------------- Société
