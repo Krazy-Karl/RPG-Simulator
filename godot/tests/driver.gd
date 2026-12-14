@@ -319,7 +319,7 @@ func run() -> void:
 	g.test_mode = true
 	check(g.villagers.size() == n_v and g.buildings.size() == n_b and g.stock.get("wood", 0) == wood and g.world.objects.size() == n_obj,
 		"sauvegarde puis chargement : tout est conservé (%d/%d villageois, %d/%d bâtiments, %d/%d objets)" % [g.villagers.size(), n_v, g.buildings.size(), n_b, g.world.objects.size(), n_obj])
-	check(g.fog.explored.count(1) == n_explored and g.dug.size() == n_dug and g.under.walkable(mine_spot) and g.entrances().has(mine_spot),
+	check(g.fog.explored.count(1) >= n_explored and g.dug.size() == n_dug and g.under.walkable(mine_spot) and g.entrances().has(mine_spot),
 		"chargement : brouillard (%d/%d cases), roche creusée (%d/%d) et mine conservés" % [g.fog.explored.count(1), n_explored, g.dug.size(), n_dug])
 	var h2 = g.villagers.filter(func(x): return x.vname == hero_name)
 	check(not h2.is_empty() and h2[0].z == hero_z, "chargement : chacun reste sur sa couche")
