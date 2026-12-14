@@ -54,6 +54,7 @@ var path: Array[Vector2i] = []
 var timer := 0.0
 var sleeping := false
 var fight_cd := 0.0
+var rally_cd := 0.0
 var flee_cd := 0.0
 var thought := "Se repose"
 var cant_reach := {}  # bêtes hors d'atteinte (falaise, eau) : id -> minute de jeu jusqu'à laquelle on l'ignore
@@ -388,6 +389,24 @@ func _get_up() -> void:
 	game.log_msg("%s reprend connaissance." % vname)
 
 
+## Un villageois armé et valide court au-devant des pillards et ennemis proches.
+func _rally(dt: float) -> void:
+	rally_cd -= dt
+	if rally_cd > 0.0 or not recruited or weapon == "" or health < 30.0:
+		return
+	rally_cd = 1.0
+	var k: String = task.get("kind", "")
+	if k == "attack" or k == "flee" or k == "layer":
+		return
+	var foe = game.hostile_npc_near(self, 10)
+	if foe == null:
+		return
+	_drop_task()
+	task = {"kind": "attack", "beast": foe}
+	timer = 0.0
+	thought = "Repousse %s" % foe.vname
+
+
 func _chase(dt: float) -> void:
 	var b = task.get("beast")
 	if b == null or not is_instance_valid(b) or b.dead:
@@ -494,6 +513,7 @@ func step(dt: float, game_min: float) -> void:
 			_wake()
 		return
 
+	_rally(dt)
 	if _combat(dt):
 		return
 	if task.get("kind", "") == "attack":

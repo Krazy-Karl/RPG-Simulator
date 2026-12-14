@@ -1276,11 +1276,13 @@ func _tap(sp: Vector2) -> void:
 				cancel_build()
 		return
 	var v := villager_at(wp)
+	var npc := npc_at(wp)
+	if v and npc and npc.position.distance_to(wp) < v.position.distance_to(wp):
+		v = null  # on touche l'inconnu, pas le villageois d'à côté
 	if v:
 		select_only(v)
 		play_sfx("click")
 		return
-	var npc := npc_at(wp)
 	if npc:
 		play_sfx("open")
 		ui.open_npc(npc)
@@ -2096,6 +2098,19 @@ func foe_near(v: Villager, rng: int, prefer = null):
 	return best
 
 
+func hostile_npc_near(v: Villager, rng: int) -> Villager:
+	var best: Villager = null
+	var bd := rng + 1
+	for n in npcs:
+		if n.z != v.z or n.dead or not is_hostile(n) or not n.visible and n.z == 0 and not fog.is_visible(n.tile):
+			continue
+		var d: int = max(absi(n.tile.x - v.tile.x), absi(n.tile.y - v.tile.y))
+		if d < bd and v.cant_reach.get(n.get_instance_id(), -1.0) <= clock.minutes:
+			bd = d
+			best = n
+	return best
+
+
 func wall_at(p: Vector2i) -> Dictionary:
 	var bid: int = world.buildings.get(p, 0)
 	if bid and buildings.has(bid):
@@ -2322,21 +2337,42 @@ func _found_hamlet(city: bool) -> Dictionary:
 		return {}
 	var min_dist: int = max(28, world.W / 3) if city else 22
 	var start := world.nearest_free(spawn + Vector2i(0, 1))
-	for tries in (400 if city else 150):
-		var p := Vector2i(randi_range(3, world.W - 4), randi_range(3, world.H - 4))
-		if world.at(p.x, p.y) != World.T.GRASS or not world.walkable(p) or world.buildings.has(p):
-			continue
-		if absi(p.x - spawn.x) + absi(p.y - spawn.y) < min_dist:
-			continue
-		if hamlets.any(func(h): return absi(h["x"] - p.x) + absi(h["y"] - p.y) < 18) or dens.any(func(d): return absi(d["x"] - p.x) + absi(d["y"] - p.y) < 8):
-			continue
-		var water := 0
-		for j in range(-3, 4):
-			for i in range(-3, 4):
-				if world.at(p.x + i, p.y + j) == World.T.WATER:
-					water += 1
-		if water > 6 or world.path(start, p).is_empty():
-			continue
+	# Cases atteignables depuis le camp (on ne fonde jamais derrière une falaise sans accès)
+	var reach: Array[Vector2i] = []
+	var seen := {start: true}
+	var q: Array[Vector2i] = [start]
+	while not q.is_empty():
+		var c: Vector2i = q.pop_back()
+		reach.append(c)
+		for d in World.DIRS4:
+			var n: Vector2i = c + d
+			if not seen.has(n) and world.walkable(n) and world.can_step(c, n):
+				seen[n] = true
+				q.append(n)
+	reach.shuffle()
+	var p := Vector2i(-1, -1)
+	for dist in [min_dist, min_dist * 2 / 3, 14, 10]:
+		for c in reach:
+			if c.x < 3 or c.y < 3 or c.x > world.W - 4 or c.y > world.H - 4:
+				continue
+			if world.at(c.x, c.y) != World.T.GRASS or world.buildings.has(c) or world.height_at(c) != 0 and dist > 14:
+				continue
+			if absi(c.x - spawn.x) + absi(c.y - spawn.y) < dist:
+				continue
+			if hamlets.any(func(h): return absi(h["x"] - c.x) + absi(h["y"] - c.y) < 18) or dens.any(func(dd): return absi(dd["x"] - c.x) + absi(dd["y"] - c.y) < 8):
+				continue
+			var water := 0
+			for j in range(-3, 4):
+				for i in range(-3, 4):
+					if world.at(c.x + i, c.y + j) == World.T.WATER:
+						water += 1
+			if water > 6:
+				continue
+			p = c
+			break
+		if p.x >= 0:
+			break
+	if p.x >= 0:
 		var h := {"id": next_id, "name": names[0], "x": p.x, "y": p.y, "pop": 1, "wealth": 0.0, "built": 0, "tier": 0,
 			"rel": float(randi_range(-10, 10)), "memory": [], "people": ["human", "human", "dwarf", "elf", "beastkin"][randi() % 5], "city": city, "trade": 0}
 		next_id += 1
